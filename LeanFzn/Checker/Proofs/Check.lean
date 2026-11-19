@@ -978,25 +978,30 @@ private theorem completeFix_filter_eq (vars : List VarDeclItem) :
       | true => rfl
       | false => exact ih _
 
-/-- The prepared box *is* the reference box on a freshly prepared
-    model (definitionally: `completedBoxPrepared` unfolds to
-    `completedBox p.model es` and `prepareModel`'s field is `m`). -/
-theorem completedBoxPrepared_eq (m : Model) (es : List Entry) :
-    completedBoxPrepared (prepareModel m) es = completedBox m es := rfl
+/-- The prepared box *is* the reference box: `completedBoxPrepared`
+    unfolds to `completedBox p.model es`, which is the same completion
+    over `paramMap`. -/
+theorem completedBoxPrepared_eq (p : PreparedModel) (es : List Entry) :
+    completedBoxPrepared p es = completedBox p.model es := rfl
 
-/-- The incremental twin computes the reference construction: the
-    entry inserts into the prepared parameter base are the reference's
-    inserts into `paramMap`, and the completion along the filtered plan
-    is the completion over all declarations (the plan lemma).  This is
-    the proof backing the `implemented_by` seam of
-    `completedBoxPrepared`. -/
+/-- **The seam theorem** of `completedBoxPrepared`: on *every* prepared
+    model the compiled twin computes the reference construction.  The
+    proof only needs the invariant fields of `PreparedModel` — the
+    cached base is the model's parameter map (`store_pms`), the plan is
+    the model's initializer-only plan (`store_vars`), and the fuel is
+    the model's variable count (`store_fuel`) — together with the plan
+    lemma `completeFix_filter_eq`.  No hypothesis beyond `p` itself, so
+    the `@[implemented_by]` substitution is sound for every input. -/
+theorem completedBoxPrepared_eq_impl (p : PreparedModel) (es : List Entry) :
+    completedBoxPrepared p es = completedBoxPreparedI p es := by
+  unfold completedBoxPrepared completedBoxPreparedI completedBox completedMap
+    entryMap
+  rw [p.store_vars, p.store_fuel, p.store_pms, completeFix_filter_eq]
+
+/-- On a freshly prepared model the twin computes the reference box. -/
 theorem completedBoxPreparedI_eq (m : Model) (es : List Entry) :
     completedBoxPreparedI (prepareModel m) es = completedBox m es := by
-  show (⟨mapStore (completeFix (m.variables.filter isInitVar) m.variables.length
-    (es.foldl (fun acc e => acc.insert e.name e.value.toValue)
-      (paramMap m)))⟩ : StoreBox) = _
-  rw [completeFix_filter_eq]
-  rfl
+  rw [← completedBoxPrepared_eq_impl, completedBoxPrepared_eq, prepareModel]
 
 /-- The prepared constraint list preserves the constraint items in
     order. -/

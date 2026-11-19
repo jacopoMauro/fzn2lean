@@ -106,15 +106,29 @@ theorem token_beq_eq_decide (a b : Token) : (a == b) = decide (a = b) := by
 `expectTok` is the workhorse of the parser: several calls per item,
 each on the hot path.  Its body decides equality through
 `DecidableEq Token`, whose derived implementation dispatches on
-constructor indices; the fast twin below decides the same through the
-derived `BEq` (also structural).  `expectTokFast_eq` proves the two
-bodies equal, and `@[implemented_by]` swaps the compiled code — the
-kernel and every proof keep seeing the original definition.  (Same
-trust model as the `StoreBox`/`completedBox` fix in
-`FznSolution.lean`.) -/
+constructor indices; the fast twin decides the same through the
+derived `BEq` (also structural).  `expectTok_eq_fast` is the
+*kernel-checked* equation `@expectTok = @expectTokFast`: it `funext`s
+over the arguments and rewrites the `DecidableEq` test of the original
+body to the `BEq` test of the twin (`token_beq_eq_decide`).  The
+`@[csimp]` tag makes the compiler emit the twin; unlike
+`@[implemented_by]`, it is proof-backed, so the substitution is a seam
+the kernel and the seam audit can both check.  (Same trust model as
+the `StoreBox`/`completedBox` fix in `FznSolution.lean`.) -/
 
-/-- Fast twin of `expectTok` (BEq-decided). -/
-private def expectTokFast (t : Token) (what : String) (st : State) : Except String State :=
+/-- Consume a specific token, matching by decidable equality. -/
+def expectTok (t : Token) (what : String) (st : State) : Except String State :=
+  if h : st.pos < st.toks.size then
+    if st.toks[st.pos] = t then
+      .ok st.advance
+    else
+      .error s!"expected {what} at token {st.pos}"
+  else
+    .error s!"unexpected end of input, expected {what}"
+
+/-- Fast twin of `expectTok` (BEq-decided).  Non-private so the `@[csimp]`
+    tag can name it (`csimp` refuses a private replacement). -/
+def expectTokFast (t : Token) (what : String) (st : State) : Except String State :=
   if h : st.pos < st.toks.size then
     if st.toks[st.pos] == t then
       .ok { st with pos := st.pos + 1 }
@@ -123,8 +137,8 @@ private def expectTokFast (t : Token) (what : String) (st : State) : Except Stri
   else
     .error s!"unexpected end of input, expected {what}"
 
-/-- The fast twin computes the same function as the `expectTok` body
-    (restated here; the real `expectTok` is defined below). -/
+/-- The fast twin expresses the `expectTok` body (same `split`, with the
+    `DecidableEq` test rewritten to the `BEq` test). -/
 theorem expectTokFast_eq (t : Token) (what : String) (st : State) :
     expectTokFast t what st =
       (if h : st.pos < st.toks.size then
@@ -146,17 +160,24 @@ theorem expectTokFast_eq (t : Token) (what : String) (st : State) :
         simp [State.advance]
   · simp
 
-/-- Consume a specific token, matching by decidable equality. -/
-@[implemented_by expectTokFast]
-def expectTok (t : Token) (what : String) (st : State) : Except String State :=
-  if h : st.pos < st.toks.size then
-    if st.toks[st.pos] = t then
-      .ok st.advance
-    else
-      .error s!"expected {what} at token {st.pos}"
-  else
-    .error s!"unexpected end of input, expected {what}"
+/-- **The seam theorem**: the twin *is* the reference function, for every
+    token, label and state.  This is the universally quantified equation
+    the `@[csimp]` tag relies on (and the seam audit checks). -/
+theorem expectTok_eq_fast : @expectTok = @expectTokFast := by
+  funext t what st
+  rw [expectTokFast_eq]
+  unfold expectTok
+  split
+  · next hlt =>
+      split
+      · rfl
+      · rfl
+  · rfl
 
+/-- Compile `expectTok` to its twin.  `csimp` is proof-backed: the
+    substitution rests on `expectTok_eq_fast`, a kernel fact. -/
+@[csimp] theorem expectTok_eq_fast_csimp : @expectTok = @expectTokFast :=
+  expectTok_eq_fast
 
 /-- Parse an identifier token (any `[A-Za-z_][A-Za-z0-9_]*`). -/
 def parseIdent (st : State) : Except String (Ident × State) :=

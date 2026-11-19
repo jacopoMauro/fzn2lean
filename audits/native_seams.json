@@ -10,8 +10,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Compiler.accepts_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -22,8 +21,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Compiler.compileConstraints_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -34,8 +32,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Compiler.expandPlan_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -46,8 +43,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Compiler.extractConstraints_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -58,8 +54,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Compiler.shapeExpandModelWith_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -70,8 +65,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.DomC.hi?_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -82,8 +76,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.LitTable.internArray_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -94,8 +87,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.aieOut_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -106,8 +98,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.avbeOut_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -118,8 +109,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.avieOut_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -130,8 +120,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.backjump_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -142,8 +131,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.canonClause_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -154,8 +142,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.canonLit_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -166,8 +153,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.dedupItems_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -178,8 +164,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.highestBit_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -190,8 +175,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.linEqPlan_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -202,8 +186,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.linExtractBounds_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -214,8 +197,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.linGePlan_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -226,8 +208,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.linLePlan_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -238,8 +219,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.linPrunes_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -250,8 +230,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.linPrunesGe_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -262,8 +241,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.linTerms_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -274,8 +252,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.lowestBit_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -286,8 +263,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.minGoL_eq_minGoFast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -298,8 +274,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.registerProps_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -310,8 +285,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.slotsIntB_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -322,8 +296,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.sortUniqueInts_eq_mergeSortInts",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -334,8 +307,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.trailPush_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "csimp",
@@ -346,8 +318,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.fitsB_eq_fast",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -358,8 +329,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Checker.Solution.completedBoxI_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -370,8 +340,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Checker.Solution.mapStoreI_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -381,9 +350,8 @@
    "guarded": false,
    "guards": [],
    "carrier": null,
-   "thm": "LeanFzn.Checker.completedBoxPreparedI_eq",
-   "freeForm": true,
-   "implAlt": "LeanFzn.Checker.Solution.completedBox"
+   "thm": "LeanFzn.Checker.completedBoxPrepared_eq_impl",
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -394,8 +362,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Compiler.compileModelFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -406,20 +373,18 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Integration.emitSolutionFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
-   "kind": "impl_by",
+   "kind": "csimp",
    "ref": "LeanFzn.Parser.expectTok",
    "impl": "LeanFzn.Parser.expectTokFast",
    "file": "LeanFzn/Parser/Parser.lean",
    "guarded": false,
    "guards": [],
    "carrier": null,
-   "thm": "LeanFzn.Parser.expectTokFast_eq",
-   "freeForm": true,
-   "implAlt": "LeanFzn.Parser.expectTok"
+   "thm": "LeanFzn.Parser.expectTok_eq_fast_csimp",
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -430,8 +395,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.Dom.cardFast_eq_card",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -442,8 +406,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.Dom.holesIntsFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -454,8 +417,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.Dom.maxInt?Fast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -466,8 +428,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.Dom.minInt?Fast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -478,8 +439,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.Dom.smallIntsFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -490,8 +450,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.avieAbovePairFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -502,8 +461,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.avieBelowPairFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -514,8 +472,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.aviePinTargetOkBFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -526,8 +483,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.aviePinTargetResFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -538,8 +494,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.avieSingleBadBFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -550,8 +505,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.avieSingleWFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -562,8 +516,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.avieTableMemBFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -574,8 +527,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.booleanSlotBFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -586,8 +538,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.domsIntOnlyBFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -598,8 +549,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.filterFrameFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -610,8 +560,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.gateOkFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -622,8 +571,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.linCauseMaxPairFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -634,8 +582,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.linCauseMinPairFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -646,8 +593,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.maxContribFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -658,8 +604,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.minContribFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -670,8 +615,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.narrowHiFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -682,8 +626,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.narrowLoFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -694,8 +637,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.pinIntFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -706,8 +648,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.propArrayIntElementFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -718,8 +659,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.propArrayIntElementVFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -730,8 +670,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.propArrayVarIntElementFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -742,8 +681,7 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.propLinEq2Fast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   },
   {
    "kind": "impl_by",
@@ -754,9 +692,8 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Solver.Propagation.slotHasBoolFast_eq",
-   "implAlt": null,
-   "freeForm": false
+   "implAlt": null
   }
  ],
- "about": "One entry per native substitution: `ref` is the definition the proofs use, `impl` the code the compiler emits instead, and `thm` the kernel-checked theorem `ref = impl` (under the entry's binders). `guarded` entries must also name `guards` and a `carrier` proving every call site satisfies them. `freeForm` entries are derived equalities whose statement goes through the seam (e.g. `completedBoxPreparedI (prepareModel m) es = completedBox m es`); they are reviewed by hand and still `#check`ed by the wrapper. impl_by rows are discovered from the environment; csimp rows come from the source-level `@[csimp] theorem` statements parsed by audits/native_seams_scan.py (Lean does not export the csimp state through .olean files)."
+ "about": "One entry per native substitution: `ref` is the definition the proofs use, `impl` the code the compiler emits instead, and `thm` the kernel-checked theorem `ref = impl` (under the entry's binders). Every entry's theorem must state the equation for *all* inputs: the audit rejects an extra premise (`Q \u2192 ref x = impl x`) on an unconditional entry, and it checks that the two sides' head constants are `ref` and `impl` (or `implAlt`) rather than merely mentioning them. There is no free-form escape category. `guarded` entries must also name `guards` and a `carrier` proving every call site satisfies them. impl_by rows are discovered from the environment; csimp rows come from the source-level `@[csimp] theorem` statements parsed by audits/native_seams_scan.py (Lean does not export the csimp state through .olean files)."
 }

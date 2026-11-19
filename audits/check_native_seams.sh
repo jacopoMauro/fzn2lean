@@ -67,6 +67,103 @@ PY
     exit 1
   fi
   echo "SELF-TEST OK: the broken inventory was rejected"
+
+  # Second case: a seam theorem with an *extra premise*.  A valid seam
+  # theorem is `forall ..., ref ... = impl ...`; one of the form
+  # `forall ..., Q -> ref ... = impl ...` is only sound on the inputs
+  # satisfying `Q`, so the audit must reject it even though the names and
+  # the orientation are exactly right.  The scratch theorem is elaborated by
+  # a metaprogram inserted into a copy of the audit module (inside its
+  # namespace, before the module trailer): the statement is the real seam
+  # statement with a `True` premise, the proof is a placeholder, and the
+  # audit must reject it on the *statement* test.
+  mkdir -p "$TMP/extra/audits"
+  cp "$ROOT/audits/NativeSeams.lean" "$TMP/extra/audits/NativeSeams.lean"
+  cp "$ROOT/audits/native_seams_scan.py" "$TMP/extra/audits/"
+  cat >"$TMP/block.lean" <<'LEAN'
+-- Self-test scratch declarations, inserted inside `namespace NativeSeams`.
+
+/-- The scratch seam theorem: the real `expectTok` seam theorem's type with
+    one extra premise `True` in front.  The audit must reject this shape on
+    the statement test (an extra premise is not a seam). -/
+def withPremise (ci : ConstantInfo) : MetaM (Expr × Expr) := do
+  Meta.forallTelescope ci.type fun xs body => do
+    Meta.withLocalDeclD `h (mkConst ``True) fun h => do
+      let ty ← Meta.mkForallFVars (xs.push h) body
+      let val ← Meta.mkLambdaFVars (xs.push h) (mkApp2 (mkConst ``sorryAx [.zero]) body (mkConst ``Bool.true))
+      return (ty, val)
+
+/-- Run the audit against an environment that also holds the extra-premise
+    declaration. -/
+unsafe def selfTestMain (args : List String) : IO UInt32 := do
+  let (env₀, failures) ← loadEnv
+  let env ←
+    match env₀.find? `LeanFzn.Parser.expectTok_eq_fast with
+    | none => throw <| IO.userError "self-test: `expectTok_eq_fast` is missing"
+    | some ci =>
+        let (((ty, val), _), _) ←
+          (withPremise ci).run {} |>.toIO
+            { fileName := "<native-seams-self-test>", fileMap := default }
+            { env := env₀ }
+        let decl : Declaration :=
+          .thmDecl { name := `NativeSeams.expectTokFast_eq_with_premise,
+                     levelParams := [], type := ty, value := val }
+        match env₀.addDeclCore 0 0 decl none with
+        | .ok env => pure env
+        | .error ex =>
+            let msg ← (ex.toMessageData {}).toString
+            throw <| IO.userError s!"self-test: scratch declaration rejected: {msg}"
+  let root := (args.filter (fun a => !a.startsWith "--")).headD "."
+  let log ← IO.mkRef #[]
+  for f in failures do log.modify (·.push s!"FAIL {f}")
+  let fails ←
+    match ← (try IO.FS.readFile (root ++ "/audits/native_seams.json")
+              catch _ => pure "") with
+    | "" => do log.modify (·.push "FAIL cannot read the inventory"); pure 1
+    | txt =>
+        match Json.parse txt >>= parseInventory with
+        | .error err => do log.modify (·.push s!"FAIL {err}"); pure 1
+        | .ok inv =>
+            check env (explicitImplementedBy env)
+              (csimpSeams env csimpFromSource) inv log
+  for e in ← log.get do IO.println e
+  return if fails == 0 then 0 else 1
+LEAN
+  python3 - "$TMP/extra/audits/NativeSeams.lean" "$TMP/block.lean" <<'PY'
+import sys
+src, block_path = sys.argv[1], sys.argv[2]
+s = open(src, encoding="utf-8").read()
+block = open(block_path, encoding="utf-8").read()
+anchor = "\nend NativeSeams\n"
+assert s.rindex(anchor) > 0, "expected the module trailer"
+i = s.rindex(anchor)
+s = s[:i] + "\n" + block + s[i:]
+old = "  NativeSeams.runMain args"
+assert s.count(old) == 1, "expected one runMain call"
+s = s.replace(old, "  NativeSeams.selfTestMain args")
+open(src, "w", encoding="utf-8").write(s)
+PY
+  python3 - "$ROOT/audits/native_seams.json" \
+      "$TMP/extra/audits/native_seams.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+target = next(e for e in data["seams"]
+              if e["ref"] == "LeanFzn.Parser.expectTok")
+target["thm"] = "NativeSeams.expectTokFast_eq_with_premise"
+json.dump(data, open(sys.argv[2], "w", encoding="utf-8"), indent=1)
+PY
+  if lake env lean --run "$TMP/extra/audits/NativeSeams.lean" -- "$TMP/extra" \
+       >"$TMP/extra.log" 2>&1; then
+    echo "SELF-TEST FAILED: a seam theorem with an extra premise was accepted" >&2
+    cat "$TMP/extra.log" >&2
+    exit 1
+  fi
+  if ! grep -q 'extra premise' "$TMP/extra.log"; then
+    echo "SELF-TEST FAILED: the extra-premise case gave no such FAIL line" >&2
+    cat "$TMP/extra.log" >&2
+    exit 1
+  fi
+  echo "SELF-TEST OK: a seam theorem with an extra premise was rejected"
   exit 0
 fi
 

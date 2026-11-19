@@ -509,7 +509,9 @@ the completion walk over that (shorter) plan are paid
 lemma (`completeFix_filter_eq`) proves the filtered completion walk
 computes the same map as the full one, because a declaration without
 an initializer is a fixed point of one completion step, and
-`completedBoxPreparedI_eq` proves the twin equal to `completedBox`. -/
+`completedBoxPrepared_eq_impl` proves the twin equal to `completedBox`
+for every `PreparedModel` (its proof fields pin the cached base to
+the model). -/
 
 /-- One pre-dispatched constraint: the constraint item paired with its
     predicate twin looked up in `dispatchMap` (or `none` when the name
@@ -562,13 +564,18 @@ structure PreparedStore where
       computes the same map — `completePass_filter_eq`). -/
   vars : List VarDeclItem
   /-- The completion fuel: the number of variable declarations (the
-      same bound `completedBox` uses). -/
+      same bound `completedMap` uses). -/
   fuel : Nat
   deriving Nonempty, Inhabited
 
 /-- A model plus everything a batch of solution checks can reuse: the
-    pre-dispatched constraints, the two static gates' results, and the
-    declared-variable set. -/
+    pre-dispatched constraints, the two static gates' results, the
+    declared-variable set, and the prepared store base — together with
+    the *proofs* that the cached data is the model's data.  The proof
+    fields are what makes the seam of `completedBoxPrepared` universally
+    true: a hand-built value can no longer carry a store unrelated to
+    its model, so `completedBoxPrepared p es = completedBoxPreparedI p
+    es` holds for **every** `p : PreparedModel`. -/
 structure PreparedModel where
   /-- The model being checked. -/
   model : Model
@@ -584,7 +591,13 @@ structure PreparedModel where
   /-- The prepared store base: parameters pre-inserted and
       the initializer-only completion plan. -/
   store : PreparedStore
-  deriving Nonempty, Inhabited
+  /-- The store's base is the model's parameter map. -/
+  store_pms : store.pms = paramMap model
+  /-- The store's plan is the model's initializer-only plan. -/
+  store_vars : store.vars = model.variables.filter isInitVar
+  /-- The store's fuel is the model's variable count (the bound
+      `completedMap` uses). -/
+  store_fuel : store.fuel = model.variables.length
 
 /-- Pre-dispatch every constraint of a model through the verified
     hash map. -/
@@ -601,6 +614,21 @@ def prepareModel (m : Model) : PreparedModel where
   unsupported := firstUnsupportedFast m
   declaredVars := Std.HashSet.ofList (m.variables.map (fun d => d.name.name))
   store := ⟨paramMap m, m.variables.filter isInitVar, m.variables.length⟩
+  store_pms := rfl
+  store_vars := rfl
+  store_fuel := rfl
+
+namespace PreparedModel
+
+/-- The empty prepared model (built by `prepareModel`, so its proof
+    fields hold by `rfl`).  Written by hand because a structure with
+    proof fields cannot `deriving Inhabited`. -/
+instance : Inhabited PreparedModel := ⟨prepareModel default⟩
+
+/-- The empty prepared model as a `Nonempty` witness. -/
+instance : Nonempty PreparedModel := ⟨prepareModel default⟩
+
+end PreparedModel
 
 namespace Internal
 
@@ -619,9 +647,13 @@ end Internal
     logical body is literally `completedBox p.model es` (the kernel
     sees the reference construction; `checkPreparedDyn_eq` therefore
     needs no new store theorem), while the compiled code runs the
-    incremental twin above (the plan lemma `completeFix_filter_eq`
-    guarantees the twin computes the same map: the filtered walk is
-    the full walk, and the parameters base is `paramMap`'s twin). -/
+    incremental twin above.  The seam theorem
+    `completedBoxPrepared_eq_impl` is the universally quantified
+    equation `completedBoxPrepared p es = completedBoxPreparedI p es`
+    (for every `p : PreparedModel`, not only fresh ones): the proof
+    fields of `PreparedModel` pin the cached base to the model
+    (`store_pms`, `store_vars`, `store_fuel`), and the filtered walk is
+    the full walk (`completeFix_filter_eq`). -/
 @[implemented_by completedBoxPreparedI]
 def completedBoxPrepared (p : PreparedModel) (es : List Entry) : StoreBox :=
   completedBox p.model es

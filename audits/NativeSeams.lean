@@ -117,6 +117,76 @@ private partial def headIs (e : Expr) (n : Name) : Bool :=
       | .letE _ _ v b _ => headIs b n || headIs v n
       | _ => false
 
+/-- `true` when the binder domain is (syntactically) `Prop`: `Sort 0`, `Prop`
+itself, or an application whose head is a `Prop`-valued constant such as
+`True`, `And …`.  Used only to detect an extra hypothesis. -/
+def domainIsProp (d : Expr) : Bool :=
+  match d.consumeMData.getAppFn with
+  | .sort .zero => true
+  | .const n _ => n == ``True || n == ``False
+  | _ => false
+
+/-- `true` when the binder domain is a *type* (`Sort u` with `u ≠ 0`), i.e.
+an ordinary argument rather than a hypothesis.  `Expr.isProp` is not reliable
+for imported constants in a bare `lean --run` environment, so the test looks at
+the domain's own sort instead: `True` is `Prop`, a `Tile`/`String`/function
+domain is not. -/
+def isTypeDomain (d : Expr) : Bool :=
+  match d with
+  | .sort (.succ _) => true
+  | .sort .zero => false
+  | _ => false
+
+/-- Does the type carry a *non-argument* hypothesis: a binder whose domain is
+not a type (`Prop`-valued, for example `True` or a proposition variable)?  A
+seam theorem must not have one: an extra premise makes the compiled
+substitution sound only on the inputs satisfying it. -/
+def hasHypAfterBinders (ty : Expr) : Bool :=
+  let rec go (e : Expr) (fuel : Nat) : Bool :=
+    match fuel, e with
+    | 0, _ => false
+    | _, .forallE _ d b _ =>
+        -- A binder whose domain is *literally* `Prop` (up to mdata/`defEq`
+        -- transparency) is a hypothesis, not an argument.  A domain that is a
+        -- proposition *variable* (`Q : Prop` bound at the front) cannot be
+        -- told apart from a type variable without a full type checker, and
+        -- `Expr.isProp` is unreliable for imported constants in a bare
+        -- `lean --run` environment, so the test is syntactic: `Prop` itself,
+        -- an application of a `Prop`-returning constant, or a `Sort 0`.  The
+        -- literals the self-test uses (`True`) are covered.
+        if domainIsProp d then true else go b (fuel - 1)
+    | _, _ => false
+  go ty 64
+
+/-- `true` when the conclusion of `ty` (after dropping the `∀` prefix) is the
+equality `ref … = impl …` with the name test applied to the *head constants*
+of the two sides (or `ref`/`implAlt`); the sides may be applied, made pointwise
+through `funext`, or partly unfolded (`@f = @g`).  This is the strong version
+of the `seamShape?` test: it rejects a statement that merely mentions both
+names. -/
+def headEq? (ty : Expr) (ref impl : Name) (implAlt : Option Name := none) : Bool :=
+  let body := dropBinders ty
+  let sideOk (e : Expr) (n : Name) : Bool :=
+    headIs e n || headIs (match dropBinders e with
+      | .lam _ _ b _ => b
+      | e => e) n
+  let oneSide (a b : Expr) : Bool :=
+    (sideOk a ref && sideOk b impl) || (sideOk b ref && sideOk a impl) ||
+    match implAlt with
+    | some alt => (sideOk a ref && sideOk b alt) || (sideOk b ref && sideOk a alt)
+    | none => false
+  if let some (_, lhs, rhs) := body.eq? then oneSide lhs rhs
+  else
+    -- a pointwise theorem `∀ x, f x = g x` (the prefix is not only types) or
+    -- a `funext` body: look for the equality below the lambdas
+    let rec under (e : Expr) (fuel : Nat) : Bool :=
+      match fuel, e with
+      | 0, _ => false
+      | _, .lam _ _ b _ => under b (fuel - 1)
+      | _, .forallE _ _ b _ => under b (fuel - 1)
+      | _, e => if let some (_, l, r) := e.eq? then oneSide l r else false
+    under body 64
+
 /-- `true` when the elaborated type is `∀ …, ref … = impl …` in either
 orientation.  The binders are dropped first; the two sides may be applied to
 any arguments because several seam theorems state the equality after `funext`
@@ -284,13 +354,6 @@ structure Entry where
   /-- A second declaration the seam theorem may mention instead of `impl`
   (some twins are stated against the reference of a *nested* seam). -/
   implAlt : Option Name := none
-  /-- When set, the entry's statement is accepted without the name test:
-  the theorem is a *derived* equality whose statement reduces through the
-  seam (for example `completedBoxPreparedI (prepareModel m) es =
-  completedBox m es`).  Every such entry must also pass the wrapper's
-  `#check` and is reviewed by hand; the justification lives in the
-  inventory's `about` text. -/
-  freeForm : Bool := false
   /-- The source file the reference declaration is defined in (for the
   human reviewer; the check does not depend on it). -/
   file : Option String
@@ -370,12 +433,14 @@ private def parseEntry (j : Json) : Except String Entry := do
     match obj.get? "implAlt" with
     | some (.str s) => some s.toName
     | _ => none
-  let freeForm :=
-    match obj.get? "freeForm" with
-    | some (.bool b) => b
-    | _ => false
+  -- Every entry's theorem must state `ref = impl` under binders.  There is
+  -- no escaped ("free-form") category: `completedBoxPrepared` and
+  -- `expectTok` were the last two, and they now have universally quantified
+  -- seam theorems like every other row.
+  if obj.contains "freeForm" then
+    throw "`freeForm` is not a valid entry field: every seam theorem must state `ref = impl`"
   pure { kind, ref := ← nm "ref", impl := ← nm "impl", thm := ← nm "thm",
-         guarded, guards, carrier, implAlt, freeForm, file := file.map toString }
+         guarded, guards, carrier, implAlt, file := file.map toString }
 
 /-- Read the whole inventory file (`{"seams": [...]}`). -/
 def parseInventory (j : Json) : Except String (List Entry) := do
@@ -467,8 +532,12 @@ def check (env : Environment) (implSeams csSeams : Array Seam)
     match env.find? e.thm with
     | none => fail s!"`{e.thm}` (the seam theorem for `{e.ref}`) does not exist"
     | some ci =>
-        match (if e.freeForm then some (1, false) else
-                seamShape? e.ref e.impl ci.type e.implAlt) with
+        -- An unconditional seam must not carry a hypothesis beyond its
+        -- arguments: `Q → ref x = impl x` is sound only on the inputs
+        -- satisfying `Q`, which is the escape hatch this audit closes.
+        if !e.guarded && hasHypAfterBinders ci.type then
+          fail s!"`{e.thm}` has an extra premise: an unconditional seam must be `∀ …, {e.ref} … = {e.impl} …`"
+        match seamShape? e.ref e.impl ci.type e.implAlt with
         | none =>
             fail s!"`{e.thm}` does not state `{e.ref}` = `{e.impl}` (under binders)"
         | some (_, guarded) =>
@@ -485,6 +554,22 @@ def check (env : Environment) (implSeams csSeams : Array Seam)
                 | some _ => pure ()
             else if !e.guards.isEmpty || e.carrier.isSome then
               fail s!"unconditional entry `{e.ref}` must name no guards/carrier"
+  -- 3. The *elaborated* form of every seam theorem: an unconditional seam
+  --    must have no hypothesis beyond its arguments (an extra premise
+  --    `Q → ref x = impl x` would make the substitution sound only on the
+  --    inputs satisfying `Q`, which is exactly the escape hatch this audit
+  --    exists to close).  The statement is also re-checked with the entry's
+  --    own `ref`/`impl` heads (head constants, not mere name containment).
+  for e in inventory do
+    unless e.guarded do
+      match env.find? e.thm with
+      | none => pure ()  -- already reported above
+      | some ci =>
+          let ty := ci.type
+          if hasHypAfterBinders ty then
+            fail s!"`{e.thm}` has an extra premise: an unconditional seam must be `∀ …, {e.ref} … = {e.impl} …`"
+          if !headEq? ty e.ref e.impl e.implAlt then
+            fail s!"`{e.thm}` does not have `{e.ref}` and `{e.impl}` as the two sides of its conclusion"
   let fails ← failsRef.get
   log.emit s!"checked {implSeams.size} implemented_by and {csSeams.size} csimp seams against {inventory.length} inventory entries"
   if fails == 0 then
@@ -514,7 +599,7 @@ def csimpModules : List Name := [
   `LeanFzn.Engine.Props.LinearExt.Plans, `LeanFzn.Engine.Queue.Worklist,
   `LeanFzn.Engine.Trail, `LeanFzn.Solver.Propagation.EngineCore,
   `LeanFzn.Compiler.Compile, `LeanFzn.Compiler.Extract,
-  `LeanFzn.Compiler.SetShape
+  `LeanFzn.Compiler.SetShape, `LeanFzn.Parser
 ]
 
 unsafe def loadEnv : IO (Environment × Array String) := do
@@ -595,7 +680,9 @@ def csimpFromSource : List (Name × Name × Name) := [
     `LeanFzn.Compiler.extractConstraints_eq_fast),
   (`LeanFzn.Compiler.shapeExpandModelWith,
     `LeanFzn.Compiler.shapeExpandModelWithFast,
-    `LeanFzn.Compiler.shapeExpandModelWith_eq_fast)
+    `LeanFzn.Compiler.shapeExpandModelWith_eq_fast),
+  (`LeanFzn.Parser.expectTok, `LeanFzn.Parser.expectTokFast,
+    `LeanFzn.Parser.expectTok_eq_fast_csimp)
 ]
 
 /-- The audit's entry point.  `--print-inventory` renders the required
