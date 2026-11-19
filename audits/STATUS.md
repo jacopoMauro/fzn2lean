@@ -4,8 +4,10 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: landing of round 1 (`L1`/`L0`, commit `64e50db`).
-Every number below was produced on that commit; the log paths name the run.
+Last updated: landing of `L3` (release gate) on top of round 1.
+The `run_gates.sh` numbers were produced on `64e50db` and re-confirmed on a
+clean checkout of `b61858d`; the release-gate run used the same sources plus
+the snapshot-list fix described below. Log paths name each run.
 
 ## What is certified
 
@@ -50,11 +52,28 @@ tested, not proved; the oracles are independent evidence, never a pass source.
 | Quick suite | 11/11 complete, contract agreement 11/11, witnesses 8/8 |
 | Coverage fuzz vs Gecode 6.4.0 | 842 models, 776 comparisons, 776 agree, 66 unsupported (rate 0.078) |
 | `audits/check_repo_minimal.py` | pass: 159 support files audited, 1 allow-listed |
-| Release gate (`audits/run_release_gates.sh`) | not yet run on `main` (step L3) |
+| Release gate (`audits/run_release_gates.sh`) | PASS — 10/10 cohort cases (3 SAT, 2 UNSAT, 3 optimal, 2 honest incomplete), PGO and non-PGO binaries byte-distinct (`d651f52…`/`1340ee6…`) with identical deterministic counters, every witness re-checked by both front doors, oracles minizinc 2.10.1 + fzn-gecode 6.4.0 recorded by hash |
 
 The independent oracles are the pinned MiniZinc 2.10.1 bundle with Gecode
 6.4.0 (`audits/install_oracles.sh`). A missing oracle fails the gate; it is
 never a silent pass.
+
+## Release gate repair (L3)
+
+The first release-gate run on `main` exposed two defects in the gate itself;
+both are fixed in the same landing and the rerun above is the evidence.
+
+- The frozen snapshot allowlist omitted four files whose reviewed hashes the
+  semantic inventory checks (`Tests/Cli/test_admission.py`,
+  `Tests/Compiler/AdmissionTest.lean`, `Tests/Checker/Fast.lean`,
+  `Tests/Parser/LexicalSpec.lean`), so the frozen check reported them stale
+  and the gate stopped before building. They are now in the snapshot.
+- The gate exported the MiniZinc bundle's library directory as the
+  comparator's `LD_LIBRARY_PATH`; the bundle's stub libraries broke `git`
+  inside the comparator (`undefined symbol: pcre2_maketables_free_8`). The
+  prefix now travels as `LEANFZN_ORACLE_LIB` and only oracle child processes
+  prepend it (`release_compare.oracle_child_env`), the convention already used
+  by `audits/coverage_fuzz.py`.
 
 ## Open gaps
 

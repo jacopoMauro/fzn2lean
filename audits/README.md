@@ -313,7 +313,12 @@ semantic inventory, builds both variants serially under `tmp/lake.lock` with `ni
 and distinct binary hashes, then runs `audits/release_cohort.tsv` through the
 snapshot copies of `audits/release_compare.py` and `audits/fixed_k.py`. The
 comparator is invoked with `--require-snapshot-harness`, so a byte-level
-substitution of either harness is a setup error rather than a pass. It requires
+substitution of either harness is a setup error rather than a pass. The
+snapshot allowlist must contain every file whose reviewed hash the semantic
+inventory checks, or the frozen check reports the missing files as stale. The
+oracle runtime prefix reaches the comparator as `LEANFZN_ORACLE_LIB` and is
+prepended only for oracle children: the bundle's stub libraries in the gate's
+own `LD_LIBRARY_PATH` break `git`, which the comparator calls for provenance. It requires
 identical deterministic single-worker counters and terminal classes, equal
 objectives/optima where known, every witness accepted by both `leanfzn check`
 front doors, and every fixed-k `model_sha256` equal to the frozen fixture; it

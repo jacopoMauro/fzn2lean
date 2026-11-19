@@ -342,6 +342,24 @@ def git_provenance(root: Path) -> dict:
     }
 
 
+def oracle_child_env() -> dict:
+    """Environment for an oracle child process.
+
+    The pinned MiniZinc bundle ships stub copies of glibc-adjacent libraries
+    (``libselinux.so.1`` and friends) in ``lib/``.  Putting that directory on
+    this process's own ``LD_LIBRARY_PATH`` breaks unrelated tools -- ``git``
+    dies with ``undefined symbol: pcre2_maketables_free_8`` -- so the gate
+    exports the prefix as ``LEANFZN_ORACLE_LIB`` and only oracle children get
+    it prepended here (the convention of ``audits/coverage_fuzz.py``).
+    """
+    env = dict(os.environ)
+    lib = env.get("LEANFZN_ORACLE_LIB", "")
+    if lib:
+        env["LD_LIBRARY_PATH"] = lib + (":" + env["LD_LIBRARY_PATH"]
+                                        if env.get("LD_LIBRARY_PATH") else "")
+    return env
+
+
 def oracle_provenance(required: bool) -> dict:
     """Version and hash of the independent oracles on PATH.
 
@@ -364,7 +382,8 @@ def oracle_provenance(required: bool) -> dict:
             # fzn-gecode has no --version flag: it parses that as a file name
             # and exits 1, so the version banner of -help is the record.
             p = subprocess.run([found[name], flag], stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, timeout=60)
+                               stderr=subprocess.PIPE, timeout=60,
+                               env=oracle_child_env())
             probes[name] = ((p.stdout or b"").decode("utf-8", "replace")
                             + (p.stderr or b"").decode("utf-8", "replace"))
     except (OSError, subprocess.SubprocessError) as exc:

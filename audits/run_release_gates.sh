@@ -168,6 +168,13 @@ paths = [
     "audits/check_semantic_inventory.py",
     "specification",
     "Tests/Semantics",
+    # Every file whose reviewed hash the inventory checks must be in the
+    # snapshot, or the frozen check reports them stale (missing) and the
+    # gate fails before building anything.
+    "Tests/Cli/test_admission.py",
+    "Tests/Compiler/AdmissionTest.lean",
+    "Tests/Checker/Fast.lean",
+    "Tests/Parser/LexicalSpec.lean",
     "Tests/Audits/test_semantic_inventory.py",
     "audits/benchmark_fixtures",
     "Tests/Fixtures/Solver",
@@ -337,9 +344,13 @@ extra_args=()
 if [ -n "${RELEASE_MEASURE_LOCK:-}" ]; then
   extra_args=(--measure-lock "$RELEASE_MEASURE_LOCK")
 fi
+# The oracle runtime prefix travels as LEANFZN_ORACLE_LIB, never as this
+# process's LD_LIBRARY_PATH: the bundle's stub libraries break `git`, which the
+# comparator calls for its provenance record.  The comparator prepends it for
+# oracle children only (`oracle_child_env`).
 RELEASE_ID="$RELEASE_ID" \
 PATH="${EXPORTED_PATH_PREFIX:+$EXPORTED_PATH_PREFIX:}$PATH" \
-LD_LIBRARY_PATH="$EXPORTED_LD_LIBRARY_PATH" \
+LEANFZN_ORACLE_LIB="$EXPORTED_LD_LIBRARY_PATH" \
 python3 -B "$SNAPSHOT_COMPARE" \
   --pgo-binary "$PGO_BIN" \
   --nopgo-binary "$NOPGO_BIN" \
