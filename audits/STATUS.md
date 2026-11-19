@@ -4,10 +4,12 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: landing of `L3` (release gate) on top of round 1.
-The `run_gates.sh` numbers were produced on `64e50db` and re-confirmed on a
-clean checkout of `b61858d`; the release-gate run used the same sources plus
-the snapshot-list fix described below. Log paths name each run.
+Last updated: documentation-only landing that corrects this file's evidence
+header and names the gated theorems (no code change). The full validation
+(`lake build`, axiom audit, `run_gates.sh`, `run_release_gates.sh`) was rerun
+on 19 November 2026 at the commit that carried the `L3` gate-script fixes, so
+the evidence table below names one commit for every row and its log paths
+refer to that run.
 
 ## What is certified
 
@@ -21,9 +23,9 @@ All statements are relative to the project's formal semantics
 | Parsing | `parseModel_ok_iff_valid`, `parseModel_iff_sourceGrammar` | Same policy; fuel bound proved sufficient |
 | Solution syntax | `parseSolution_ok_iff_valid`, `parseSolution_eq_ok_iff_grammar`, `Checker/SolutionGrammar` | Supported assignment fragment; floats and general expressions rejected |
 | Solution emission | `emitCertifiedSolution_roundTrip`, `parse_emitCertifiedSolution_of_satisfies` | `Satisfies`/store-typing and `PrintableSolutionName` |
-| Satisfaction | `solveModel_sat_correct`, `solveModel_unsat_correct`, `compileFull_exact`, `compileFull_covers` | `WellFormed fullSig m` and successful compilation of the admitted fragment |
+| Satisfaction | `gatedSolveModel_sat_correct`, `gatedSolveModel_unsat_correct`, `gatedSolveModel_unsat_correct_raw` (public guarantee); `solveModel_sat_correct`, `solveModel_unsat_correct`, `compileFull_exact`, `compileFull_covers` (source semantics) | The public row needs only `GatedModel`, which carries the gate's premise; the source-semantics row requires `WellFormed fullSig m` and successful compilation of the admitted fragment |
 | Gated verdicts | `Gate`/`GateProof` (P0): the driver returns a verdict only through `GatedModel` | `audits/check_gate_usage.py` — 3 raw-`Model` verdict functions, all allow-listed helpers or proved wrappers |
-| Optimization | `optimizeCore_optimal`, `optimizeCore_unsat`, `compileOpt_exact`, `compileOpt_covers`, `compileOpt_optimal` | Completed run only; incomplete incumbents make no optimality claim |
+| Optimization | `gatedOptimizeCore_solution_sound`, `gatedOptimizeCore_improving`, `gatedOptimizeCore_optimal`, `gatedOptimizeCore_unsat`, `gatedOptimizeCore_unsat_raw`, `gatedOptimizeCoreSeed_*`, `gatedOptimizeCoreLns_*` (public guarantee); `optimizeCore_optimal`, `optimizeCore_unsat`, `compileOpt_exact`, `compileOpt_covers`, `compileOpt_optimal` (source semantics) | Completed run only; incomplete incumbents make no optimality claim |
 | Reports and CLI | `satisfaction_report_truthful`, `optimization_report_truthful`, `terminalKind_*` | Back-translation from the actual result; unknown/incomplete/unsupported stay truthful |
 | JSONL | `Report/Proofs` (`terminal_toJson_*`, `error_toJson_exit`) | `Lean.Data.Json` printer/parser trusted; member order unspecified |
 | Native substitutions | `audits/native_seams.json` seam theorems (`ref = impl` or exact shape) | Two free-form entries (`completedBoxPrepared`, `expectTok`) are existence-checked only (W7b) |
@@ -36,7 +38,7 @@ with a registered equality theorem that `audits/check_native_seams.sh` accepts.
 The Python wrapper, the benchmark harnesses and the MiniZinc/Gecode oracles are
 tested, not proved; the oracles are independent evidence, never a pass source.
 
-## Validation evidence (commit `64e50db`)
+## Validation evidence (one commit: the `L3` gate-script fixes)
 
 | Check | Result |
 | --- | --- |
@@ -92,9 +94,8 @@ both are fixed in the same landing and the rerun above is the evidence.
 
 ## Next steps
 
-1. Run the release gate once on `main` and record the result here (L3).
-2. Land the round-2 packages in the order fixed by the coordination plan
+1. Land the round-2 packages in the order fixed by the coordination plan
    (`W5` and `W7b`, then `W6` and `W8`), updating this file at each landing.
-3. Keep the semantic inventory reviewed: a changed implementation, helper or
+2. Keep the semantic inventory reviewed: a changed implementation, helper or
    reference invalidates its hash, and the gate fails until the contract is
    re-reviewed.
