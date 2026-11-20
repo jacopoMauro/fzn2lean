@@ -61,7 +61,9 @@ are mandatory for the gates: a missing oracle fails the run instead of being
 skipped. Compiler-level substitutions (`@[csimp]`, `@[implemented_by]`) are
 admitted only with a registered equality theorem that
 `bash audits/check_native_seams.sh` accepts, backed by the inventory in
-`audits/native_seams.json`.
+`audits/native_seams.json`. Every row states `ref = impl` for all inputs; an
+extra premise on an unconditional seam is rejected by kernel type inference,
+and `--self-test` exercises a broken target and four premise shapes.
 
 See [audits/STATUS.md](audits/STATUS.md) for the assurance boundaries, the
 latest validation evidence with its commit, the open gaps and the next steps.
@@ -121,7 +123,7 @@ column states the assumptions and the trust that remains outside the proof.
 | JSONL encoding and transport | `Report/Proofs` (`terminal_toJson_event`, `terminal_toJson_exit`, `error_toJson_exit`) and `Tests/Cli/test_protocol.py` | `Lean.Data.Json`'s printer/parser and byte output are trusted; object member order is unspecified and consumers must decode, not byte-compare. |
 | Python MiniZinc wrapper | `Tests/Audits/test_wrapper_protocol.py`, `Tests/Audits/test_wrapper.py`, `minizinc-wrapper/test.sh` against pinned MiniZinc 2.10.1 | The Python process/pipe/cancellation layer is tested, not formally verified; the tests are a finite matrix over committed scenarios. |
 | Gated public verdicts | `Gate`/`GateProof`: the driver answers only through `GatedModel`; `audits/check_gate_usage.py` rejects other routes | The gate is proved for the satisfaction and optimization routes (the `gated*` rows above) and threaded through the portfolios and phased routes; the portfolio merge of gated results goes through `gate`. |
-| Native substitutions | `audits/native_seams.json` seam theorems, `audits/check_native_seams.sh` | Every `@[csimp]`/`@[implemented_by]` entry needs a registered equality theorem; two free-form entries are existence-checked only. |
+| Native substitutions | `audits/native_seams.json` seam theorems, `audits/check_native_seams.sh` | Every `@[csimp]`/`@[implemented_by]` entry needs a registered equality theorem; an unconditional seam may not carry an extra premise (checked by inference on the elaborated type) and a guarded seam must name a carrier. `audits/checker_performance.md` records the before/after timing. |
 | Lean/C code generation and release artifacts | `audits/run_axiom_audit.sh`, `audits/check_module_boundaries.py`, `audits/run_gates.sh`, `audits/run_release_gates.sh` | These gates check axiom hygiene, module boundaries, tests and the isolated PGO/non-PGO cohort; a passing release run is not established by this table. The compiler, LLVM/clang, linker and OS runtime remain trusted; the release cohort is finite evidence, not a proof of compiled-code correctness. The Docker image rebuilds from the same source and is not itself gated. |
 
 ### Parser

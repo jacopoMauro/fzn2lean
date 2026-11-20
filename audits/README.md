@@ -25,6 +25,30 @@ python3 audits/check_module_boundaries.py
 python3 -B audits/check_repo_minimal.py
 ```
 
+## Native substitutions
+
+`bash audits/check_native_seams.sh` is the mechanical audit of every
+`@[implemented_by]` and `@[csimp]` seam.  It scans the tree
+(`audits/native_seams_scan.py`, comments blanked first), `#check`s every
+inventory theorem, then runs the Lean metaprogram `audits/NativeSeams.lean`
+against the imported environment.  Every seam must have exactly one row in
+`audits/native_seams.json` whose theorem computes `ref = impl` for every
+input:
+
+- an unconditional row must elaborate to `∀ …, ref … = impl …` with **no
+  further premise**; `audits/NativeSeams.lean` infers the kernel type of each
+  binder domain, so an equality (`0 = 1`), a conjunction, a disjunction or an
+  arbitrary predicate hypothesis are all rejected with the offending binder;
+- a guarded row must state `… → ref … = impl …` and name a carrier theorem
+  that supplies the premise.
+
+`--self-test` runs the audit on a temporary copy and requires it to reject a
+mis-named target and four extra-premise statements (equality, conjunction,
+inequality, disjunction).  The script creates `tmp/` itself, so a fresh
+checkout or CI can run it.  [checker_performance.md](checker_performance.md)
+records the before/after checker timing for the seam change and the fixture
+`benchmark_fixtures/many_solutions.fzn` it uses.
+
 ## FlatZinc semantic conformance
 
 The reviewed source-contract inventory covers every active `stdSig` and

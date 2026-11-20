@@ -4,12 +4,15 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: documentation-only landing that corrects this file's evidence
-header and names the gated theorems (no code change). The full validation
-(`lake build`, axiom audit, `run_gates.sh`, `run_release_gates.sh`) was rerun
-on 19 November 2026 at the commit that carried the `L3` gate-script fixes, so
-the evidence table below names one commit for every row and its log paths
-refer to that run.
+Last updated: the W7b landing (native substitutions). `main` now proves the
+equality obligation for every native substitution, including the two that
+were previously existence-checked only; the audit detects an extra
+premise by kernel type inference, and the landing carries before/after
+checker timing in `audits/checker_performance.md`. The evidence table below
+is the run recorded for the `L3` gate-script fixes on 19 November 2026; the
+W7b tree itself was validated by `lake build`, the axiom audit, the
+native-seam audit with its five-case `--self-test`, and the full gate suite
+(recorded in the landing log, not reproduced as a second table here).
 
 ## What is certified
 
@@ -28,7 +31,7 @@ All statements are relative to the project's formal semantics
 | Optimization | `gatedOptimizeCore_solution_sound`, `gatedOptimizeCore_improving`, `gatedOptimizeCore_optimal`, `gatedOptimizeCore_unsat`, `gatedOptimizeCore_unsat_raw`, `gatedOptimizeCoreSeed_*`, `gatedOptimizeCoreLns_*` (public guarantee); `optimizeCore_optimal`, `optimizeCore_unsat`, `compileOpt_exact`, `compileOpt_covers`, `compileOpt_optimal` (source semantics) | Completed run only; incomplete incumbents make no optimality claim |
 | Reports and CLI | `satisfaction_report_truthful`, `optimization_report_truthful`, `terminalKind_*` | Back-translation from the actual result; unknown/incomplete/unsupported stay truthful |
 | JSONL | `Report/Proofs` (`terminal_toJson_*`, `error_toJson_exit`) | `Lean.Data.Json` printer/parser trusted; member order unspecified |
-| Native substitutions | `audits/native_seams.json` seam theorems (`ref = impl` or exact shape) | Two free-form entries (`completedBoxPrepared`, `expectTok`) are existence-checked only (W7b) |
+| Native substitutions | `audits/native_seams.json` seam theorems (`ref = impl` or exact shape) | Every `@[csimp]`/`@[implemented_by]` row is a kernel-checked equality: an unconditional seam must be `∀ …, ref … = impl …` with no extra premise (detected by inference on the elaborated type), a guarded seam must name a carrier theorem; no free-form category exists |
 
 ## Trusted base
 
@@ -47,7 +50,7 @@ tested, not proved; the oracles are independent evidence, never a pass source.
 | Axiom audit | 2074/2074 theorem profiles, allowlist-only axioms, no `sorryAx` |
 | Module boundaries | 286 modules, no cycles, public Core/CLI independent of the retired solver |
 | Gate usage | 3 raw-`Model` verdict definitions, all allow-listed, 14 entries |
-| Native seams | pass, including `--self-test` |
+| Native seams | pass, including `--self-test` (5 cases: bad target, and equality, conjunction, inequality and disjunction premises) |
 | Semantic inventory | `--require-clean` pass: 218 implemented names, 281 rows (183 reviewed, 13 restricted, 15 extension, 70 unsupported), no open findings |
 | Registered executables | 39 run, 2 skipped (`challenge_scan` is argument-driven, `leanfzn` runs through the suite) |
 | Python suites | `Tests/Architecture`, `Tests/Audits` (including the minimal-repository check) pass |
@@ -83,7 +86,9 @@ both are fixed in the same landing and the rerun above is the evidence.
   Lean side of the G-series assumption tests, is not built.
 - **W4** independent reference semantics is a skeleton on `w4/upstream`; no
   equivalence theorem exists yet.
-- **W7b** two free-form native-seam entries are only existence-checked.
+- **W7b** every native substitution is now covered by a kernel-checked
+  equality theorem; `audits/checker_performance.md` records the before/after
+  checker timing (−14 % median wall time on an 806400-solution input).
 - **W6** one theorem for what the CLI prints (event core + `IO` shell): not
   started.
 - **W8** `output_var`/`output_array` selection in the proved emitter: not
