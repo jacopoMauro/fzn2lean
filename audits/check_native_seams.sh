@@ -72,37 +72,66 @@ PY
   # theorem is `forall ..., ref ... = impl ...`; one of the form
   # `forall ..., Q -> ref ... = impl ...` is only sound on the inputs
   # satisfying `Q`, so the audit must reject it even though the names and
-  # the orientation are exactly right.  The scratch theorem is elaborated by
-  # a metaprogram inserted into a copy of the audit module (inside its
-  # namespace, before the module trailer): the statement is the real seam
-  # statement with a `True` premise, the proof is a placeholder, and the
-  # audit must reject it on the *statement* test.
-  mkdir -p "$TMP/extra/audits"
-  cp "$ROOT/audits/NativeSeams.lean" "$TMP/extra/audits/NativeSeams.lean"
-  cp "$ROOT/audits/native_seams_scan.py" "$TMP/extra/audits/"
-  cat >"$TMP/block.lean" <<'LEAN'
+  # the orientation are exactly right.
+  #
+  # The audit infers the *kernel type* of each binder domain, so the test
+  # covers four premise shapes that a syntactic `Prop`-head test would miss
+  # or accept by accident: an equality (`0 = 1`), a conjunction
+  # (`True ∧ True`), an inequality (`1 < 2`, a predicate neither `Eq` nor
+  # `And`), and a disjunction (`True ∨ False`) carrying a proof binder.  For
+  # each, one scratch theorem is elaborated into a copy of the audit module
+  # (inside its namespace, before the module trailer) and the inventory is
+  # pointed at it; the audit must reject it on the *statement* test.
+  for case in eq and pred propvar; do
+    mkdir -p "$TMP/$case/audits"
+    cp "$ROOT/audits/NativeSeams.lean" "$TMP/$case/audits/NativeSeams.lean"
+    cp "$ROOT/audits/native_seams_scan.py" "$TMP/$case/audits/"
+    cat >"$TMP/block-$case.lean" <<'LEAN'
 -- Self-test scratch declarations, inserted inside `namespace NativeSeams`.
 
-/-- The scratch seam theorem: the real `expectTok` seam theorem's type with
-    one extra premise `True` in front.  The audit must reject this shape on
-    the statement test (an extra premise is not a seam). -/
-def withPremise (ci : ConstantInfo) : MetaM (Expr × Expr) := do
+/-- The scratch seam theorem: a valid seam theorem's type with one extra
+    premise in front.  The premise shape differs per case; the audit must
+    reject all of them on the statement test (an extra premise is not a
+    seam).  The conclusion is the real seam statement, so a rejection cannot
+    be blamed on a bogus conclusion. -/
+def withPremise (ci : ConstantInfo) (shape : String) : MetaM (Expr × Expr) := do
   Meta.forallTelescope ci.type fun xs body => do
-    Meta.withLocalDeclD `h (mkConst ``True) fun h => do
-      let ty ← Meta.mkForallFVars (xs.push h) body
-      let val ← Meta.mkLambdaFVars (xs.push h) (mkApp2 (mkConst ``sorryAx [.zero]) body (mkConst ``Bool.true))
+    let close (extra : Array Expr) : MetaM (Expr × Expr) := do
+      let ty ← Meta.mkForallFVars (xs ++ extra) body
+      let body' ← instantiateMVars body
+      let val ← Meta.mkLambdaFVars (xs ++ extra)
+        (mkApp2 (mkConst ``sorryAx [.zero]) body' (mkConst ``Bool.true))
       return (ty, val)
+    match shape with
+    | "eq" =>
+        Meta.withLocalDeclD `h (mkApp3 (mkConst ``Eq [.one]) (mkConst ``Nat)
+          (mkNatLit 0) (mkNatLit 1)) fun h => close #[h]
+    | "and" =>
+        Meta.withLocalDeclD `h (mkApp2 (mkConst ``And) (mkConst ``True)
+          (mkConst ``True)) fun h => close #[h]
+    | "pred" =>
+        -- an arbitrary predicate: the binder's domain is `1 < 2`
+        -- (`LT.lt 1 2`, a proposition that is neither `Eq` nor `And`).
+        Meta.withLocalDeclD `h (mkApp4 (mkConst ``LT.lt [.zero]) (mkConst ``Nat)
+          (mkConst ``instLTNat) (mkNatLit 1) (mkNatLit 2)) fun h => close #[h]
+    | "propvar" =>
+        -- `forall ..., p -> ref ... = impl ...` with `p := True ∨ False`:
+        -- a disjunctive hypothesis (the case a syntactic `True`-only test
+        -- cannot see).
+        Meta.withLocalDeclD `h (mkApp2 (mkConst ``Or) (mkConst ``True)
+          (mkConst ``False)) fun h => close #[h]
+    | _ => throwError "self-test: unknown premise shape {shape}"
 
 /-- Run the audit against an environment that also holds the extra-premise
     declaration. -/
-unsafe def selfTestMain (args : List String) : IO UInt32 := do
+unsafe def selfTestMain (args : List String) (shape : String) : IO UInt32 := do
   let (env₀, failures) ← loadEnv
   let env ←
-    match env₀.find? `LeanFzn.Parser.expectTok_eq_fast with
-    | none => throw <| IO.userError "self-test: `expectTok_eq_fast` is missing"
+    match env₀.find? `LeanFzn.Parser.expectTok_eq_fast_csimp with
+    | none => throw <| IO.userError "self-test: `expectTok_eq_fast_csimp` is missing"
     | some ci =>
         let (((ty, val), _), _) ←
-          (withPremise ci).run {} |>.toIO
+          (withPremise ci shape).run {} |>.toIO
             { fileName := "<native-seams-self-test>", fileMap := default }
             { env := env₀ }
         let decl : Declaration :=
@@ -129,9 +158,10 @@ unsafe def selfTestMain (args : List String) : IO UInt32 := do
   for e in ← log.get do IO.println e
   return if fails == 0 then 0 else 1
 LEAN
-  python3 - "$TMP/extra/audits/NativeSeams.lean" "$TMP/block.lean" <<'PY'
+    python3 - "$TMP/$case/audits/NativeSeams.lean" "$TMP/block-$case.lean" \
+        "$case" <<'PY'
 import sys
-src, block_path = sys.argv[1], sys.argv[2]
+src, block_path, case = sys.argv[1], sys.argv[2], sys.argv[3]
 s = open(src, encoding="utf-8").read()
 block = open(block_path, encoding="utf-8").read()
 anchor = "\nend NativeSeams\n"
@@ -140,11 +170,11 @@ i = s.rindex(anchor)
 s = s[:i] + "\n" + block + s[i:]
 old = "  NativeSeams.runMain args"
 assert s.count(old) == 1, "expected one runMain call"
-s = s.replace(old, "  NativeSeams.selfTestMain args")
+s = s.replace(old, "  NativeSeams.selfTestMain args \"%s\"" % case)
 open(src, "w", encoding="utf-8").write(s)
 PY
-  python3 - "$ROOT/audits/native_seams.json" \
-      "$TMP/extra/audits/native_seams.json" <<'PY'
+    python3 - "$ROOT/audits/native_seams.json" \
+        "$TMP/$case/audits/native_seams.json" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1], encoding="utf-8"))
 target = next(e for e in data["seams"]
@@ -152,22 +182,30 @@ target = next(e for e in data["seams"]
 target["thm"] = "NativeSeams.expectTokFast_eq_with_premise"
 json.dump(data, open(sys.argv[2], "w", encoding="utf-8"), indent=1)
 PY
-  if lake env lean --run "$TMP/extra/audits/NativeSeams.lean" -- "$TMP/extra" \
-       >"$TMP/extra.log" 2>&1; then
-    echo "SELF-TEST FAILED: a seam theorem with an extra premise was accepted" >&2
-    cat "$TMP/extra.log" >&2
-    exit 1
-  fi
-  if ! grep -q 'extra premise' "$TMP/extra.log"; then
-    echo "SELF-TEST FAILED: the extra-premise case gave no such FAIL line" >&2
-    cat "$TMP/extra.log" >&2
-    exit 1
-  fi
-  echo "SELF-TEST OK: a seam theorem with an extra premise was rejected"
+    if lake env lean --run "$TMP/$case/audits/NativeSeams.lean" -- "$TMP/$case" \
+         >"$TMP/$case.log" 2>&1; then
+      echo "SELF-TEST FAILED: a seam theorem with an extra $case premise was accepted" >&2
+      cat "$TMP/$case.log" >&2
+      exit 1
+    fi
+    if ! grep -q 'extra premise' "$TMP/$case.log"; then
+      echo "SELF-TEST FAILED: the extra-$case-premise case gave no such FAIL line" >&2
+      cat "$TMP/$case.log" >&2
+      exit 1
+    fi
+    echo "SELF-TEST OK: a seam theorem with an extra $case premise was rejected"
+  done
   exit 0
 fi
 
 fail=0
+
+# 0. Scratch outputs live under `tmp/`, which a fresh checkout (and CI) does
+#    not have.  Create it rather than assuming it exists.
+mkdir -p "$ROOT/tmp" || {
+  echo "FAIL: cannot create the scratch directory $ROOT/tmp" >&2
+  exit 1
+}
 
 # 1. The scanner must find every attribute the Lean environment reports.
 echo "native-seams: scanning the tree"

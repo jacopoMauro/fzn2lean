@@ -117,46 +117,79 @@ private partial def headIs (e : Expr) (n : Name) : Bool :=
       | .letE _ _ v b _ => headIs b n || headIs v n
       | _ => false
 
-/-- `true` when the binder domain is (syntactically) `Prop`: `Sort 0`, `Prop`
-itself, or an application whose head is a `Prop`-valued constant such as
-`True`, `And …`.  Used only to detect an extra hypothesis. -/
-def domainIsProp (d : Expr) : Bool :=
-  match d.consumeMData.getAppFn with
-  | .sort .zero => true
-  | .const n _ => n == ``True || n == ``False
-  | _ => false
+/-- The outcome of the hypothesis test: either no extra premise, or the
+`∀`-prefix position and the domain expression of the first binder whose domain
+is a proposition. -/
+structure HypFinding where
+  /-- The index of the offending binder in the `∀` prefix (0-based). -/
+  index : Nat
+  /-- Its domain, as elaborated (not reduced). -/
+  domain : Expr
+  /-- `true` when the kernel type of the domain is an application of `And`,
+  i.e. a conjunction such as `0 = 1 ∧ p`. -/
+  isConjunction : Bool
+  /-- `true` when the kernel type of the domain is an application of `Eq`. -/
+  isEquation : Bool
+  /-- `true` when the kernel type of the domain is an application of `Iff`. -/
+  isIff : Bool
+  /-- `true` when the kernel type of the domain is neither `Eq`, `And`, `Iff`
+  nor (up to reduction) a proposition variable: an arbitrary predicate. -/
+  isPredicate : Bool
+  deriving Repr, Inhabited
 
-/-- `true` when the binder domain is a *type* (`Sort u` with `u ≠ 0`), i.e.
-an ordinary argument rather than a hypothesis.  `Expr.isProp` is not reliable
-for imported constants in a bare `lean --run` environment, so the test looks at
-the domain's own sort instead: `True` is `Prop`, a `Tile`/`String`/function
-domain is not. -/
-def isTypeDomain (d : Expr) : Bool :=
-  match d with
-  | .sort (.succ _) => true
-  | .sort .zero => false
-  | _ => false
+/-- Does one *argument* binder have a propositional domain?  The domain is a
+hypothesis when **the kernel type of the domain** is a proposition — decided by
+inference (`inferType` then `isProp`), not by looking for a literal `Prop`,
+`True` or `False` head.  An equality `0 = 1`, a conjunction, a predicate
+argument and a proposition variable all have kernel type `Prop`, so all of them
+are detected; a value domain such as `Nat`, `String` or `List Entry` has kernel
+type `Type`, so it is not.
 
-/-- Does the type carry a *non-argument* hypothesis: a binder whose domain is
-not a type (`Prop`-valued, for example `True` or a proposition variable)?  A
-seam theorem must not have one: an extra premise makes the compiled
-substitution sound only on the inputs satisfying it. -/
-def hasHypAfterBinders (ty : Expr) : Bool :=
-  let rec go (e : Expr) (fuel : Nat) : Bool :=
+`Expr.isProp` is a syntactic check and is *not* used on the domain itself (a
+`True` domain would be caught, `0 = 1` would not).  The inference shares the
+constant table of the imported environment (`Core.State.env`), so an imported
+constant's type is available even in a bare `lean --run` process. -/
+def domainIsHypothesis (d : Expr) : MetaM (Bool × Bool × Bool × Bool) := do
+  let ty ← inferType d
+  if !ty.isProp then return (false, false, false, false)
+  let head := ty.consumeMData.getAppFn
+  let eq? : Bool := match head with | .const n _ => n == ``Eq | _ => false
+  let and? : Bool := match head with | .const n _ => n == ``And | _ => false
+  let iff? : Bool := match head with | .const n _ => n == ``Iff | _ => false
+  return (true, eq?, and?, iff?)
+
+/-- Find the first binder of the `∀` prefix whose domain is a proposition.
+A seam theorem must not carry one: an extra premise `Q → ref … = impl …` makes
+the compiled substitution sound only on the inputs satisfying `Q`, which is the
+escape hatch this audit closes.  Value binders (`PreparedModel`, `List Entry`,
+`Nat`, function types) are arguments and are skipped.
+
+The test is on the *elaborated* type of each binder domain (`inferType`), so an
+equality hypothesis `(h : 0 = 1)`, a conjunction `(h : p ∧ q)`, an arbitrary
+predicate `(h : Bool → Prop)` and a proposition variable all count; the earlier
+syntactic version recognised only a literal `Prop`/`True`/`False` head and so
+missed `0 = 1`. -/
+def findExtraPremise (ty : Expr) : MetaM (Option HypFinding) := do
+  let rec go (e : Expr) (i : Nat) (fuel : Nat) : MetaM (Option HypFinding) := do
     match fuel, e with
-    | 0, _ => false
+    | 0, _ => return none
     | _, .forallE _ d b _ =>
-        -- A binder whose domain is *literally* `Prop` (up to mdata/`defEq`
-        -- transparency) is a hypothesis, not an argument.  A domain that is a
-        -- proposition *variable* (`Q : Prop` bound at the front) cannot be
-        -- told apart from a type variable without a full type checker, and
-        -- `Expr.isProp` is unreliable for imported constants in a bare
-        -- `lean --run` environment, so the test is syntactic: `Prop` itself,
-        -- an application of a `Prop`-returning constant, or a `Sort 0`.  The
-        -- literals the self-test uses (`True`) are covered.
-        if domainIsProp d then true else go b (fuel - 1)
-    | _, _ => false
-  go ty 64
+        let (isProp, isEq, isAnd, isIff) ← domainIsHypothesis d
+        if isProp then
+          -- a `Prop`-valued domain: a hypothesis, whatever its shape.  A
+          -- proposition *variable* (`Q : Prop` bound earlier) has kernel type
+          -- `Prop` too, so it is caught as a predicate.
+          return some { index := i, domain := d, isConjunction := isAnd,
+                        isEquation := isEq, isIff := isIff,
+                        isPredicate := !isEq && !isAnd && !isIff }
+        else go b (i + 1) (fuel - 1)
+    | _, _ => return none
+  go ty 0 64
+
+/-- `true` when the elaborated type carries a hypothesis beyond its argument
+binders.  See `findExtraPremise` for the accepted and rejected shapes. -/
+def hasHypAfterBinders (ty : Expr) : MetaM Bool := do
+  return (← findExtraPremise ty).isSome
 
 /-- `true` when the conclusion of `ty` (after dropping the `∀` prefix) is the
 equality `ref … = impl …` with the name test applied to the *head constants*
@@ -462,6 +495,16 @@ open Meta
 /-- The check's mutable log, in the shape of a script's output. -/
 abbrev Log := IO.Ref (Array String)
 
+/-- Run a `MetaM` computation against the environment of a `Core.State`.
+The audit is an `IO` program, so this is how the premise tests (which need
+kernel type inference on the elaborated seam statements) are executed; it
+shares the imported constant table, so imported declarations elaborate. -/
+def runMetaM (env : Environment) (m : MetaM α) : IO α := do
+  let core : CoreM (α × Meta.State) := m.run {}
+  let st : Core.State := { env := env }
+  let ((a, _), _) ← core.toIO { fileName := "<native-seams>", fileMap := default } st
+  return a
+
 def Log.emit (log : Log) (msg : String) : IO Unit := log.modify (·.push msg)
 
 /-- Short name of the source file a declaration's theorem lives in (from
@@ -534,9 +577,13 @@ def check (env : Environment) (implSeams csSeams : Array Seam)
     | some ci =>
         -- An unconditional seam must not carry a hypothesis beyond its
         -- arguments: `Q → ref x = impl x` is sound only on the inputs
-        -- satisfying `Q`, which is the escape hatch this audit closes.
-        if !e.guarded && hasHypAfterBinders ci.type then
-          fail s!"`{e.thm}` has an extra premise: an unconditional seam must be `∀ …, {e.ref} … = {e.impl} …`"
+        -- satisfying `Q`, which is the escape hatch this audit closes.  The
+        -- test infers the kernel type of each binder domain, so an equality,
+        -- a conjunction and a predicate hypothesis are all caught.
+        if !e.guarded && (← runMetaM env (hasHypAfterBinders ci.type)) then
+          match ← runMetaM env (findExtraPremise ci.type) with
+          | some f => fail s!"`{e.thm}` has an extra premise at binder {f.index} (domain `{f.domain}`): an unconditional seam must be `∀ …, {e.ref} … = {e.impl} …`"
+          | none => fail s!"`{e.thm}` has an extra premise: an unconditional seam must be `∀ …, {e.ref} … = {e.impl} …`"
         match seamShape? e.ref e.impl ci.type e.implAlt with
         | none =>
             fail s!"`{e.thm}` does not state `{e.ref}` = `{e.impl}` (under binders)"
@@ -566,8 +613,10 @@ def check (env : Environment) (implSeams csSeams : Array Seam)
       | none => pure ()  -- already reported above
       | some ci =>
           let ty := ci.type
-          if hasHypAfterBinders ty then
-            fail s!"`{e.thm}` has an extra premise: an unconditional seam must be `∀ …, {e.ref} … = {e.impl} …`"
+          if ← runMetaM env (hasHypAfterBinders ty) then
+            match ← runMetaM env (findExtraPremise ty) with
+            | some f => fail s!"`{e.thm}` has an extra premise at binder {f.index} (domain `{f.domain}`): an unconditional seam must be `∀ …, {e.ref} … = {e.impl} …`"
+            | none => fail s!"`{e.thm}` has an extra premise: an unconditional seam must be `∀ …, {e.ref} … = {e.impl} …`"
           if !headEq? ty e.ref e.impl e.implAlt then
             fail s!"`{e.thm}` does not have `{e.ref}` and `{e.impl}` as the two sides of its conclusion"
   let fails ← failsRef.get
