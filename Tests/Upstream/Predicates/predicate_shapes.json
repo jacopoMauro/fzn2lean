@@ -1,0 +1,1117 @@
+{
+ "all_different": [
+  "ints"
+ ],
+ "all_different_except_0": [
+  "ints"
+ ],
+ "array_bool_and": [
+  "bools",
+  "bool"
+ ],
+ "array_bool_element": [
+  "int",
+  "bools",
+  "bool"
+ ],
+ "array_bool_or": [
+  "bools",
+  "bool"
+ ],
+ "array_bool_xor": [
+  "bools"
+ ],
+ "array_int_element": [
+  "int",
+  "ints",
+  "int"
+ ],
+ "array_int_maximum": [
+  "int",
+  "ints"
+ ],
+ "array_int_minimum": [
+  "int",
+  "ints"
+ ],
+ "array_set_element": [
+  "int",
+  "sets",
+  "set"
+ ],
+ "array_var_bool_element": [
+  "int",
+  "bools",
+  "bool"
+ ],
+ "array_var_bool_element_nonshifted": [
+  "int",
+  "bools",
+  "bool"
+ ],
+ "array_var_int_element": [
+  "int",
+  "ints",
+  "int"
+ ],
+ "array_var_int_element_nonshifted": [
+  "int",
+  "ints",
+  "int"
+ ],
+ "array_var_set_element": [
+  "int",
+  "sets",
+  "set"
+ ],
+ "array_var_set_element_nonshifted": [
+  "int",
+  "sets",
+  "set"
+ ],
+ "bool2int": [
+  "bool",
+  "int"
+ ],
+ "bool_and": [
+  "bool",
+  "bool",
+  "bool"
+ ],
+ "bool_clause": [
+  "bools",
+  "bools"
+ ],
+ "bool_clause_reif": [
+  "bools",
+  "bools",
+  "bool"
+ ],
+ "bool_eq": [
+  "bool",
+  "bool"
+ ],
+ "bool_eq_reif": [
+  "bool",
+  "bool",
+  "bool"
+ ],
+ "bool_le": [
+  "bool",
+  "bool"
+ ],
+ "bool_le_reif": [
+  "bool",
+  "bool",
+  "bool"
+ ],
+ "bool_lin_eq": [
+  "ints",
+  "bools",
+  "int"
+ ],
+ "bool_lin_le": [
+  "ints",
+  "bools",
+  "int"
+ ],
+ "bool_lt": [
+  "bool",
+  "bool"
+ ],
+ "bool_lt_reif": [
+  "bool",
+  "bool",
+  "bool"
+ ],
+ "bool_not": [
+  "bool",
+  "bool"
+ ],
+ "bool_or": [
+  "bool",
+  "bool",
+  "bool"
+ ],
+ "bool_xor": [
+  "bool",
+  "bool",
+  "bool"
+ ],
+ "dom": [
+  "int",
+  "set"
+ ],
+ "fzn_all_different_int": [
+  "ints"
+ ],
+ "fzn_all_different_set": [
+  "sets"
+ ],
+ "fzn_all_disjoint": [
+  "sets"
+ ],
+ "fzn_all_equal_int": [
+  "ints"
+ ],
+ "fzn_all_equal_set": [
+  "sets"
+ ],
+ "fzn_alldifferent_except": [
+  "ints",
+  "set"
+ ],
+ "fzn_alldifferent_except_0": [
+  "ints"
+ ],
+ "fzn_among": [
+  "int",
+  "ints",
+  "set"
+ ],
+ "fzn_arg_sort_int": [
+  "ints",
+  "ints"
+ ],
+ "fzn_arg_val_bool": [
+  "bools",
+  "bool",
+  "int"
+ ],
+ "fzn_arg_val_int": [
+  "ints",
+  "int",
+  "int"
+ ],
+ "fzn_array_int_union": [
+  "ints",
+  "set"
+ ],
+ "fzn_array_set_intersect": [
+  "sets",
+  "set"
+ ],
+ "fzn_array_set_union": [
+  "sets",
+  "set"
+ ],
+ "fzn_at_least_int": [
+  "int",
+  "ints",
+  "int"
+ ],
+ "fzn_at_least_set": [
+  "int",
+  "sets",
+  "set"
+ ],
+ "fzn_at_most1": [
+  "sets"
+ ],
+ "fzn_at_most_int": [
+  "int",
+  "ints",
+  "int"
+ ],
+ "fzn_at_most_set": [
+  "int",
+  "sets",
+  "set"
+ ],
+ "fzn_bin_packing": [
+  "int",
+  "ints",
+  "ints"
+ ],
+ "fzn_bin_packing_capa": [
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_bin_packing_load": [
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_bounded_dpath": [
+  "int",
+  "int",
+  "ints",
+  "ints",
+  "ints",
+  "int",
+  "int",
+  "bools",
+  "bools",
+  "int"
+ ],
+ "fzn_bounded_path": [
+  "int",
+  "int",
+  "ints",
+  "ints",
+  "ints",
+  "int",
+  "int",
+  "bools",
+  "bools",
+  "int"
+ ],
+ "fzn_circuit": [
+  "ints"
+ ],
+ "fzn_connected": [
+  "ints",
+  "ints",
+  "bools",
+  "bools"
+ ],
+ "fzn_cost_mdd": [
+  "ints",
+  "int",
+  "ints",
+  "int",
+  "ints",
+  "sets",
+  "ints",
+  "ints",
+  "int"
+ ],
+ "fzn_cost_regular": [
+  "ints",
+  "int",
+  "int",
+  "ints",
+  "int",
+  "set",
+  "ints",
+  "int"
+ ],
+ "fzn_count_eq": [
+  "ints",
+  "int",
+  "int"
+ ],
+ "fzn_count_eq_par": [
+  "ints",
+  "int",
+  "int"
+ ],
+ "fzn_count_eq_set": [
+  "sets",
+  "set",
+  "int"
+ ],
+ "fzn_count_eq_set_par": [
+  "sets",
+  "set",
+  "int"
+ ],
+ "fzn_count_geq": [
+  "ints",
+  "int",
+  "int"
+ ],
+ "fzn_count_geq_par": [
+  "ints",
+  "int",
+  "int"
+ ],
+ "fzn_count_geq_set": [
+  "sets",
+  "set",
+  "int"
+ ],
+ "fzn_count_gt": [
+  "ints",
+  "int",
+  "int"
+ ],
+ "fzn_count_gt_par": [
+  "ints",
+  "int",
+  "int"
+ ],
+ "fzn_count_gt_set": [
+  "sets",
+  "set",
+  "int"
+ ],
+ "fzn_count_leq": [
+  "ints",
+  "int",
+  "int"
+ ],
+ "fzn_count_leq_par": [
+  "ints",
+  "int",
+  "int"
+ ],
+ "fzn_count_leq_set": [
+  "sets",
+  "set",
+  "int"
+ ],
+ "fzn_count_lt": [
+  "ints",
+  "int",
+  "int"
+ ],
+ "fzn_count_lt_par": [
+  "ints",
+  "int",
+  "int"
+ ],
+ "fzn_count_lt_set": [
+  "sets",
+  "set",
+  "int"
+ ],
+ "fzn_count_neq": [
+  "ints",
+  "int",
+  "int"
+ ],
+ "fzn_count_neq_par": [
+  "ints",
+  "int",
+  "int"
+ ],
+ "fzn_count_neq_set": [
+  "sets",
+  "set",
+  "int"
+ ],
+ "fzn_cumulative": [
+  "ints",
+  "ints",
+  "ints",
+  "int"
+ ],
+ "fzn_cumulatives": [
+  "ints",
+  "ints",
+  "ints",
+  "ints",
+  "ints",
+  "bool",
+  "int"
+ ],
+ "fzn_cumulatives_decomp": [
+  "ints",
+  "ints",
+  "ints",
+  "ints",
+  "ints",
+  "bool"
+ ],
+ "fzn_dag": [
+  "ints",
+  "ints",
+  "bools",
+  "bools"
+ ],
+ "fzn_dconnected": [
+  "ints",
+  "ints",
+  "bools",
+  "bools"
+ ],
+ "fzn_diffn": [
+  "ints",
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_diffn_k": [
+  "ints",
+  "ints"
+ ],
+ "fzn_diffn_nonoverlap_k": [
+  "ints",
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_diffn_nonstrict": [
+  "ints",
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_diffn_nonstrict_k": [
+  "ints",
+  "ints"
+ ],
+ "fzn_disjoint": [
+  "set",
+  "set"
+ ],
+ "fzn_disjunctive": [
+  "ints",
+  "ints"
+ ],
+ "fzn_disjunctive_strict": [
+  "ints",
+  "ints"
+ ],
+ "fzn_distribute": [
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_dpath": [
+  "int",
+  "int",
+  "ints",
+  "ints",
+  "int",
+  "int",
+  "bools",
+  "bools"
+ ],
+ "fzn_dreachable": [
+  "int",
+  "int",
+  "ints",
+  "ints",
+  "int",
+  "bools",
+  "bools"
+ ],
+ "fzn_dsteiner": [
+  "int",
+  "int",
+  "ints",
+  "ints",
+  "ints",
+  "int",
+  "bools",
+  "bools",
+  "int"
+ ],
+ "fzn_dtree": [
+  "int",
+  "int",
+  "ints",
+  "ints",
+  "int",
+  "bools",
+  "bools"
+ ],
+ "fzn_dwst": [
+  "int",
+  "int",
+  "ints",
+  "ints",
+  "ints",
+  "int",
+  "bools",
+  "int"
+ ],
+ "fzn_exactly_int": [
+  "int",
+  "ints",
+  "int"
+ ],
+ "fzn_exactly_set": [
+  "int",
+  "sets",
+  "set"
+ ],
+ "fzn_geost": [
+  "int",
+  "ints",
+  "ints",
+  "sets",
+  "ints",
+  "ints"
+ ],
+ "fzn_geost_bb": [
+  "int",
+  "ints",
+  "ints",
+  "sets",
+  "ints",
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_geost_nonoverlap_k": [
+  "ints",
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_geost_smallest_bb": [
+  "int",
+  "ints",
+  "ints",
+  "sets",
+  "ints",
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_global_cardinality": [
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_global_cardinality_closed": [
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_global_cardinality_low_up": [
+  "ints",
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_global_cardinality_low_up_closed": [
+  "ints",
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_if_then_else_bool": [
+  "bools",
+  "bools",
+  "bool"
+ ],
+ "fzn_if_then_else_int": [
+  "bools",
+  "ints",
+  "int"
+ ],
+ "fzn_if_then_else_partiality": [
+  "bools",
+  "bools",
+  "bool"
+ ],
+ "fzn_if_then_else_set": [
+  "bools",
+  "sets",
+  "set"
+ ],
+ "fzn_if_then_else_var_bool": [
+  "bools",
+  "bools",
+  "bool"
+ ],
+ "fzn_if_then_else_var_int": [
+  "bools",
+  "ints",
+  "int"
+ ],
+ "fzn_if_then_else_var_set": [
+  "bools",
+  "sets",
+  "set"
+ ],
+ "fzn_increasing_bool": [
+  "bools"
+ ],
+ "fzn_increasing_int": [
+  "ints"
+ ],
+ "fzn_int_set_channel": [
+  "ints",
+  "sets"
+ ],
+ "fzn_inverse": [
+  "ints",
+  "ints"
+ ],
+ "fzn_inverse_in_range": [
+  "ints",
+  "ints"
+ ],
+ "fzn_knapsack": [
+  "ints",
+  "ints",
+  "ints",
+  "int",
+  "int"
+ ],
+ "fzn_lex2": [
+  "ints"
+ ],
+ "fzn_lex_chain_greater_int": [
+  "ints"
+ ],
+ "fzn_lex_chain_greatereq_int": [
+  "ints"
+ ],
+ "fzn_lex_chain_greatereq_orbitope": [
+  "ints",
+  "int"
+ ],
+ "fzn_lex_chain_less_int": [
+  "ints"
+ ],
+ "fzn_lex_chain_lesseq_int": [
+  "ints"
+ ],
+ "fzn_lex_chain_lesseq_orbitope": [
+  "ints",
+  "int"
+ ],
+ "fzn_lex_greater_int": [
+  "ints",
+  "ints"
+ ],
+ "fzn_lex_greatereq_int": [
+  "ints",
+  "ints"
+ ],
+ "fzn_lex_less_int": [
+  "ints",
+  "ints"
+ ],
+ "fzn_lex_lesseq_int": [
+  "ints",
+  "ints"
+ ],
+ "fzn_link_set_to_booleans": [
+  "set",
+  "bools"
+ ],
+ "fzn_maximum_arg_int": [
+  "ints",
+  "int"
+ ],
+ "fzn_mdd": [
+  "ints",
+  "int",
+  "ints",
+  "int",
+  "ints",
+  "sets",
+  "ints"
+ ],
+ "fzn_mdd_nondet": [
+  "ints",
+  "int",
+  "ints",
+  "int",
+  "ints",
+  "sets",
+  "ints"
+ ],
+ "fzn_member_bool": [
+  "bools",
+  "bool"
+ ],
+ "fzn_member_int": [
+  "ints",
+  "int"
+ ],
+ "fzn_member_set": [
+  "sets",
+  "set"
+ ],
+ "fzn_minimum_arg_int": [
+  "ints",
+  "int"
+ ],
+ "fzn_nvalue": [
+  "int",
+  "ints"
+ ],
+ "fzn_partition_set": [
+  "sets",
+  "set"
+ ],
+ "fzn_path": [
+  "int",
+  "int",
+  "ints",
+  "ints",
+  "int",
+  "int",
+  "bools",
+  "bools"
+ ],
+ "fzn_range": [
+  "ints",
+  "set",
+  "set"
+ ],
+ "fzn_reachable": [
+  "int",
+  "int",
+  "ints",
+  "ints",
+  "int",
+  "bools",
+  "bools"
+ ],
+ "fzn_regular": [
+  "ints",
+  "int",
+  "int",
+  "ints",
+  "int",
+  "set"
+ ],
+ "fzn_regular_nfa": [
+  "ints",
+  "int",
+  "int",
+  "sets",
+  "int",
+  "set"
+ ],
+ "fzn_roots": [
+  "ints",
+  "set",
+  "set"
+ ],
+ "fzn_seq_precede_chain_int": [
+  "ints"
+ ],
+ "fzn_set_member": [
+  "set",
+  "int"
+ ],
+ "fzn_sliding_among_bool": [
+  "int",
+  "int",
+  "int",
+  "bools",
+  "bool"
+ ],
+ "fzn_sliding_among_int": [
+  "int",
+  "int",
+  "int",
+  "ints",
+  "set"
+ ],
+ "fzn_sliding_sum": [
+  "int",
+  "int",
+  "int",
+  "ints"
+ ],
+ "fzn_sort": [
+  "ints",
+  "ints"
+ ],
+ "fzn_steiner": [
+  "int",
+  "int",
+  "ints",
+  "ints",
+  "ints",
+  "bools",
+  "bools",
+  "int"
+ ],
+ "fzn_strict_lex2": [
+  "ints"
+ ],
+ "fzn_strictly_increasing_int": [
+  "ints"
+ ],
+ "fzn_subcircuit": [
+  "ints"
+ ],
+ "fzn_subgraph": [
+  "int",
+  "int",
+  "ints",
+  "ints",
+  "bools",
+  "bools"
+ ],
+ "fzn_sum_pred": [
+  "int",
+  "sets",
+  "ints",
+  "int"
+ ],
+ "fzn_sum_set": [
+  "ints",
+  "ints",
+  "set",
+  "int"
+ ],
+ "fzn_symmetric_all_different": [
+  "ints"
+ ],
+ "fzn_table_int": [
+  "ints",
+  "ints"
+ ],
+ "fzn_tree": [
+  "int",
+  "int",
+  "ints",
+  "ints",
+  "int",
+  "bools",
+  "bools"
+ ],
+ "fzn_value_precede_chain_int": [
+  "ints",
+  "ints"
+ ],
+ "fzn_value_precede_int": [
+  "int",
+  "int",
+  "ints"
+ ],
+ "fzn_write": [
+  "ints",
+  "int",
+  "int",
+  "ints"
+ ],
+ "fzn_writes": [
+  "ints",
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_writes_seq": [
+  "ints",
+  "ints",
+  "ints",
+  "ints"
+ ],
+ "fzn_wst": [
+  "int",
+  "int",
+  "ints",
+  "ints",
+  "ints",
+  "bools",
+  "int"
+ ],
+ "int_abs": [
+  "int",
+  "int"
+ ],
+ "int_div": [
+  "int",
+  "int",
+  "int"
+ ],
+ "int_eq": [
+  "int",
+  "int"
+ ],
+ "int_eq_reif": [
+  "int",
+  "int",
+  "bool"
+ ],
+ "int_ge": [
+  "int",
+  "int"
+ ],
+ "int_ge_reif": [
+  "int",
+  "int",
+  "bool"
+ ],
+ "int_gt": [
+  "int",
+  "int"
+ ],
+ "int_gt_reif": [
+  "int",
+  "int",
+  "bool"
+ ],
+ "int_le": [
+  "int",
+  "int"
+ ],
+ "int_le_reif": [
+  "int",
+  "int",
+  "bool"
+ ],
+ "int_lin_eq": [
+  "ints",
+  "ints",
+  "int"
+ ],
+ "int_lin_eq_reif": [
+  "ints",
+  "ints",
+  "int",
+  "bool"
+ ],
+ "int_lin_le": [
+  "ints",
+  "ints",
+  "int"
+ ],
+ "int_lin_le_reif": [
+  "ints",
+  "ints",
+  "int",
+  "bool"
+ ],
+ "int_lin_ne": [
+  "ints",
+  "ints",
+  "int"
+ ],
+ "int_lin_ne_reif": [
+  "ints",
+  "ints",
+  "int",
+  "bool"
+ ],
+ "int_lt": [
+  "int",
+  "int"
+ ],
+ "int_lt_reif": [
+  "int",
+  "int",
+  "bool"
+ ],
+ "int_max": [
+  "int",
+  "int",
+  "int"
+ ],
+ "int_min": [
+  "int",
+  "int",
+  "int"
+ ],
+ "int_minus": [
+  "int",
+  "int",
+  "int"
+ ],
+ "int_mod": [
+  "int",
+  "int",
+  "int"
+ ],
+ "int_ne": [
+  "int",
+  "int"
+ ],
+ "int_ne_reif": [
+  "int",
+  "int",
+  "bool"
+ ],
+ "int_plus": [
+  "int",
+  "int",
+  "int"
+ ],
+ "int_pow": [
+  "int",
+  "int",
+  "int"
+ ],
+ "int_pow_fixed": [
+  "int",
+  "int",
+  "int"
+ ],
+ "int_times": [
+  "int",
+  "int",
+  "int"
+ ],
+ "set_card": [
+  "set",
+  "int"
+ ],
+ "set_diff": [
+  "set",
+  "set",
+  "set"
+ ],
+ "set_eq": [
+  "set",
+  "set"
+ ],
+ "set_eq_reif": [
+  "set",
+  "set",
+  "bool"
+ ],
+ "set_in": [
+  "int",
+  "set"
+ ],
+ "set_in_reif": [
+  "int",
+  "set",
+  "bool"
+ ],
+ "set_intersect": [
+  "set",
+  "set",
+  "set"
+ ],
+ "set_le": [
+  "set",
+  "set"
+ ],
+ "set_le_reif": [
+  "set",
+  "set",
+  "bool"
+ ],
+ "set_lt": [
+  "set",
+  "set"
+ ],
+ "set_lt_reif": [
+  "set",
+  "set",
+  "bool"
+ ],
+ "set_ne": [
+  "set",
+  "set"
+ ],
+ "set_ne_reif": [
+  "set",
+  "set",
+  "bool"
+ ],
+ "set_subset": [
+  "set",
+  "set"
+ ],
+ "set_subset_reif": [
+  "set",
+  "set",
+  "bool"
+ ],
+ "set_superset": [
+  "set",
+  "set"
+ ],
+ "set_superset_reif": [
+  "set",
+  "set",
+  "bool"
+ ],
+ "set_symdiff": [
+  "set",
+  "set",
+  "set"
+ ],
+ "set_union": [
+  "set",
+  "set",
+  "set"
+ ]
+}

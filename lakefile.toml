@@ -231,6 +231,10 @@ root = "Tests.Integration.Public.GateTest"
 name = "tests_core_only"
 root = "Tests.Integration.Public.Runtime"
 
+[[lean_exe]]
+name = "tests_upstream_values"
+root = "Tests.Upstream.Predicates.ValueOracle"
+
 # Use-only registration: this module carries kernel-checked `example` proofs
 # and #eval assertions but no native main, so it is built through a named
 # library target instead of an executable.

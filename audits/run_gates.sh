@@ -219,6 +219,18 @@ else
   failing "benchmark-outcomes (see $LOG/benchmark-outcomes.log)"
 fi
 
+# ------------------------------------------- 5b. per-predicate differential test
+# The quick mode bounded at five minutes; the harness fails on a missing
+# oracle, an empty comparison set, a MiniZinc error, a disagreement or an
+# unreviewed documented finding (it is never a silent pass).
+if python3 -B Tests/Upstream/Predicates/differential.py --quick \
+     --instances 4 --budget-s 240 --allow-documented \
+     --out "$LOG/differential" >"$LOG/differential.log" 2>&1; then
+  summary "differential-quick: PASS ($(grep '^DIFFERENTIAL' "$LOG/differential.log" | tail -1 | cut -c1-200))"
+else
+  failing "differential-quick (see $LOG/differential.log)"
+fi
+
 # ------------------------------------------------------------ 6. quick suite
 rm -rf "$LOG/quick"
 if python3 audits/benchmark_performance.py --tier quick --suite-budget 60 \

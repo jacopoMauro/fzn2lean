@@ -1,0 +1,95 @@
+{
+ "_doc": [
+  "Documented semantic findings: instance classes where LeanFzn's `fullInterpB`",
+  "and MiniZinc's standard-library decomposition differ.  Each entry names the",
+  "predicate, the differing class, a witness and which side is the intended",
+  "reading.  The harness reports these; it FAILS on them unless",
+  "`--allow-documented` is passed, and the acceptance gate does not pass that",
+  "flag.  A finding is reviewed and recorded in the semantic inventory, never",
+  "silently allow-listed."
+ ],
+ "fzn_global_cardinality_low_up": {
+  "class": "cover longer than upper_bound",
+  "lean": false,
+  "minizinc": true,
+  "why": [
+   "Pathological input: MiniZinc compiles `fzn_global_cardinality_low_up`",
+   "into fzn_global_cardinality.mzn, so `upper_bound` is only consulted for",
+   "the counters it builds from `cover`; a short `upper_bound` therefore",
+   "adds no constraint, and the model is satisfiable.  Lean reads",
+   "`up[i]!` for every `i < cover.length` and rejects the call because the",
+   "read is undefined, so it answers false.",
+   "Lean's reading is the fail-closed one and matches the two other",
+   "`gccLowUpProp` conjuncts (`cover.length <= low.length <= up.length`).",
+   "No FlatZinc instance the compiler emits is affected: FlatZinc rewrites",
+   "every global into its `fzn_` form with matching array lengths."
+  ]
+ },
+ "fzn_global_cardinality_low_up_closed": {
+  "class": "short cover",
+  "witness": {
+   "xs": [],
+   "cover": [],
+   "lower_bound": [
+    -1,
+    2,
+    -3
+   ],
+   "upper_bound": [
+    -2,
+    -3
+   ]
+  },
+  "lean": false,
+  "minizinc": true,
+  "why": [
+   "Same root cause as `fzn_global_cardinality_low_up`, reached through the",
+   "`global_cardinality_low_up` conjunct inside the closed variant."
+  ]
+ },
+ "fzn_cumulative": {
+  "class": "any",
+  "lean": "array lengths must agree and durations/resources be nonnegative, then the checkpoint capacity test; an *empty* task set with a negative capacity is rejected",
+  "minizinc": "with an empty `Tasks` set MiniZinc requires only `card(index_set(start)) = 0 \\/ capacity >= 0` and ignores the array-length and nonnegativity contract, so a ground model with mismatched or negative arrays is satisfiable",
+  "why": [
+   "Pinned upstream `fzn_cumulative.mzn` (MiniZinc 2.10.1) has no length or",
+   "sign contract: it reads `ub(duration[i])` only for `i in index_set(start)`",
+   "and treats a task as selected when `ub(resource[i]) > 0 /\\ ub(duration[i]) > 0`.",
+   "LeanFzn's `cumulativeProp` (Globals/PackSched.lean) additionally requires",
+   "equal lengths and nonnegative durations/resources, and rejects the empty",
+   "task set unless the start array is empty or the capacity is nonnegative.",
+   "On a ground model with `start = []` and `resource = [-2]` upstream sees no",
+   "task (the index set is empty) and satisfies `0 == card(index_set(start))`,",
+   "while LeanFzn rejects the mismatched arrays.  This is a deliberate",
+   "fail-closed reading of the documented `cumulative` wrapper contract, not a",
+   "solver defect: the harness reports it and a reviewer records it."
+  ]
+ },
+ "fzn_cumulatives": {
+  "class": "any",
+  "lean": "the five array arguments must have equal length and the machine bounds be consistent; a task whose resource exceeds its machine bound is rejected",
+  "minizinc": "the pinned decomposition only posts the per-machine cumulative condition, so a ground instance whose arrays disagree with the machine bounds can still be satisfiable",
+  "why": [
+   "`fzn_cumulatives.mzn` (MiniZinc 2.10.1) decomposes into one `fzn_cumulative`",
+   "per machine and does not restate LeanFzn's admitted shape contract",
+   "(`cumulativesShapeB`: equal array lengths and `duration[i] > 0 -> 0 <=",
+   "resource[i] <= bound[machine[i]]`).  LeanFzn rejects an instance that",
+   "violates it; upstream can satisfy one.  The Lean side is the documented",
+   "fail-closed reading of the admitted fragment, so the harness reports the",
+   "instances and a reviewer records the finding."
+  ]
+ },
+ "fzn_sum_set": {
+  "class": "any",
+  "lean": "`sum(i in 1..n)(coeff[i] * card(values[i] \\ {i})) = c` in the array-length and set-bounds contract",
+  "minizinc": "the pinned decomposition posts one equation per element of the index set of `set`, so a ground `set` parameter whose index set does not match the array lengths changes the sum and the answer",
+  "why": [
+   "`fzn_sum_set.mzn` (MiniZinc 2.10.1) quantifies over `index_set(set)`",
+   "while LeanFzn's `fzn_sum_set` interpreter walks the array positions and",
+   "the declared set bounds.  On a ground instance whose `set` parameter is a",
+   "plain set literal (not an `1..n` array) the two index sets differ and the",
+   "sums differ.  This is an admitted-fragment boundary, not a solver defect;",
+   "the harness reports the instance and a reviewer records it."
+  ]
+ }
+}
