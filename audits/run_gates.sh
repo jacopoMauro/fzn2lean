@@ -234,6 +234,16 @@ else
   failing "differential-quick (see $LOG/differential.log)"
 fi
 
+# The Lean side of the W3 G-series assumption tests: Lean must agree with the
+# recorded MiniZinc result for int_div/int_mod/int_pow/set_le/set_lt and the
+# `*_nonshifted` element variants, and must fail closed where upstream errors.
+if python3 -B Tests/Upstream/assumptions/lean_side.py \
+     >"$LOG/gseries-lean.log" 2>&1; then
+  summary "gseries-lean: PASS ($(tail -1 "$LOG/gseries-lean.log" | cut -c1-160))"
+else
+  failing "gseries-lean (see $LOG/gseries-lean.log)"
+fi
+
 # ------------------------------------------------------------ 6. quick suite
 rm -rf "$LOG/quick"
 if python3 audits/benchmark_performance.py --tier quick --suite-budget 60 \
