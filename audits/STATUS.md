@@ -53,6 +53,7 @@ tested, not proved; the oracles are independent evidence, never a pass source.
 | Native seams | pass, including `--self-test` (5 cases: bad target, and equality, conjunction, inequality and disjunction premises) |
 | Differential quick suite | `Tests/Upstream/Predicates/differential.py --quick`: 410 agree, 0 disagree, 5 reviewed findings, 92 shape/contract skips, 76 empty-edge, 13 uncovered (named) |
 | G-series Lean side | `Tests/Upstream/assumptions/lean_side.py`: 9 recorded models, 36 cases, 0 failures (Lean agrees with the recorded MiniZinc reading; the three fails-closed models require rejection) |
+| Upstream reference library | `LeanFzn.Specification.Upstream` builds; `IsInts.uniq`/`IsBools.uniq` registered (axiom audit 2076/2076); the AST-only import rule rejects a `Semantics` import |
 | Semantic inventory | `--require-clean` pass: 218 implemented names, 281 rows (183 reviewed, 13 restricted, 15 extension, 70 unsupported), no open findings |
 | Registered executables | 39 run, 2 skipped (`challenge_scan` is argument-driven, `leanfzn` runs through the suite) |
 | Python suites | `Tests/Architecture`, `Tests/Audits` (including the minimal-repository check) pass |
@@ -95,8 +96,13 @@ both are fixed in the same landing and the rerun above is the evidence.
   36 cases over the 9 recorded models, gate stage `gseries-lean`).
   Family-by-family coverage of every `fullCheckableNames` entry and the
   solver-verdict cross-check remain.
-- **W4** independent reference semantics is a skeleton on `w4/upstream`; no
-  equivalence theorem exists yet.
+- **W4** the independent upstream reference semantics (`UpstreamHolds` in
+  `LeanFzn/Specification/Upstream/`, importing the AST only, boundary rule
+  enforced) is landed, but **no equivalence theorem exists yet**: the scalar
+  equivalence drafts stay in the worktree, the model-level `ConstraintLinks`
+  assumption is unproved, and every family in
+  `specification/upstream_semantics_review.md` is still unchecked.  Do not
+  read the reference library as an upstream-conformance claim.
 - **W7b** every native substitution is now covered by a kernel-checked
   equality theorem; `audits/checker_performance.md` records the before/after
   checker timing (−14 % median wall time on an 806400-solution input).
