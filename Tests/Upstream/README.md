@@ -38,7 +38,9 @@ policy and `Tests/Audits/test_differential_fixtures.py` pins the extractor.
 | full (manual) | `python3 Tests/Upstream/Predicates/differential.py --instances 25 --budget-s 1500` | ≈ 15 min, ≤ 30 min |
 | one family | `--predicate fzn_cumulative --instances 20` | seconds |
 
-`audits/run_gates.sh` runs the quick mode (`GATE differential-quick`).
+`audits/run_gates.sh` runs the quick mode (`GATE differential-quick`) and the
+Lean side of the G-series assumption tests (`GATE gseries-lean`,
+`assumptions/lean_side.py`).
 
 ## Coverage and what is *not* compared
 

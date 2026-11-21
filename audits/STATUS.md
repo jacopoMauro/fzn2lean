@@ -52,6 +52,7 @@ tested, not proved; the oracles are independent evidence, never a pass source.
 | Gate usage | 3 raw-`Model` verdict definitions, all allow-listed, 14 entries |
 | Native seams | pass, including `--self-test` (5 cases: bad target, and equality, conjunction, inequality and disjunction premises) |
 | Differential quick suite | `Tests/Upstream/Predicates/differential.py --quick`: 410 agree, 0 disagree, 5 reviewed findings, 92 shape/contract skips, 76 empty-edge, 13 uncovered (named) |
+| G-series Lean side | `Tests/Upstream/assumptions/lean_side.py`: 9 recorded models, 36 cases, 0 failures (Lean agrees with the recorded MiniZinc reading; the three fails-closed models require rejection) |
 | Semantic inventory | `--require-clean` pass: 218 implemented names, 281 rows (183 reviewed, 13 restricted, 15 extension, 70 unsupported), no open findings |
 | Registered executables | 39 run, 2 skipped (`challenge_scan` is argument-driven, `leanfzn` runs through the suite) |
 | Python suites | `Tests/Architecture`, `Tests/Audits` (including the minimal-repository check) pass |
@@ -90,8 +91,10 @@ both are fixed in the same landing and the rerun above is the evidence.
   SC-19 in the semantic inventory) and explicit coverage accounting (94 names
   without a decomposition, 15 whose FlatZinc signature rejects ground
   parameters, 13 names that could not be compared).  The Lean side of the
-  G-series assumption tests and full family-by-family coverage are still to
-  come.
+  G-series assumption tests landed too (`Tests/Upstream/assumptions/lean_side.py`,
+  36 cases over the 9 recorded models, gate stage `gseries-lean`).
+  Family-by-family coverage of every `fullCheckableNames` entry and the
+  solver-verdict cross-check remain.
 - **W4** independent reference semantics is a skeleton on `w4/upstream`; no
   equivalence theorem exists yet.
 - **W7b** every native substitution is now covered by a kernel-checked
