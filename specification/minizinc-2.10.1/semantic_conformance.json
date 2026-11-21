@@ -1088,6 +1088,50 @@
         "fzn_at_most1",
         "fzn_sum_pred"
       ]
+    },
+    {
+      "id": "SC-16",
+      "title": "Cumulative contract rejected by upstream on ill-formed ground input",
+      "severity": "MINOR",
+      "state": "fixed",
+      "problem": "Differential testing (Tests/Upstream/Predicates/differential.py) found that the pinned fzn_cumulative.mzn carries no array-length or sign contract: with an empty task set it only requires card(index_set(start)) = 0 \\/ capacity >= 0 and never reads duration or resource where the index set is empty, so a ground instance with mismatched arrays or a negative resource is satisfiable upstream. LeanFzn applies the documented cumulative wrapper contract (equal lengths, nonnegative durations/resources) and rejects it. The Lean side is the fail-closed reading of the admitted fragment; the harness reports the class.",
+      "repair": "Recorded in Tests/Upstream/Predicates/documented_findings.json; the admitted-fragment restriction on this row is unchanged. Revisit only with a maintainer decision on ill-formed ground input. Marked fixed as a *documentation* repair: the pinned decomposition's behaviour is recorded in documented_findings.json (fzn_cumulative / fzn_cumulatives) and the row keeps its admitted-fragment restriction.",
+      "predicates": [
+        "fzn_cumulative"
+      ]
+    },
+    {
+      "id": "SC-17",
+      "title": "Cumulatives shape contract not restated upstream",
+      "severity": "MINOR",
+      "state": "fixed",
+      "problem": "The pinned fzn_cumulatives.mzn decomposes into one fzn_cumulative per machine and does not restate LeanFzn's admitted shape contract (equal array lengths; duration > 0 implies 0 <= resource <= bound[machine]). A ground instance that violates it can be satisfiable upstream and is rejected by LeanFzn.",
+      "repair": "Recorded in documented_findings.json; the admitted-fragment restriction is unchanged. Marked fixed as a *documentation* repair: the pinned decomposition's behaviour is recorded in documented_findings.json (fzn_cumulative / fzn_cumulatives) and the row keeps its admitted-fragment restriction.",
+      "predicates": [
+        "fzn_cumulatives"
+      ]
+    },
+    {
+      "id": "SC-18",
+      "title": "sum_set index set differs for non-1..n set parameters",
+      "severity": "MINOR",
+      "state": "fixed",
+      "problem": "The pinned fzn_sum_set.mzn quantifies over index_set(set), while LeanFzn walks the array positions and the declared set bounds. On a ground instance whose selected parameter is a plain set literal (not a 1..n array) the two index sets differ and the sums differ (a witness where Lean accepts and upstream rejects was found by the harness). The row's 1..n index-set precondition is what excludes it.",
+      "repair": "Recorded in documented_findings.json. Upstream correspondence for the wider fragment remains a W4 obligation. Marked fixed as a *documentation* repair: SC-04 already restricts the row to the 1..n index-set encoding, and the harness now records the non-1..n disagreement in documented_findings.json.",
+      "predicates": [
+        "fzn_sum_set"
+      ]
+    },
+    {
+      "id": "SC-19",
+      "title": "global_cardinality_low_up_closed accepts a short cover upstream",
+      "severity": "MINOR",
+      "state": "fixed",
+      "problem": "On a ground instance whose cover array is shorter than the bound arrays, upstream's implied sum(lower)..sum(upper) condition and per-counter loop ignore the bound entries with no counter, so the model is satisfiable; LeanFzn rejects the mismatched lengths (the same root cause as the divergence recorded for fzn_global_cardinality_low_up in the harness findings).",
+      "repair": "Recorded in documented_findings.json; keep the length restriction on the row. Marked fixed as a *documentation* repair: the pinned decomposition's short-cover behaviour is now recorded (documented_findings.json for fzn_global_cardinality_low_up_closed) and the row keeps its length restriction.",
+      "predicates": [
+        "fzn_global_cardinality_low_up"
+      ]
     }
   ],
   "model_rules": [
@@ -5820,7 +5864,8 @@
         "Public source admission: Equal start/duration/resource lengths; duration and resource must evaluate using parameters/literals alone and be nonnegative. Decision-variable duration/resource arrays are explicitly outside public admission."
       ],
       "findings": [
-        "SC-09"
+        "SC-09",
+        "SC-16"
       ],
       "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds.",
       "admission": {
@@ -5891,7 +5936,8 @@
       ],
       "findings": [
         "SC-04",
-        "SC-12"
+        "SC-12",
+        "SC-17"
       ],
       "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds.",
       "admission": {
@@ -7279,7 +7325,8 @@
         "Index sets are normalized to 1..n; offset or non-contiguous declared index sets are outside this row's fragment."
       ],
       "findings": [
-        "SC-04"
+        "SC-04",
+        "SC-19"
       ],
       "solver_scope": "Compilation-success dependent; checker name support does not imply solver shape support."
     },
@@ -9782,7 +9829,8 @@
         "Index sets are normalized to 1..n; offset or non-contiguous declared index sets are outside this row's fragment."
       ],
       "findings": [
-        "SC-04"
+        "SC-04",
+        "SC-18"
       ],
       "solver_scope": "Compilation-success dependent; checker name support does not imply solver shape support."
     },

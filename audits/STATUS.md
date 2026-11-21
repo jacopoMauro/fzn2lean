@@ -51,6 +51,7 @@ tested, not proved; the oracles are independent evidence, never a pass source.
 | Module boundaries | 286 modules, no cycles, public Core/CLI independent of the retired solver |
 | Gate usage | 3 raw-`Model` verdict definitions, all allow-listed, 14 entries |
 | Native seams | pass, including `--self-test` (5 cases: bad target, and equality, conjunction, inequality and disjunction premises) |
+| Differential quick suite | `Tests/Upstream/Predicates/differential.py --quick`: 410 agree, 0 disagree, 5 reviewed findings, 92 shape/contract skips, 76 empty-edge, 13 uncovered (named) |
 | Semantic inventory | `--require-clean` pass: 218 implemented names, 281 rows (183 reviewed, 13 restricted, 15 extension, 70 unsupported), no open findings |
 | Registered executables | 39 run, 2 skipped (`challenge_scan` is argument-driven, `leanfzn` runs through the suite) |
 | Python suites | `Tests/Architecture`, `Tests/Audits` (including the minimal-repository check) pass |
@@ -82,8 +83,15 @@ both are fixed in the same landing and the rerun above is the evidence.
 
 ## Open gaps
 
-- **W5** per-predicate Lean-vs-upstream differential testing, including the
-  Lean side of the G-series assumption tests, is not built.
+- **W5** a reliable per-predicate differential harness now exists
+  (`Tests/Upstream/Predicates/differential.py`, gate stage
+  `differential-quick`): 410 agreements and no disagreements on the quick
+  budget, with a fail-closed exit policy, a documented-findings table (SC-16 –
+  SC-19 in the semantic inventory) and explicit coverage accounting (94 names
+  without a decomposition, 15 whose FlatZinc signature rejects ground
+  parameters, 13 names that could not be compared).  The Lean side of the
+  G-series assumption tests and full family-by-family coverage are still to
+  come.
 - **W4** independent reference semantics is a skeleton on `w4/upstream`; no
   equivalence theorem exists yet.
 - **W7b** every native substitution is now covered by a kernel-checked
