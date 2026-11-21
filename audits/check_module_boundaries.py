@@ -75,6 +75,13 @@ rules = {
     'LeanFzn.Checker': ['LeanFzn.Solver', 'LeanFzn.Compiler', 'LeanFzn.Integration', 'LeanFzn.Legacy'],
     'LeanFzn.Compiler': ['LeanFzn.Checker', 'LeanFzn.Integration', 'LeanFzn.Legacy'],
     'LeanFzn.Solver': ['LeanFzn.Checker', 'LeanFzn.Integration', 'LeanFzn.Legacy'],
+    # The reference semantics may not share code with the project's own
+    # semantics: it imports the AST only.
+    'LeanFzn.Specification.Upstream': ['LeanFzn.Semantics', 'LeanFzn.Checker',
+                                       'LeanFzn.Compiler', 'LeanFzn.Engine',
+                                       'LeanFzn.Parser', 'LeanFzn.Integration',
+                                       'LeanFzn.Cli', 'LeanFzn.Solver',
+                                       'LeanFzn.Legacy'],
 }
 errors = []
 for path in paths:

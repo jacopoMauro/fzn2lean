@@ -1,0 +1,53 @@
+# Upstream semantics review checklist (W4)
+
+Status: the reference semantics library (`LeanFzn/Specification/Upstream/`)
+exists with its boundary rule enforced; the link library
+(`LeanFzn/Specification/UpstreamLink/`) is still under construction. **No
+upstream equivalence is claimed for any family until its row here is checked
+by a human reviewer.**
+
+## What the library claims, and what it does not
+
+- `Upstream/Upstream.lean` defines `UpstreamHolds`, an independent reading of
+  the compiled FlatZinc families taken from the pinned MiniZinc 2.10.1
+  documentation and the `share/minizinc/std/*.mzn` decompositions. It imports
+  `LeanFzn.Syntax.AST` only; `audits/check_module_boundaries.py` enforces
+  that (the rule has been verified to reject a `Semantics` import).
+- A name outside the compiled fragment, or an argument list that does not
+  decode to the family's shape, is `False`: an unmodelled constraint is
+  never silently true.
+- `UpstreamLink` is where the links to `fullInterp` live. A *conditional*
+  statement (anything that takes a `ConstraintLinks`-style hypothesis) is an
+  obligation, not a result.
+
+## Checklist (a human reviewer ticks each line; automated workers must not)
+
+For every family in `upstreamNames`:
+
+1. The citation in the definition's docstring resolves to the pinned source
+   (`upstream_commit` of `specification/minizinc-2.10.1/semantic_conformance.json`)
+   and would be readable by a reviewer who knows only FlatZinc.
+2. The decoded-shape hypothesis (`IsInts`/`IsBools`/`IsConstSet`) is exactly
+   the typing the FlatZinc signature guarantees — no stronger premise, no
+   missing domain condition.
+3. Undefined inputs (division by zero, out-of-range index, empty-array
+   extremum) are handled the way `specification/flatzinc_specification_assumptions.md`
+   records, with the G-series entry cited.
+4. The equivalence theorem is proved, registered in
+   `audits/certified_axioms.lean`, and passes the axiom audit with only
+   `propext`, `Classical.choice` and `Quot.sound`.
+5. Any restriction that is still needed appears in the row's `preconditions`
+   in the semantic inventory and in the module docstring.
+
+## Current state
+
+| Family | Definition | Citation | Equivalence theorem | Reviewed |
+| --- | --- | --- | --- | --- |
+| integer relations (`int_eq`, `int_ne`, `int_le`, `int_lt`, `int_plus`, `int_times`, `int_min`, `int_max`, `int_div`, `int_mod`, `int_abs`) | present | pinned `lib-flatzinc-int.html` + decompositions | in progress (`Equivalence.lean`) | ☐ |
+| linear (`int_lin_*`) | present | decompositions | not started | ☐ |
+| array extrema/element | present | decompositions | not started | ☐ |
+| Boolean/clause/reified | present | decompositions | not started | ☐ |
+| `all_different`, `set_in(_reif)` | present | decompositions | not started | ☐ |
+| model-level (`UpstreamSatisfies`) | present (`Statements.lean`, uncommitted review) | — | **not proved**; `ConstraintLinks` is an obligation | ☐ |
+
+The table is a review log, not a claim. A `☐` stays until a human checks it.

@@ -242,3 +242,13 @@ root = "Tests.Upstream.Predicates.ValueOracle"
 name = "Tests.Checker.Prof"
 globs = ["Tests.Checker.Prof"]
 moreLeanArgs = ["-j2", "-s131072"]
+
+[[lean_lib]]
+name = "LeanFzn.Specification.Upstream"
+globs = ["LeanFzn.Specification.Upstream", "LeanFzn.Specification.Upstream.+"]
+moreLeanArgs = ["-j2", "-s131072"]
+
+[[lean_lib]]
+name = "LeanFzn.Specification.UpstreamLink"
+globs = ["LeanFzn.Specification.UpstreamLink", "LeanFzn.Specification.UpstreamLink.+"]
+moreLeanArgs = ["-j2", "-s131072"]

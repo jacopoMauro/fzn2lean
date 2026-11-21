@@ -8,6 +8,7 @@ Surviving queries from the pre-removal audit are retained. Queries about
 removed Legacy declarations are retired with their implementation.
 -/
 import LeanFzn.Integration.Emit.RoundTrip
+import LeanFzn.Specification.Upstream.Upstream
 import LeanFzn.Integration.Public
 import LeanFzn.Solver.Propagation.FrameFilter
 import LeanFzn.Solver.Propagation.Propagate
@@ -2164,3 +2165,10 @@ open LeanFzn LeanFzn.Compiler LeanFzn.Integration LeanFzn.Solver.Reference LeanF
 #print axioms LeanFzn.Solver.Propagation.domsIntOnlyBFast_eq
 #print axioms LeanFzn.Solver.Propagation.propArrayIntElementFast_eq
 #print axioms LeanFzn.Solver.Propagation.propArrayVarIntElementFast_eq
+
+/-! ### Upstream reference semantics (`LeanFzn.Specification.Upstream`)
+
+The decoding hypotheses are functional.  These are the only theorems the
+library has until `UpstreamLink` lands; they must stay axiom-free. -/
+#print axioms LeanFzn.Specification.Upstream.IsInts.uniq
+#print axioms LeanFzn.Specification.Upstream.IsBools.uniq
