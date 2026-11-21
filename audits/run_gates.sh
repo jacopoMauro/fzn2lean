@@ -139,6 +139,9 @@ for exe in "${EXES[@]}"; do
     leanfzn)  # exercised by the quick suite; build it, do not run it bare
       lake build leanfzn >"$LOG/build_$exe.log" 2>&1 || failing "exe-build $exe"
       exe_skip=$((exe_skip+1)); continue ;;
+    tests_upstream_values)  # a stdin-driven server; the differential gate drives it
+      lake build "$exe" >"$LOG/build_$exe.log" 2>&1 || failing "exe-build $exe"
+      exe_skip=$((exe_skip+1)); summary "exe $exe: SKIP (stdin server; driven by differential-quick)"; continue ;;
   esac
   if ! lake build "$exe" >"$LOG/build_$exe.log" 2>&1; then
     exe_fail=$((exe_fail+1)); failing "exe-build $exe (see $LOG/build_$exe.log)"; continue
