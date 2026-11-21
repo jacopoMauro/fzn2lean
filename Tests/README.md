@@ -134,3 +134,12 @@ Its independent `ConformanceGraph`, `ConformanceMatrix` and four
 These tests do not establish upstream equivalence or discharge the remaining
 restricted-input premises. Python tests use managed system temporary
 directories and do not require a machine-specific `/tmp/opencode` directory.
+
+## Upstream reference semantics
+
+`LeanFzn/Specification/Upstream/` holds the independent reading of the compiled
+FlatZinc families taken from the pinned MiniZinc 2.10.1 documentation and its
+decompositions.  The library imports the AST only (enforced by
+`audits/check_module_boundaries.py`); the human-review checklist for every
+family, and what is explicitly *not* claimed yet, is
+[specification/upstream_semantics_review.md](../specification/upstream_semantics_review.md).
