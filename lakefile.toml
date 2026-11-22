@@ -59,7 +59,7 @@ moreLeanArgs = ["-j2", "-s131072"]
 
 [[lean_lib]]
 name = "Tests"
-globs = ["Tests.Parser.+", "Tests.Semantics.+", "Tests.Checker.+", "Tests.Compiler.+", "Tests.Engine.+", "Tests.Integration.+"]
+globs = ["Tests.Parser.+", "Tests.Semantics.+", "Tests.Checker.+", "Tests.Compiler.+", "Tests.Engine.+", "Tests.Integration.+", "Tests.Specification.+"]
 moreLeanArgs = ["-j2", "-s131072"]
 
 [[lean_exe]]
@@ -252,3 +252,7 @@ moreLeanArgs = ["-j2", "-s131072"]
 name = "LeanFzn.Specification.UpstreamLink"
 globs = ["LeanFzn.Specification.UpstreamLink", "LeanFzn.Specification.UpstreamLink.+"]
 moreLeanArgs = ["-j2", "-s131072"]
+
+[[lean_exe]]
+name = "tests_upstream"
+root = "Tests.Specification.UpstreamTest"

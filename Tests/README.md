@@ -143,3 +143,12 @@ decompositions.  The library imports the AST only (enforced by
 `audits/check_module_boundaries.py`); the human-review checklist for every
 family, and what is explicitly *not* claimed yet, is
 [specification/upstream_semantics_review.md](../specification/upstream_semantics_review.md).
+
+`Specification/UpstreamTest.lean` is the acceptance test for that library
+(executable `tests_upstream`, which the gate builds and runs): for every one of
+the 38 names in `upstreamNames` it proves a satisfied and a violated
+`UpstreamHolds` instance, the element families also the `i = 0` and `i = n + 1`
+negatives, and `#guard`s that execute the dispatch transcription on all 38.
+The line citations in the library are checked against the pinned decompositions
+by `audits/check_upstream_citations.py` (gate stage `upstream-citations`); the
+check fails when the oracle bundle is missing and rejects a wrong line number.

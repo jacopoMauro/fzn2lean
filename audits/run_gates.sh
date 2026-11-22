@@ -124,6 +124,15 @@ else
   exit 1
 fi
 
+# The upstream reference library cites the pinned decompositions by line.  A
+# stale citation is a documentation defect, so the check fails closed (it is
+# never a skip) and requires the oracle bundle.
+if python3 -B audits/check_upstream_citations.py >"$LOG/upstream-citations.log" 2>&1; then
+  summary "upstream-citations: PASS ($(tail -1 "$LOG/upstream-citations.log"))"
+else
+  failing "upstream-citations (see $LOG/upstream-citations.log)"
+fi
+
 # -------------------------------------------------------- 2. executables
 mapfile -t EXES < <(python3 - <<'PY'
 import re

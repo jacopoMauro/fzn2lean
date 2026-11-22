@@ -2172,3 +2172,10 @@ The decoding hypotheses are functional.  These are the only theorems the
 library has until `UpstreamLink` lands; they must stay axiom-free. -/
 #print axioms LeanFzn.Specification.Upstream.IsInts.uniq
 #print axioms LeanFzn.Specification.Upstream.IsBools.uniq
+#print axioms LeanFzn.Specification.Upstream.ArrayIntElementAt.range
+#print axioms LeanFzn.Specification.Upstream.ArrayIntElementAt.iff_getElem?
+#print axioms LeanFzn.Specification.Upstream.ArrayBoolElementAt.range
+#print axioms LeanFzn.Specification.Upstream.ArrayBoolElementAt.iff_getElem?
+#print axioms LeanFzn.Specification.Upstream.elementAtB_eq
+#print axioms LeanFzn.Specification.Upstream.setIn_iff
+#print axioms LeanFzn.Specification.Upstream.dot_eq_dotSum
