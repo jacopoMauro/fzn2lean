@@ -4,15 +4,15 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: the W7b landing (native substitutions). `main` now proves the
+Last updated: the round-3 cleanup (`2641d2c`: W4 reference library, W5
+milestones 1-3, W7b native substitutions). The W7b landing proves the
 equality obligation for every native substitution, including the two that
 were previously existence-checked only; the audit detects an extra
-premise by kernel type inference, and the landing carries before/after
-checker timing in `audits/checker_performance.md`. The evidence table below
-is the run recorded for the `L3` gate-script fixes on 19 November 2026; the
-W7b tree itself was validated by `lake build`, the axiom audit, the
-native-seam audit with its five-case `--self-test`, and the full gate suite
-(recorded in the landing log, not reproduced as a second table here).
+premise by kernel type inference. The evidence table below is the run
+recorded for the `L3` gate-script fixes on 19 November 2026; the W4, W5 and
+W7b trees themselves were validated by `lake build`, the axiom audit, the
+native-seam audit with its `--self-test`, and the full gate suite (recorded
+in the landing logs, not reproduced as a second table here).
 
 ## What is certified
 
@@ -51,7 +51,7 @@ tested, not proved; the oracles are independent evidence, never a pass source.
 | Module boundaries | 286 modules, no cycles, public Core/CLI independent of the retired solver |
 | Gate usage | 3 raw-`Model` verdict definitions, all allow-listed, 14 entries |
 | Native seams | pass, including `--self-test` (5 cases: bad target, and equality, conjunction, inequality and disjunction premises) |
-| Differential quick suite | `Tests/Upstream/Predicates/differential.py --quick`: 410 agree, 0 disagree, 5 reviewed findings, 92 shape/contract skips, 76 empty-edge, 13 uncovered (named) |
+| Differential quick suite | `Tests/Upstream/Predicates/differential.py --quick`: 410 agree, 0 disagree, 5 reviewed findings, 97 `upstream_shape` skips, 76 empty-edge, 13 uncovered (named) |
 | G-series Lean side | `Tests/Upstream/assumptions/lean_side.py`: 9 recorded models, 36 cases, 0 failures (Lean agrees with the recorded MiniZinc reading; the three fails-closed models require rejection) |
 | Upstream reference library | `LeanFzn.Specification.Upstream` builds; `IsInts.uniq`/`IsBools.uniq` registered (axiom audit 2076/2076); the AST-only import rule rejects a `Semantics` import |
 | Semantic inventory | `--require-clean` pass: 218 implemented names, 281 rows (183 reviewed, 13 restricted, 15 extension, 70 unsupported), no open findings |
@@ -89,9 +89,11 @@ both are fixed in the same landing and the rerun above is the evidence.
   (`Tests/Upstream/Predicates/differential.py`, gate stage
   `differential-quick`): 410 agreements and no disagreements on the quick
   budget, with a fail-closed exit policy, a documented-findings table (SC-16 –
-  SC-19 in the semantic inventory) and explicit coverage accounting (94 names
-  without a decomposition, 15 whose FlatZinc signature rejects ground
-  parameters, 13 names that could not be compared).  The Lean side of the
+  SC-19 in the semantic inventory) and explicit coverage accounting (97
+  `upstream_shape` skips — the harness prints this count directly; it covers
+  names without a decomposition, signatures that reject ground parameters and
+  instances posted outside the admitted shape — and 13 names that could not be
+  compared at all).  The Lean side of the
   G-series assumption tests landed too (`Tests/Upstream/assumptions/lean_side.py`,
   36 cases over the 9 recorded models, gate stage `gseries-lean`).
   Family-by-family coverage of every `fullCheckableNames` entry and the
@@ -104,8 +106,12 @@ both are fixed in the same landing and the rerun above is the evidence.
   `specification/upstream_semantics_review.md` is still unchecked.  Do not
   read the reference library as an upstream-conformance claim.
 - **W7b** every native substitution is now covered by a kernel-checked
-  equality theorem; `audits/checker_performance.md` records the before/after
-  checker timing (−14 % median wall time on an 806400-solution input).
+  equality theorem. The before/after checker timing in
+  `audits/checker_performance.md` (−14 % median wall time on an 806400-solution
+  input) does not yet support a performance claim: the "before" commit already
+  precomputed the filtered plan, the two run ranges overlap, and the review
+  attributed the difference to noise. A re-measurement with interleaved A/B
+  pairs is tracked as R4; until it lands this row records no speed-up.
 - **W6** one theorem for what the CLI prints (event core + `IO` shell): not
   started.
 - **W8** `output_var`/`output_array` selection in the proved emitter: not
