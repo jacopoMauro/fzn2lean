@@ -4,15 +4,13 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: the round-3 cleanup (`2641d2c`: W4 reference library, W5
-milestones 1-3, W7b native substitutions). The W7b landing proves the
-equality obligation for every native substitution, including the two that
-were previously existence-checked only; the audit detects an extra
-premise by kernel type inference. The evidence table below is the run
-recorded for the `L3` gate-script fixes on 19 November 2026; the W4, W5 and
-W7b trees themselves were validated by `lake build`, the axiom audit, the
-native-seam audit with its `--self-test`, and the full gate suite (recorded
-in the landing logs, not reproduced as a second table here).
+Last updated: the R1 landing (repair of the W4 reference semantics). `main`
+now dispatches all 38 upstream names, reads the element relations only on
+`1..n`, re-derives every `Source:` citation against the pinned bundle (checked
+by the `upstream-citations` gate stage) and carries a per-name acceptance test
+(`Tests/Specification/UpstreamTest.lean`, exe `tests_upstream`). No upstream
+*equivalence* is claimed: `UpstreamLink` and the W4.1-W4.4 proofs are still
+to come, and the review checklist stays unticked.
 
 ## What is certified
 
@@ -47,10 +45,11 @@ tested, not proved; the oracles are independent evidence, never a pass source.
 | --- | --- |
 | `lake build LeanFzn Tests leanfzn` | pass (739 jobs) |
 | `bash audits/run_gates.sh` | `GATES: PASS` (logs `tmp/gates-l0/`) |
-| Axiom audit | 2074/2074 theorem profiles, allowlist-only axioms, no `sorryAx` |
-| Module boundaries | 286 modules, no cycles, public Core/CLI independent of the retired solver |
+| Axiom audit | 2083/2083 theorem profiles, allowlist-only axioms, no `sorryAx` |
+| Module boundaries | 290 modules, no cycles, public Core/CLI independent of the retired solver |
 | Gate usage | 3 raw-`Model` verdict definitions, all allow-listed, 14 entries |
 | Native seams | pass, including `--self-test` (5 cases: bad target, and equality, conjunction, inequality and disjunction premises) |
+| Upstream citations | `audits/check_upstream_citations.py`: 39 citations verified against the pinned bundle (38 predicate declarations, 1 prose cross-reference); fails closed on a missing bundle and rejects a wrong line |
 | Differential quick suite | `Tests/Upstream/Predicates/differential.py --quick`: 410 agree, 0 disagree, 5 reviewed findings, 97 `upstream_shape` skips, 76 empty-edge, 13 uncovered (named) |
 | G-series Lean side | `Tests/Upstream/assumptions/lean_side.py`: 9 recorded models, 36 cases, 0 failures (Lean agrees with the recorded MiniZinc reading; the three fails-closed models require rejection) |
 | Upstream reference library | `LeanFzn.Specification.Upstream` builds; `IsInts.uniq`/`IsBools.uniq` registered (axiom audit 2076/2076); the AST-only import rule rejects a `Semantics` import |
@@ -100,9 +99,11 @@ both are fixed in the same landing and the rerun above is the evidence.
   solver-verdict cross-check remain.
 - **W4** the independent upstream reference semantics (`UpstreamHolds` in
   `LeanFzn/Specification/Upstream/`, importing the AST only, boundary rule
-  enforced) is landed, but **no equivalence theorem exists yet**: the scalar
-  equivalence drafts stay in the worktree, the model-level `ConstraintLinks`
-  assumption is unproved, and every family in
+  enforced) is landed and repaired: all 38 names dispatch through
+  `IsInts`/`IsBools`, the element families read only `1..n`, and every line
+  citation resolves to the pinned decomposition (gate stage
+  `upstream-citations`). **No equivalence theorem exists yet**: the model-level
+  `ConstraintLinks` assumption is unproved, and every family in
   `specification/upstream_semantics_review.md` is still unchecked.  Do not
   read the reference library as an upstream-conformance claim.
 - **W7b** every native substitution is now covered by a kernel-checked
