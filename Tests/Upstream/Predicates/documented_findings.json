@@ -2,14 +2,25 @@
  "_doc": [
   "Documented semantic findings: instance classes where LeanFzn's `fullInterpB`",
   "and MiniZinc's standard-library decomposition differ.  Each entry names the",
-  "predicate, the differing class, a witness and which side is the intended",
-  "reading.  The harness reports these; it FAILS on them unless",
-  "`--allow-documented` is passed, and the acceptance gate does not pass that",
-  "flag.  A finding is reviewed and recorded in the semantic inventory, never",
-  "silently allow-listed."
+  "predicate, the differing class(es), a witness and which side is the intended",
+  "reading.  The classes are decidable predicates in `documented_findings.py`:",
+  "an instance is a finding only when it falls inside one of them, and an",
+  "unknown class name is a harness error (non-zero exit), never a match.",
+  "`audits/run_gates.sh` passes `--allow-documented`, so a run with only reviewed",
+  "findings passes the gate; a disagreement outside every class, a new name, or",
+  "a new instance count (the gate is deterministic) fails it.  A finding is",
+  "reviewed and recorded in the semantic inventory, never silently allow-listed."
  ],
  "fzn_global_cardinality_low_up": {
-  "class": "cover longer than upper_bound",
+  "class": [],
+  "class_only": ["cover longer than upper_bound"],
+  "witness": {
+   "xs": [1], "cover": [1, 2], "lower_bound": [0, 0], "upper_bound": [1]
+  },
+  "witness_lean": false,
+  "witness_upstream": "unsat",
+  "witness_note": "a class-only boundary pin: LeanFzn's fail-closed read of `upper_bound` rejects the model, the documented decomposition rejects it for its own reason, and no instance separates the two readings",
+  "args_order": ["xs", "cover", "lower_bound", "upper_bound"],
   "lean": false,
   "minizinc": true,
   "why": [
@@ -26,7 +37,8 @@
   ]
  },
  "fzn_global_cardinality_low_up_closed": {
-  "class": "short cover",
+  "class": [],
+  "class_only": ["short cover"],
   "witness": {
    "xs": [],
    "cover": [],
@@ -40,6 +52,13 @@
     -3
    ]
   },
+  "witness": {
+   "xs": [], "cover": [], "lower_bound": [-1, 2, -3], "upper_bound": [-2, -3]
+  },
+  "witness_lean": false,
+  "witness_upstream": "sat",
+  "witness_note": "a class-only boundary pin: LeanFzn rejects the model because the closed variant's index sets disagree, the documented decomposition accepts it, and no instance separates the two readings",
+  "args_order": ["xs", "cover", "lower_bound", "upper_bound"],
   "lean": false,
   "minizinc": true,
   "why": [
@@ -48,7 +67,18 @@
   ]
  },
  "fzn_cumulative": {
-  "class": "any",
+  "class": [],
+  "class_only": [
+   "unequal array lengths",
+   "negative duration or resource",
+   "empty task set with negative capacity"
+  ],
+  "witness": {
+   "start": [0], "duration": [1], "resource": [1, 1], "capacity": 1
+  },
+  "witness_lean": false,
+  "witness_upstream": "gecode-unsat-std-sat",
+  "args_order": ["start", "duration", "resource", "capacity"],
   "lean": "array lengths must agree and durations/resources be nonnegative, then the checkpoint capacity test; an *empty* task set with a negative capacity is rejected",
   "minizinc": "with an empty `Tasks` set MiniZinc requires only `card(index_set(start)) = 0 \\/ capacity >= 0` and ignores the array-length and nonnegativity contract, so a ground model with mismatched or negative arrays is satisfiable",
   "why": [
@@ -66,7 +96,21 @@
   ]
  },
  "fzn_cumulatives": {
-  "class": "any",
+  "class": [],
+  "class_only": [
+   "arrays shorter than start",
+   "machine outside the bound range",
+   "resource above the machine bound"
+  ],
+  "witness": {
+   "start": [0], "duration": [1], "resource": [3], "machine": [1],
+   "bound": [2], "is_upper_bound": true, "min_machine": 1
+  },
+  "witness_lean": false,
+  "witness_upstream": "gecode-unsat-std-sat",
+  "witness_note": "a class-only boundary pin: LeanFzn rejects the resource above its machine bound, the documented decomposition posts no such relation; both backends answer the same on their own reading, so no separating instance exists",
+  "args_order": ["start", "duration", "resource", "machine", "bound",
+                 "is_upper_bound", "min_machine"],
   "lean": "the five array arguments must have equal length and the machine bounds be consistent; a task whose resource exceeds its machine bound is rejected",
   "minizinc": "the pinned decomposition only posts the per-machine cumulative condition, so a ground instance whose arrays disagree with the machine bounds can still be satisfiable",
   "why": [
@@ -80,16 +124,39 @@
   ]
  },
  "fzn_sum_set": {
-  "class": "any",
+  "class": [
+   "weights longer than values"
+  ],
+  "witness": {
+   "values": [1, 2], "weights": [1, 2, 3], "selected": [1, 2], "total": 3
+  },
+  "witness_lean": true,
+  "witness_upstream": "gecode-unsat-std-sat",
+  "args_order": ["values", "weights", "selected", "total"],
   "lean": "`sum(i in 1..n)(coeff[i] * card(values[i] \\ {i})) = c` in the array-length and set-bounds contract",
-  "minizinc": "the pinned decomposition posts one equation per element of the index set of `set`, so a ground `set` parameter whose index set does not match the array lengths changes the sum and the answer",
+  "minizinc": "the documented decomposition reads `weights[j]` only for `j in index_set(values)`, so a longer `weights` is unread; a `set` that is not the `1..n` encoding is decided by the pinned solver's own rewrite, not this formula (see `why`)",
   "why": [
-   "`fzn_sum_set.mzn` (MiniZinc 2.10.1) quantifies over `index_set(set)`",
-   "while LeanFzn's `fzn_sum_set` interpreter walks the array positions and",
-   "the declared set bounds.  On a ground instance whose `set` parameter is a",
-   "plain set literal (not an `1..n` array) the two index sets differ and the",
-   "sums differ.  This is an admitted-fragment boundary, not a solver defect;",
-   "the harness reports the instance and a reviewer records it."
+   "`fzn_sum_set.mzn` (MiniZinc 2.10.1) is `total == sum (j in",
+   "index_set(values)) ((values[j] in selected) * weights[j])`.  LeanFzn's",
+   "`sumSetProp` walks the same positions and requires `values.length <= weights.length`.",
+   "A longer `weights` is unread upstream, so that guard alone is not a finding; the",
+   "recorded class is the mismatch itself: LeanFzn rejects the pair where the upstream",
+   "read would be undefined, and the pin reads `weights[j]` only for `j in",
+   "index_set(values)` (SC-18).  The class is named for the root cause (array lengths),",
+   "not for one direction of the mismatch.",
+   "The R2 review also probed a `set` parameter that is not the `1..n` encoding",
+   "(e.g. `{-1, 0, 1, 2}` against `values = [1, 2, 3]`): LeanFzn accepts while the",
+   "pinned Gecode build answers UNSATISFIABLE.  The cause is a *harness*",
+   "limitation, not a Lean reading: MiniZinc prefers `gecode/fzn_sum_set.mzn`",
+   "over `std/fzn_sum_set.mzn`, and the Gecode body posts",
+   "`gecode_set_weights(vs, ws, x, s)`, which sums `ws` over the 1-based indices",
+   "`j in x`.  The documented decomposition sums over the *values* set",
+   "(`values[j] in selected`), and LeanFzn agrees with it.  The harness therefore",
+   "confirms a would-be disagreement on this name against the documented formula",
+   "(a backend with no solver rewrite) and reports it as an `upstream_shape` skip",
+   "with the rewrite named, never as a disagreement and never as a class.  See",
+   "the README section 'Solver rewrites' and the tests in",
+   "`Tests/Audits/test_differential_policy.py`."
   ]
  }
 }

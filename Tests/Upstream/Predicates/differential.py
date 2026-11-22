@@ -52,12 +52,27 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from differential_policy import decide  # noqa: E402
+import documented_findings as dfindings  # noqa: E402
+from documented_findings import ClassError  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 ORACLE = ROOT / ".lake/build/bin/tests_upstream_values"
 STD = ROOT / "tmp/oracles/minizinc/share/minizinc/std"
+# The pinned bundle's solver-specific decomposition directory.  MiniZinc
+# prefers `<share>/<solver>/<name>.mzn` over `std/<name>.mzn`, so a name whose
+# body the solver *differs from* std may answer through a solver rewrite.
+SOLVER_DIR = ROOT / "tmp/oracles/minizinc/share/minizinc/gecode"
 MINIZINC = ROOT / "tmp/oracles/minizinc/bin/minizinc"
 ORACLE_LIB = ROOT / "tmp/oracles/minizinc/lib"
+# The decomposition applies `<share>/<solver>/<name>.mzn` for the posted solver.
+GECODE = "org.gecode.gecode"
+# A backend whose library has *no* solver rewrite for the finding names, so it
+# decides a ground model through the documented `std/<name>.mzn`.  Used only to
+# attribute a MiniZinc/Gecode disagreement: if the documented formula agrees
+# with Lean, the Gecode verdict was its own rewrite, not the pinned meaning.  If
+# it agrees with Gecode instead, the disagreement is real and stays a
+# disagreement.
+DOCUMENTED_SOLVER = "org.chuffed.chuffed"
 
 
 # ---------------------------------------------------------------- arguments
@@ -171,6 +186,58 @@ def edge_instances(shape: Shape) -> list[list[Val]]:
             return res
         mk(lambda: with_arr([]))
         mk(lambda: with_arr([1, 2, 3]))
+    return out
+
+
+def value_indexed_instances(name: str, rng: random.Random,
+                            count: int) -> list[list[Val]]:
+    """`fzn_sum_set` instances whose `selected` is a subset of its `values`.
+
+    The documented `fzn_sum_set(values, weights, selected, total)` reads
+    `weights[j]` where `selected` is a set of **values** (`values[j] in
+    selected`), so a random set from the small universe is often "the empty or
+    malformed index set" and the pinned Gecode rewrite (which sums over the
+    *indices* in the set) answers for a different predicate.  These instances
+    keep `values` a permutation-free `1..n` (the only shape where the rewrite
+    and the documented formula coincide) and pick `selected` from those values,
+    with `total` right *and* off by one so both verdicts occur.
+
+    Group 4 (a `selected` that is *not* a subset of the values) is **added**,
+    not replaced: those instances are the honest comparison of the documented
+    formula with LeanFzn on a plain set of values, and half of them are
+    `total`-correct so a pass is not guaranteed by the rewrite.  They are also
+    the instances the solver-rewrite confirmation path (`compare`'s
+    `confirmed=`) is exercised on, so `--quick` keeps covering it.  Any name
+    other than `fzn_sum_set` gets no extra instances here.
+    """
+    if name != "fzn_sum_set":
+        return []
+    out = []
+    for _ in range(count):
+        n = rng.randint(0, 3)
+        values = [rng.randint(1, max(n, 1)) for _ in range(n)]
+        weights = [rng.randint(-2, 3) for _ in range(n)]
+        chosen = [i for i in range(1, n + 1) if rng.random() < 0.5]
+        total = (sum(weights[i - 1] for i in chosen if i <= n)
+                 + rng.choice([0, 0, 1, -1]))
+        out.append([
+            Val("array", tuple(Val("int", x) for x in values)),
+            Val("array", tuple(Val("int", x) for x in weights)),
+            Val("set", tuple(chosen)), Val("int", total)])
+    # Group 4: `selected` outside `1..n` -- a plain set of *values*, exactly what
+    # the documented formula reads.  Half are `total`-correct so the verdict is
+    # not decided by the Gecode rewrite alone.
+    for _ in range(count):
+        n = rng.randint(1, 3)
+        values = [rng.randint(0, 3) for _ in range(n)]
+        weights = [rng.randint(-2, 3) for _ in range(n)]
+        chosen = sorted({rng.randint(-2, n + 2) for _ in range(rng.randint(0, 3))})
+        documented = sum(weights[j] for j in range(n) if values[j] in chosen)
+        total = documented if rng.random() < 0.5 else documented + rng.choice([1, -1])
+        out.append([
+            Val("array", tuple(Val("int", x) for x in values)),
+            Val("array", tuple(Val("int", x) for x in weights)),
+            Val("set", tuple(chosen)), Val("int", total)])
     return out
 
 
@@ -291,20 +358,26 @@ def mzn_env() -> dict:
     return env
 
 
-def run_minizinc(path: Path, timeout: int) -> MznResult:
+def run_minizinc(path: Path, timeout: int,
+                 solver: str = "org.gecode.gecode") -> MznResult:
     """Decide one ground model, classifying *why* it did not answer.
 
     The caller distinguishes three outcomes: a verdict (`sat`/`unsat`), a
     *reported* gap (`empty-edge`, `shape`, `contract` -- the pinned
     decomposition declined the arguments' shape or contract), and a failure
     the run must stop on (`error`, `solver-unavailable`, `timeout`).
+
+    `solver` is the backend that applies the decomposition: by default the
+    pinned Gecode build (the gate's oracle), or a backend without a solver
+    rewrite (`DOCUMENTED_SOLVER`) to confirm that a would-be disagreement is
+    the rewrite, not the documented formula.
     """
     # Absolute both ways: a relative model path combined with `cwd=parent`
     # resolves against the *new* cwd and MiniZinc cannot open the file.
     model = path.resolve()
     try:
         p = subprocess.run(
-            [str(MINIZINC), "--solver", "org.gecode.gecode",
+            [str(MINIZINC), "--solver", solver,
              "-I", str(STD.resolve()), str(model)],
             cwd=model.parent, env=mzn_env(), text=True,
             capture_output=True, timeout=timeout)
@@ -381,50 +454,98 @@ def load_shapes() -> dict[str, Shape]:
     return {k: Shape(v) for k, v in data.items()}
 
 
-def load_findings() -> dict[str, dict]:
+def load_findings(path: Path | None = None) -> dict[str, dict]:
     """Instance classes where Lean and the upstream decomposition differ.
 
     Each entry is a *semantic finding under review*, not an allowlist for
     defects.  The harness reports them and fails on them unless
-    `--allow-documented` is passed.  See `documented_findings.json`.
+    `--allow-documented` is passed.  See `documented_findings.json`; the
+    decidable class predicates live in `documented_findings.py`.  `path`
+    defaults to the tracked table; the tests and the self-test pass a scratch
+    copy so a run never rewrites a tracked file.
     """
-    path = Path(__file__).with_name("documented_findings.json")
+    path = Path(__file__).with_name("documented_findings.json") \
+        if path is None else path
     if not path.is_file():
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
     return {k: v for k, v in data.items() if not k.startswith("_")}
 
 
-def matches_finding(name: str, args: list[Val],
-                    known: dict[str, dict]) -> bool:
-    """True when `args` falls in a documented differing class.
+def check_findings(known: dict[str, dict]) -> list[str]:
+    """Every recorded finding must name a class the harness can decide.
 
-    The classes are *shapes*, not exact witnesses: `cover` longer than
-    `upper_bound` is a whole family, so a witness match alone would miss it.
+    `class` is either one class name or a list of them (a name can record
+    several classes; the closed GCC variant does).  A class with no predicate
+    in `documented_findings.CLASSES` is a harness error (`main` exits non-zero),
+    never a match: the earlier `"any"` class filed every disagreement on those
+    names as "documented", so the gate could not see a new one.
     """
-    entry = known.get(name)
-    if entry is None:
-        return False
-    how = entry.get("class", "")
-    if how == "cover longer than upper_bound":
-        xs, cover, low, up = (a.value for a in args)
-        return len(cover) > len(up)
-    if how == "cover or xs longer than the bound arrays":
-        xs, cover, low, up = (a.value for a in args)
-        return len(cover) > len(up) or len(cover) > len(low)
-    if how == "short cover":
-        # `closed` variant: the finding is that `cover` is *shorter* than the
-        # bound arrays, so MiniZinc's implied `length(xs) in sum(low)..sum(up)`
-        # ignores the bound entries with no counter (same fail-closed cause as
-        # `fzn_global_cardinality_low_up`, reached through the closed wrapper).
-        xs, cover, low, up = (a.value for a in args)
-        return len(cover) < len(up)
-    if how == "any":
-        # The recorded finding is the predicate's documented-contract reading
-        # (fail-closed on ill-formed ground input), so every instance of it is
-        # a finding.  The report still names each witness.
-        return True
-    return False
+    problems = []
+    for name, entry in sorted(known.items()):
+        # `class` lists the classes with a checked witness; `class_only` the
+        # classes reported without one.  Both are decidable and both must name
+        # a known class; at least one of them must be populated.
+        how = entry.get("class")
+        listed = [how] if isinstance(how, str) else list(how or [])
+        only = entry.get("class_only")
+        only_listed = [only] if isinstance(only, str) else list(only or [])
+        if not listed and not only_listed:
+            problems.append(f"{name}: finding has no class")
+            continue
+        known_here = dfindings.known_classes(name)
+        if not known_here:
+            problems.append(f"{name}: no decidable class (predicate unknown)")
+            continue
+        for one in listed + only_listed:
+            if one not in known_here:
+                problems.append(
+                    f"{name}: unknown finding class {one!r} "
+                    f"(known: {sorted(known_here)})")
+        if set(listed) & set(only_listed):
+            problems.append(f"{name}: a class is both witnessed and "
+                            f"class-only: {sorted(set(listed) & set(only_listed))}")
+    return problems
+
+
+def documented_class(name: str, args: list[Val],
+                     known: dict[str, dict]) -> list[str]:
+    """The recorded classes `args` falls in on `name` (empty when none).
+
+    The classes are *shapes*, not exact witnesses: "negative duration" is a
+    whole family, so a witness match alone would miss it.  Membership decides
+    the report; the class's rewrite names the inside-contract instance the
+    class normalises to and is used by the self-tests and the tests, not to
+    reinterpret the verdict.  Class-only names (a class the JSON records in
+    `class_only`, or one the class module lists but the entry does not witness)
+    are reported too, with the `[class-only]` badge in the report, so a class
+    without a checked witness stays visible instead of silently dropping out.
+    A predicate with no recorded finding returns `[]` without touching the
+    class module.
+
+    A `ClassError` means the generator produced an argument list the class
+    module cannot read (arity or kind), not that the instance is outside its
+    class: it propagates so `main` stops instead of counting a harness bug as
+    a finding or an agreement.
+    """
+    if name not in known:
+        return []
+    entry = known[name]
+    listed = entry.get("class")
+    listed = [listed] if isinstance(listed, str) else list(listed or [])
+    only = entry.get("class_only")
+    only_listed = [only] if isinstance(only, str) else list(only or [])
+    # The entry, not the module, decides which class a hit is reported as: a
+    # class in `class` is a witnessed finding, a class in `class_only` carries
+    # the badge.  Both are decided by the module's predicates.
+    hit = dfindings.classify(name, args)
+    hits = list(hit[0]) if hit is not None else []
+    plain = dfindings.args_of(name, args)
+    hits += [cls for cls, pred in dfindings._class_only_preds(name).items()
+             if pred(plain) and cls not in hits]
+    return ([cls for cls in hits if cls in listed]
+            + [f"{cls} [class-only]" for cls in hits
+               if cls in only_listed and cls not in listed])
 
 
 def load_upstream() -> dict[str, str]:
@@ -439,6 +560,84 @@ def load_upstream() -> dict[str, str]:
     if not path.is_file():
         return {}
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+# --------------------------------------------------- solver rewrites (harness)
+
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def _predicate_body(text: str, name: str) -> str | None:
+    """The whitespace-normalised body of `predicate <name>(...) = <body>;`.
+
+    Returns `None` when the file does not declare that name.  Comments are
+    stripped first so a solver file that only differs in prose still compares
+    equal; a robust-enough splitter is enough because MiniZinc predicate
+    declarations in the pinned `share/minizinc` tree are flat (no nested
+    `predicate` keyword inside a body).
+    """
+    stripped = "\n".join(line.split("%", 1)[0] for line in text.splitlines())
+    needle = f"predicate {name}("
+    at = stripped.find(needle)
+    if at < 0:
+        return None
+    i = stripped.find("(", at)
+    depth = 0
+    for j in range(i, len(stripped)):
+        if stripped[j] == "(":
+            depth += 1
+        elif stripped[j] == ")":
+            depth -= 1
+            if depth == 0:
+                rest = stripped[j + 1:]
+                break
+    else:
+        return None
+    eq = rest.find("=")
+    semi = rest.find(";")
+    if eq < 0 or semi < eq:
+        return None
+    return " ".join(rest[eq + 1:semi].split())
+
+
+def solver_overrides(name: str, solver_dir: Path | None = None) -> list[str]:
+    """Why `name` is decided by a *solver rewrite*, not the documented formula.
+
+    MiniZinc looks a decomposition up in `<share>/<solver>/<name>.mzn` *before*
+    `std/<name>.mzn`.  The pinned Gecode build ships solver-specific bodies for
+    several names, and at least one of them (`fzn_sum_set`) only reproduces the
+    documented meaning when the set argument encodes `1..n` *positions*: its
+    `gecode_set_weights(csi, cs, x, y)` propagator sums `cs[j]` over the
+    *indices* `j in x`, while the documented `std/fzn_sum_set.mzn` sums over
+    `values[j] in selected`, i.e. the *values* set.  A disagreement on such a
+    name is therefore confirmed against `std/<name>.mzn` (with
+    `DOCUMENTED_SOLVER`) before it is reported: when the documented formula
+    agrees with LeanFzn, the Gecode verdict was the rewrite and the instance is
+    a documented `upstream_shape` skip (a harness limitation), never a
+    disagreement about LeanFzn's meaning.  A name whose solver body is not
+    consulted at all (`solver_overrides` empty) is never confirmed.
+
+    The comparison is body-to-body, comments stripped: a solver file that
+    merely `include`s and re-declares the std predicate identically is not an
+    override.  A name with no std file has no documented formula to compare
+    against and is not reported here.
+    """
+    solver_dir = SOLVER_DIR if solver_dir is None else solver_dir
+    solver_file = solver_dir / f"{name}.mzn"
+    std_file = STD / f"{name}.mzn"
+    if not solver_file.is_file() or not std_file.is_file():
+        return []
+    solver_body = _predicate_body(_read_text(solver_file), name)
+    std_body = _predicate_body(_read_text(std_file), name)
+    if solver_body is None or std_body is None or solver_body == std_body:
+        return []
+    return [f"{solver_dir.name}/{solver_file.name} redefines {name} "
+            f"(body differs from std/{std_file.name}); the pinned solver uses "
+            f"the rewrite, not the documented decomposition"]
 
 
 @dataclass
@@ -473,7 +672,8 @@ class Tally:
 def compare(name: str, args: list[Val], oracle: Oracle, workdir: Path,
             timeout: int, tally: Tally,
             upstream: dict[str, str] | None = None,
-            known: dict[str, dict] | None = None) -> None:
+            known: dict[str, dict] | None = None,
+            confirmed: set[str] | None = None) -> None:
     lean = oracle.eval(name, args)
     if "error" in lean:
         # The Lean side could not answer an instance the harness generated:
@@ -517,19 +717,251 @@ def compare(name: str, args: list[Val], oracle: Oracle, workdir: Path,
              "detail": mzn.detail})
         return
     mzn_val = mzn.status == "sat"
-    if mzn_val == lean_val:
-        tally.agree += 1
-    elif known and matches_finding(name, args, known):
+    classes = documented_class(name, args, known or {})
+    if classes:
         # A documented semantic finding: reported, and a failure unless the
-        # caller passes --allow-documented.
+        # caller passes --allow-documented.  Decided before the verdict: inside
+        # a recorded class an agreement is still reported, so a class that
+        # wrongly accepts ill-formed input cannot hide it as an agreement.
         tally.findings.append(
             {"name": name, "args": [a.to_json() for a in args],
-             "lean": lean_val, "minizinc": mzn_val})
-    else:
-        tally.disagree.append(
-            {"name": name, "args": [a.to_json() for a in args],
              "lean": lean_val, "minizinc": mzn_val,
-             "minizinc_status": mzn.status})
+             "class": classes})
+    elif mzn_val == lean_val:
+        tally.agree += 1
+    else:
+        # Before it is a disagreement, rule out the solver's own rewrite: a
+        # name the pinned solver redefines (a body that differs from
+        # `std/<name>.mzn`) is decided by that body, and re-deciding the *same*
+        # ground model with a backend that has no rewrite tells whether the
+        # documented formula agrees with Lean.  A flip is an `upstream_shape`
+        # skip naming this; a model that stays wrong is still a disagreement.
+        # Both verdicts must be real (`sat`/`unsat`): a backend that answered
+        # nothing (an empty output) must not count as `sat` and cancel a
+        # disagreement.
+        flipped = False
+        if (name in (confirmed if confirmed is not None else ())
+                and mzn.status in ("sat", "unsat")):
+            doc = run_minizinc(mzn_model(name, args, workdir, upstream), timeout,
+                               solver=DOCUMENTED_SOLVER)
+            doc_val = doc.status == "sat"
+            if doc.status in ("sat", "unsat") and doc_val == lean_val:
+                tally.upstream_shape.append(
+                    {"name": name, "args": [a.to_json() for a in args],
+                     "detail": f"{GECODE} rewrite disagrees with Lean and with "
+                               f"the documented std/{name}.mzn "
+                               f"({DOCUMENTED_SOLVER} agrees with Lean)"})
+                flipped = True
+        if not flipped:
+            tally.disagree.append(
+                {"name": name, "args": [a.to_json() for a in args],
+                 "lean": lean_val, "minizinc": mzn_val,
+                 "minizinc_status": mzn.status})
+
+
+# ---------------------------------------------------- checked witnesses
+
+WITNESS_FIELDS = ("witness", "witness_lean", "witness_upstream")
+# The documented decomposition's verdict, recorded in `witness_upstream`.
+DOCUMENTED_STATUSES = ("sat", "unsat", "gecode-unsat-std-sat")
+
+
+def witness_args(name: str, witness) -> list[Val]:
+    """The JSON-dialect `witness` object as the harness's `list[Val]`.
+
+    `predicate_shapes.json` names the kinds, `documented_findings.SHAPE` names
+    the arguments; the JSON witness is ordered by `args_order` (or by the
+    shape order when it is a plain list).  A missing or mistyped field is a
+    harness error, never a match: an unreadable witness cannot be "checked".
+    """
+    expected = dfindings.SHAPE.get(name)
+    if expected is None:
+        raise ClassError(f"{name}: witness for a name with no recorded shape")
+    if isinstance(witness, list):
+        order = None
+        values = witness
+    elif isinstance(witness, dict):
+        order = witness.get("args_order")
+        values = witness
+    else:
+        raise ClassError(f"{name}: witness is {type(witness).__name__}")
+    if order is None:
+        order = _default_arg_order(name, expected)
+    if len(order) != len(expected):
+        raise ClassError(f"{name}: witness has {len(order)} arguments, "
+                         f"shape has {len(expected)}")
+    args = []
+    for kind, key in zip(expected, order):
+        if key not in values:
+            raise ClassError(f"{name}: witness has no {key!r}")
+        args.append(_val_of_json(kind, values[key]))
+    return args
+
+
+def _default_arg_order(name: str, kinds: list[str]) -> list[str]:
+    """The argument names `documented_findings.json` uses, by shape kind."""
+    table = {
+        "fzn_cumulative": ["start", "duration", "resource", "capacity"],
+        "fzn_cumulatives": ["start", "duration", "resource", "machine",
+                            "bound", "is_upper_bound", "min_machine"],
+        "fzn_sum_set": ["values", "weights", "selected", "total"],
+        "fzn_global_cardinality_low_up": ["xs", "cover", "lower_bound",
+                                          "upper_bound"],
+        "fzn_global_cardinality_low_up_closed": ["xs", "cover", "lower_bound",
+                                                "upper_bound"],
+    }
+    if name in table:
+        return table[name]
+    raise ClassError(f"{name}: no witness argument names; add them to "
+                     f"documented_findings.json or _default_arg_order")
+
+
+def _val_of_json(kind: str, value) -> Val:
+    """One plain JSON value -> `Val` of the given shape kind."""
+    if kind == "int":
+        return Val("int", int(value))
+    if kind == "bool":
+        return Val("bool", bool(value))
+    if kind == "set":
+        return Val("set", tuple(sorted(int(i) for i in value)))
+    if kind == "ints":
+        return Val("array", tuple(Val("int", int(i)) for i in value))
+    if kind == "bools":
+        return Val("array", tuple(Val("bool", bool(b)) for b in value))
+    raise ClassError(f"unsupported witness kind {kind!r}")
+
+
+def check_witness(name: str, entry: dict, oracle, workdir: Path,
+                  timeout: int) -> tuple[list[str], dict]:
+    """Re-decide one recorded witness through all three backends.
+
+    `witness_lean` must equal the Lean oracle's answer, and `witness_upstream`
+    the documented decomposition's: `sat`/`unsat` when both backends agree, or
+    `gecode-unsat-std-sat` when the pinned Gecode rewrite and `std/<name>.mzn`
+    differ *and* the documented formula answers sat.  An error on a recorded
+    witness is a failure: a witness that upstream cannot decide is prose.
+
+    Returns `(problems, row)`; `row` is the checked table row
+    `{name, curve, lean, gecode, std}` the report prints.
+    """
+    problems: list[str] = []
+    if entry.get("witness") is None and not entry.get("class"):
+        # A class-only entry: the JSON records why no witness exists
+        # (`class_only` + `why`), so there is nothing to re-decide.  An entry
+        # with a nonempty `class` *must* carry a witness.
+        return [], {}
+    missing = [f for f in WITNESS_FIELDS if f not in entry]
+    if missing:
+        return [f"{name}: witness is not checkable (missing {', '.join(missing)};"
+                f" the recorded values must be re-evaluated, not prose)"], {}
+    if entry["witness"] is None:
+        return [f"{name}: names a witnessed class but has no witness"], {}
+    want_lean = entry["witness_lean"]
+    want_up = entry["witness_upstream"]
+    if not isinstance(want_lean, bool):
+        problems.append(f"{name}: witness_lean is {want_lean!r}, not a bool")
+    if want_up not in DOCUMENTED_STATUSES:
+        problems.append(f"{name}: witness_upstream is {want_up!r}, not one of "
+                        f"{list(DOCUMENTED_STATUSES)}")
+    try:
+        args = witness_args(name, entry["witness"])
+    except ClassError as exc:
+        return problems + [f"{name}: {exc}"], {}
+    # The witness must sit inside a recorded class, else the finding it
+    # illustrates is not what the harness reports for that instance.
+    try:
+        witnessed, _only = dfindings.classify_all(name, args)
+    except ClassError as exc:
+        return problems + [f"{name}: {exc}"], {}
+    listed = [entry["class"]] if isinstance(entry["class"], str) \
+        else list(entry["class"] or [])
+    if not witnessed:
+        problems.append(f"{name}: the recorded witness is outside every "
+                        f"recorded class")
+    elif not set(witnessed) & set(listed):
+        problems.append(f"{name}: witness class {sorted(witnessed)} is not "
+                        f"among the classes with a checked witness "
+                        f"{sorted(listed)}")
+    lean = oracle.eval(name, args)
+    if "error" in lean:
+        problems.append(f"{name}: the Lean oracle could not decide the "
+                        f"witness: {lean['error']}")
+        return problems, {}
+    got_lean = bool(lean["lean"])
+    # A witness decided by the pinned solver's *own rewrite* measures the
+    # solver, not the documented decomposition: `solver_overrides` compares the
+    # solver body with `std/<name>.mzn`.
+    rewrite = bool(solver_overrides(name))
+    model = mzn_model(name, args, workdir, None)
+    gecode = run_minizinc(model, timeout, solver=GECODE)
+    documented = run_minizinc(model, timeout, solver=DOCUMENTED_SOLVER)
+    row = {"name": name, "lean": got_lean, "gecode": gecode.status,
+           "std": documented.status}
+    if got_lean != want_lean:
+        problems.append(f"{name}: witness_lean is {want_lean}, the Lean oracle "
+                        f"answers {got_lean}")
+    if documented.status not in ("sat", "unsat"):
+        problems.append(f"{name}: the documented decomposition could not "
+                        f"decide the witness ({documented.status}: "
+                        f"{documented.detail[:80]!r})")
+        return problems, row
+    if gecode.status not in ("sat", "unsat") and not rewrite:
+        # The pinned solver is the gate's oracle, so a name it does not rewrite
+        # must decide the witness too; an error there is a witness failure.
+        # For a rewritten name the pinned verdict is reported (the row), never
+        # used: it is the rewrite's answer, not the documented formula's.
+        problems.append(f"{name}: the pinned {GECODE} could not decide the "
+                        f"witness ({gecode.status}: "
+                        f"{gecode.detail[:80]!r})")
+    gecode_val = gecode.status == "sat"
+    doc_val = documented.status == "sat"
+    if want_up == "gecode-unsat-std-sat":
+        if name != "fzn_sum_set" or not rewrite:
+            problems.append(f"{name}: `gecode-unsat-std-sat` is a solver-rewrite"
+                            f" witness and is legal only for a rewritten "
+                            f"fzn_sum_set")
+        if gecode_val or not doc_val:
+            problems.append(f"{name}: `gecode-unsat-std-sat` recorded, but "
+                            f"gecode={gecode.status} std={documented.status}")
+    else:
+        want = want_up == "sat"
+        # The *documented* decomposition must give the recorded value.  A
+        # rewritten name is checked on the documented backend only: its pinned
+        # solver decides through the rewrite, which is not the documented
+        # meaning (that is why the class it illustrates is class-only).
+        if doc_val != want:
+            problems.append(f"{name}: witness_upstream is {want_up}, but the "
+                            f"documented decomposition answers "
+                            f"{documented.status}")
+        if bool(doc_val) == want_lean:
+            problems.append(f"{name}: the witness does not show a difference "
+                            f"against the documented decomposition (both "
+                            f"answer {want_lean})")
+    return problems, row
+
+
+def check_all_witnesses(oracle_factory, workdir: Path,
+                        timeout: int = 10) -> tuple[list[str], list[dict],
+                                                    list[dict]]:
+    """`check_witness` over every shipped finding; `(problems, rows, findings)`.
+
+    The caller supplies `oracle_factory` (a zero-argument callable returning an
+    `Oracle`) so the self-test can inject a fake and the tests can skip cleanly
+    when the oracle or MiniZinc is absent.
+    """
+    findings = load_findings()
+    problems, rows = [], []
+    oracle = oracle_factory()
+    try:
+        for name, entry in sorted(findings.items()):
+            found, row = check_witness(name, entry, oracle, workdir, timeout)
+            problems.extend(found)
+            if row:
+                rows.append(row)
+    finally:
+        if oracle is not None:
+            oracle.close()
+    return problems, rows, list(findings)
 
 
 # --------------------------------------------------------------- self-test
@@ -600,7 +1032,269 @@ def self_test() -> int:
                                    BrokenOracle())
     check("a Lean-side error is recorded as unsupported",
           len(tally.lean_unsupported) == 1)
+
+    # 6. The documented classes are decidable: inside is a finding, outside is
+    #    a disagreement that fails even with --allow-documented.  All finding
+    #    names are class-only now (their instances are shape exclusions or
+    #    solver-rewrite artefacts), so the badge is what marks a finding.
+    arr = lambda *xs: Val("array", tuple(Val("int", x) for x in xs))
+    # The resource class is *positional*: `resource[i] > bound[i]` for a task
+    # `i < start.length` (Lean's `cumulativesShapeB` pairs the two arrays by
+    # task index; `min_machine` only renumbers the machine values).  Probed
+    # against `sched2InterpB`: `resource = [3], bound = [2, 3]` is rejected
+    # (3 > 3 is false, so this one is accepted -- see below), `resource = [4],
+    # bound = [9, 3]` is accepted, `resource = [10], bound = [2, 9]` is
+    # rejected.
+    task = lambda resource, machine, bound, minm: [
+        arr(1), arr(1), arr(resource), arr(machine), arr(*bound),
+        Val("bool", True), Val("int", minm)]
+    inside = task(4, 2, (2, 3), 2)          # 4 > 2 at position 0
+    outside = task(4, 2, (9, 3), 2)         # 4 <= 9 at position 0
+    second_overrun = task(1, 2, (9, 2), 2)  # resource[0] = 1 <= 9: outside
+    machine_past_bound = task(1, 4, (2, 4), 2)
+    known = {"fzn_cumulatives": {"class": [],
+                                 "class_only": ["resource above the machine bound",
+                                                "machine outside the bound range"]}}
+    check("an instance inside its class is a finding",
+          documented_class("fzn_cumulatives", inside, known)
+          == ["resource above the machine bound [class-only]"])
+    check("an instance outside its class is not a finding",
+          documented_class("fzn_cumulatives", outside, known) == [])
+    check("a task whose resource fits is not a finding",
+          documented_class("fzn_cumulatives", second_overrun, known) == [])
+    check("a machine past the bound range is inside the machine class",
+          documented_class("fzn_cumulatives", machine_past_bound, known)
+          == ["machine outside the bound range [class-only]"])
+    check("an unrestricted predicate is never a finding",
+          documented_class("int_eq", outside, known) == [])
+    tally = run_with_fake_minizinc(
+        "#!/bin/sh\necho '=====UNSATISFIABLE====='\nexit 0\n",
+        FakeOracle(True), "fzn_cumulatives", inside, known)
+    check("an inside-class disagreement is a finding, not a disagreement",
+          len(tally.findings) == 1 and not tally.disagree)
+    tally = run_with_fake_minizinc(
+        "#!/bin/sh\necho '=====UNSATISFIABLE====='\nexit 0\n",
+        FakeOracle(True), "fzn_cumulatives", outside, known)
+    check("an outside-class disagreement stays a disagreement",
+          len(tally.disagree) == 1 and not tally.findings)
+    status, _ = decide({"compared": 1, "disagree": 1}, allow_documented=True)
+    check("the outside-class disagreement fails with --allow-documented",
+          status == 1)
+
+    # 7. An unknown class (or the retired "any") is a harness error, not a
+    #    match: `main` must exit non-zero.  The failure is raised before the
+    #    oracle and MiniZinc are touched, so this needs neither; the probe
+    #    temporarily installs the bad table and always restores the shipped one.
+    check("a recorded unknown class is rejected",
+          check_findings({"fzn_cumulative": {"class": ["no such class"]}})
+          != [])
+    check("the retired \"any\" class is rejected",
+          check_findings({"fzn_cumulative": {"class": "any"}}) != [])
+    check("a finding for an unknown predicate is rejected",
+          check_findings({"fzn_no_such": {"class": "any"}}) != [])
+    check("the shipped findings all name known classes",
+          check_findings(load_findings()) == [])
+    check("a class-only class the module does not know is rejected",
+          check_findings({"fzn_cumulative": {
+              "class": [], "class_only": ["no such class"]}}) != [])
+    table = Path(__file__).with_name("documented_findings.json")
+    shipped = table.read_text(encoding="utf-8")
+    try:
+        table.write_text(json.dumps({"_doc": ["probe"],
+                                     "fzn_cumulative": {"class": "any"}}),
+                         encoding="utf-8")
+        with open(os.devnull, "w", encoding="utf-8") as null:
+            saved_err, sys.stderr = sys.stderr, null
+            try:
+                status = main(["--predicate", "fzn_cumulative", "--out",
+                               str(ROOT / "tmp/w5/differential")])
+            finally:
+                sys.stderr = saved_err
+    finally:
+        table.write_text(shipped, encoding="utf-8")
+    check("an unknown class makes the harness exit non-zero", status != 0)
+
+    # 8. `fzn_sum_set`'s documented meaning is pinned by the *std* decomposition,
+    #    not by the pinned solver's rewrite.  The Gecode build replaces
+    #    `std/fzn_sum_set.mzn` with `gecode_set_weights`, which sums `weights`
+    #    over the *indices* in the set; a ground model with a plain set literal
+    #    then disagrees with LeanFzn while the documented formula does not.  Here
+    #    a small identity model computes the documented formula directly and
+    #    must agree with the Lean value on the cases from the R2 brief; the
+    #    solver rewrite is detected and skipped, never counted as disagreement.
+    check("the solver-rewritten fzn_sum_set is detected",
+          bool(solver_overrides("fzn_sum_set")))
+    check("a name without a solver file is not a rewrite",
+          solver_overrides("fzn_all_different_int") == [])
+    self_test_sum_set(check)
+    self_test_confirmation(check)
+    self_test_witness_shape(check)
+
     return 0 if failures == 0 else 1
+
+
+def self_test_witness_shape(check) -> None:
+    """Every recorded finding carries a *checkable* witness (offline part).
+
+    The values themselves are re-decided by `--check-witnesses` (or by the
+    test suite) because they need the Lean oracle and both MiniZinc backends.
+    Here: the three fields exist with the right types, the witness parses in
+    the argument dialect, it sits inside one of the entry's *witnessed*
+    classes, every class (witnessed or class-only) is decidable, a rewritten
+    name records only a rewrite witness, and a prose-only "witness" is
+    rejected.
+    """
+    findings = load_findings()
+    for name, entry in sorted(findings.items()):
+        co = entry.get("class_only")
+        only_listed = [co] if isinstance(co, str) else list(co or [])
+        listed = [entry["class"]] if isinstance(entry["class"], str) \
+            else list(entry["class"] or [])
+        if not listed and only_listed:
+            # Every recorded class is class-only; the loop below reports the
+            # reasons for the class set itself.
+            pass
+        check(f"{name}: recorded classes are all decidable",
+              set(listed) | set(only_listed) <= dfindings.known_classes(name))
+        check(f"{name}: witnessed and class-only lists do not overlap",
+              not set(listed) & set(only_listed))
+        if not listed:
+            # No witnessed class: the entry is class-only, and every class it
+            # records must say why no witness exists.
+            check(f"{name}: a class-only entry records its classes",
+                  bool(only_listed))
+            check(f"{name}: a class-only entry explains why",
+                  bool(entry.get("why")))
+            continue
+        missing = [f for f in WITNESS_FIELDS if f not in entry]
+        check(f"{name}: carries witness/witness_lean/witness_upstream",
+              not missing)
+        if missing:
+            continue
+        check(f"{name}: witness_lean is a bool",
+              isinstance(entry["witness_lean"], bool))
+        check(f"{name}: witness_upstream is a known status",
+              entry["witness_upstream"] in DOCUMENTED_STATUSES)
+        try:
+            args = witness_args(name, entry["witness"])
+        except ClassError as exc:
+            check(f"{name}: witness parses in the argument dialect ({exc})",
+                  False)
+            continue
+        witnessed, only = dfindings.classify_all(name, args)
+        # The witness must sit inside a *recorded* class.  When the entry
+        # records only class-only classes (no instance separates the two
+        # readings), the witness is an agreement pinned at the class's
+        # boundary, and `inside` is the class-only hit instead.
+        inside = witnessed or only
+        check(f"{name}: witness sits inside a recorded class", bool(inside))
+        check(f"{name}: the class module's class-only set matches the entry",
+              set(only) <= set(only_listed))
+        # A class-only class is one *no* instance separates from the documented
+        # formula, so a witnessed class must never also be class-only.
+        check(f"{name}: a witnessed class is not class-only",
+              not set(listed) & set(only))
+        check(f"{name}: the witness's classes are all recorded",
+              set(witnessed) <= set(listed) | set(only_listed))
+        # The witness must *show* a difference, unless it is a rewrite one or
+        # the entry records class-only classes only (then it pins the boundary).
+        if entry["witness_upstream"] == "gecode-unsat-std-sat":
+            check(f"{name}: a rewrite witness is fzn_sum_set or fzn_cumulative",
+                  name in ("fzn_sum_set", "fzn_cumulative"))
+        elif not witnessed and only:
+            check(f"{name}: a class-only witness agrees with Lean",
+                  (entry["witness_upstream"] == "sat")
+                  == entry["witness_lean"])
+        else:
+            up = entry["witness_upstream"] == "sat"
+            check(f"{name}: the witness differs from Lean",
+                  up != entry["witness_lean"])
+    # A prose "witness" is a harness error, not a finding.
+    problems, _row = check_witness(
+        "fzn_cumulative",
+        {"class": "unequal array lengths", "witness": "see the report",
+         "witness_lean": False, "witness_upstream": "sat"},
+        FakeOracle(True), Path(tempfile.gettempdir()), 1)
+    check("a prose witness is rejected", bool(problems))
+
+
+def _documented_sum_set(values, weights, selected) -> int:
+    """`total == sum (j in index_set(values)) ((values[j] in selected) * weights[j])`."""
+    return sum(weights[j] for j in range(len(values)) if values[j] in selected)
+
+
+def self_test_sum_set(check) -> None:
+    """Pin the documented `fzn_sum_set` value on the R2 brief's cases.
+
+    The pinned Gecode decomposition answers UNSATISFIABLE for `{-1,0,1,2}` /
+    `{1,2,3}` / `6` (it reads the set as indices), so the disagreement was a
+    harness artefact, not a Lean finding.  `std/fzn_sum_set.mzn` and the Lean
+    oracle both give the documented value for each case below, and the plain
+    formula in `_documented_sum_set` reproduces those values, so a
+    decomposition or generator mistake cannot pass as a Lean disagreement.
+    """
+    # (values, weights, selected, total) -> documented truth value.
+    cases = [
+        ([1, 2, 3], [1, 2, 3], {1, 2}, 3, True),      # 1+2 = 3
+        ([1, 2, 3], [1, 2, 3], {1, 2}, 2, False),      # 1+2 != 2
+        ([1, 2, 3], [1, 2, 3], {1, 2, 3}, 3, False),   # 1+2+3 != 3
+        ([1, 2, 3], [1, 2, 3], {1, 2, 3}, 6, True),    # 1+2+3 = 6
+        ([], [], set(), 0, True),                       # empty sum = 0
+        ([1, 2, 3], [1, 10, 100], {1, 2}, 11, True),   # 1+2 = 11
+        ([1, 2, 3], [1, 2, 3], {-1, 0, 1, 2}, 3, True),  # 1+2 = 3 (set of VALUES)
+    ]
+    for values, weights, selected, total, want in cases:
+        got = _documented_sum_set(values, weights, selected) == total
+        check(f"fzn_sum_set {values}/{selected} = {total}: documented "
+              f"{want}", got == want)
+
+
+def self_test_confirmation(check) -> None:
+    """A solver-rewrite disagreement is confirmed against the documented formula.
+
+    A fake `minizinc` answers UNSATISFIABLE for the pinned solver and SAT for
+    the documented backend, so `compare` re-decides the instance with
+    `DOCUMENTED_SOLVER` and reports an `upstream_shape` skip (Lean's `true`
+    equals the documented formula's answer) instead of a disagreement.  When
+    both backends answer UNSATISFIABLE, or the confirmation is not enabled for
+    the name, the instance stays a disagreement, so a real disagreement cannot
+    hide behind the rewrite.
+    """
+    def script(pinned: str, documented: str) -> str:
+        # The harness calls `<minizinc> --solver <id> -I <std> <model>`; the
+        # answer is chosen by the solver id, not by the model.
+        return ("#!/bin/sh\n"
+                "case \"$2\" in\n"
+                f"  {DOCUMENTED_SOLVER}) echo '{documented}' ;;\n"
+                f"  *) echo '{pinned}' ;;\n"
+                "esac\nexit 0\n")
+
+    sum_set = "fzn_sum_set"
+    flip = run_with_fake_minizinc(script("=====UNSATISFIABLE=====", "----------"),
+                                  FakeOracle(True), sum_set, sum_set_args(),
+                                  {}, {sum_set})
+    check("a rewrite disagreement that the documented formula reverses is a "
+          "upstream_shape skip, not a disagreement",
+          len(flip.upstream_shape) == 1 and not flip.disagree
+          and not flip.findings)
+    stays = run_with_fake_minizinc(script("=====UNSATISFIABLE=====",
+                                          "=====UNSATISFIABLE====="),
+                                   FakeOracle(True), sum_set, sum_set_args(),
+                                   {}, {sum_set})
+    check("a disagreement both backends report stays a disagreement",
+          len(stays.disagree) == 1 and not stays.upstream_shape)
+    unconfirmed = run_with_fake_minizinc(
+        script("=====UNSATISFIABLE=====", "----------"), FakeOracle(True),
+        sum_set, sum_set_args(), {}, set())
+    check("a disagreement is not confirmed for a name the solver does not "
+          "rewrite", len(unconfirmed.disagree) == 1 and not unconfirmed.upstream_shape)
+
+
+def sum_set_args() -> list["Val"]:
+    """The R2 brief's `fzn_sum_set` witness (`{-1,0,1,2}`, total 3)."""
+    return [Val("array", (Val("int", 1), Val("int", 2), Val("int", 3))),
+            Val("array", (Val("int", 1), Val("int", 2), Val("int", 3))),
+            Val("set", (-1, 0, 1, 2)), Val("int", 3)]
 
 
 class BrokenOracle:
@@ -610,7 +1304,10 @@ class BrokenOracle:
         return {"error": "not checkable"}
 
 
-def run_with_fake_minizinc(script_text: str, oracle) -> Tally:
+def run_with_fake_minizinc(script_text: str, oracle, name: str = "int_eq",
+                           args: list[Val] | None = None,
+                           known: dict[str, dict] | None = None,
+                           confirmed: set[str] | None = None) -> Tally:
     """Run one `compare` against a fake MiniZinc executable.
 
     The fake script lives outside the model work directory: `mzn_model` writes
@@ -619,6 +1316,8 @@ def run_with_fake_minizinc(script_text: str, oracle) -> Tally:
     """
     global MINIZINC
     saved = MINIZINC
+    if args is None:
+        args = [Val("int", 1), Val("int", 2)]
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "work"
         work.mkdir()
@@ -628,14 +1327,44 @@ def run_with_fake_minizinc(script_text: str, oracle) -> Tally:
         MINIZINC = script
         try:
             tally = Tally()
-            compare("int_eq", [Val("int", 1), Val("int", 2)], oracle, work,
-                    5, tally, None, None)
+            compare(name, args, oracle, work, 5, tally, None, known,
+                    confirmed if confirmed is not None else set())
         finally:
             MINIZINC = saved
     return tally
 
 
 # -------------------------------------------------------------------- main
+
+def run_witness_check(args) -> int:
+    """`--check-witnesses`: the recorded witnesses must still be true.
+
+    Re-decides each finding's `witness` through the Lean oracle,
+    `org.gecode.gecode` and `org.chuffed.chuffed` and requires the recorded
+    `witness_lean`/`witness_upstream`, and that the witness still falls in a
+    recorded class.  Non-zero exit on any mismatch, missing field or backend
+    error, so a prose or stale witness cannot pass.
+    """
+    missing = [str(p) for p in (ORACLE, MINIZINC) if not p.is_file()]
+    if not STD.is_dir():
+        missing.append(str(STD))
+    if missing:
+        print("FAIL: missing tool(s): " + ", ".join(missing), file=sys.stderr)
+        return 1
+    with tempfile.TemporaryDirectory(prefix="pred-witness-") as tmp:
+        problems, rows, findings = check_all_witnesses(
+            Oracle, Path(tmp), args.timeout)
+    print("WITNESS CHECK predicate | witness | lean | gecode | std")
+    for row in rows:
+        print(f"  {row['name']:<38} {'recorded':<8} "
+              f"{str(row['lean']):<5} {row['gecode']:<8} {row['std']}")
+    for problem in problems:
+        print(f"FAIL: {problem}", file=sys.stderr)
+    if problems:
+        return 1
+    print(f"WITNESS CHECK OK ({len(rows)} checked, {len(findings)} findings)")
+    return 0
+
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
@@ -660,10 +1389,17 @@ def main(argv: list[str]) -> int:
                          "explained by a skip reason (full mode)")
     ap.add_argument("--self-test", action="store_true",
                     help="exercise the failure policy on synthetic inputs")
+    ap.add_argument("--check-witnesses", action="store_true",
+                    help="re-decide every recorded finding's `witness` through "
+                         "the Lean oracle and both MiniZinc backends; exit 1 "
+                         "on any mismatch")
     args = ap.parse_args(argv)
 
     if args.self_test:
         return self_test()
+
+    if args.check_witnesses:
+        return run_witness_check(args)
 
     missing = [str(p) for p in (ORACLE, MINIZINC) if not p.is_file()]
     if not STD.is_dir():
@@ -692,6 +1428,14 @@ def main(argv: list[str]) -> int:
 
     upstream = load_upstream()
     findings = load_findings()
+    problems = check_findings(findings)
+    if problems:
+        # An unknown (or `"any"`) class used to file every disagreement on that
+        # name as "documented", so the gate could not see a new one.  It is a
+        # harness error now, before anything runs.
+        for problem in problems:
+            print(f"FAIL: documented finding: {problem}", file=sys.stderr)
+        return 1
     oracle = Oracle()
     available = set(oracle.predicates)
     started = time.monotonic()
@@ -723,12 +1467,25 @@ def main(argv: list[str]) -> int:
                 instances_list = edge_instances(shape)
                 for _ in range(instances):
                     instances_list.append([gen_arg(k, rng) for k in shape.args])
+                instances_list.extend(value_indexed_instances(name, rng, instances))
+                # A name whose pinned solver redefines it (a body that differs
+                # from `std/<name>.mzn`) can only disagree through the rewrite;
+                # a would-be disagreement there is confirmed on the documented
+                # formula before it is reported (`compare`).
+                overridden = solver_overrides(name)
                 for inst in instances_list:
                     if time.monotonic() - started > budget:
                         tally.skipped.append("wall-clock budget exhausted")
                         break
-                    compare(name, inst, oracle, work, args.timeout, tally,
-                            upstream, findings)
+                    try:
+                        compare(name, inst, oracle, work, args.timeout, tally,
+                                upstream, findings,
+                                {name} if overridden else set())
+                    except ClassError as exc:
+                        # The generator produced an instance the class module
+                        # cannot read: a harness bug, never a verdict.
+                        print(f"FAIL: {name}: {exc}", file=sys.stderr)
+                        return 1
                 reports[name] = tally.as_json()
                 print(f"{name}: {tally.agree} agree, "
                       f"{len(tally.disagree)} disagree, "

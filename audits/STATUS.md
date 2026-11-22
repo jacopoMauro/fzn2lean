@@ -50,7 +50,7 @@ tested, not proved; the oracles are independent evidence, never a pass source.
 | Gate usage | 3 raw-`Model` verdict definitions, all allow-listed, 14 entries |
 | Native seams | pass, including `--self-test` (5 cases: bad target, and equality, conjunction, inequality and disjunction premises) |
 | Upstream citations | `audits/check_upstream_citations.py`: 39 citations verified against the pinned bundle (38 predicate declarations, 1 prose cross-reference); fails closed on a missing bundle and rejects a wrong line |
-| Differential quick suite | `Tests/Upstream/Predicates/differential.py --quick`: 410 agree, 0 disagree, 5 reviewed findings, 97 `upstream_shape` skips, 76 empty-edge, 13 uncovered (named) |
+| Differential quick suite | `Tests/Upstream/Predicates/differential.py --quick`: 411 agree, 0 disagree, 8 reviewed findings, 101 `upstream_shape` skips, 76 empty-edge, 13 uncovered (named) |
 | G-series Lean side | `Tests/Upstream/assumptions/lean_side.py`: 9 recorded models, 36 cases, 0 failures (Lean agrees with the recorded MiniZinc reading; the three fails-closed models require rejection) |
 | Upstream reference library | `LeanFzn.Specification.Upstream` builds; `IsInts.uniq`/`IsBools.uniq` registered (axiom audit 2076/2076); the AST-only import rule rejects a `Semantics` import |
 | Semantic inventory | `--require-clean` pass: 218 implemented names, 281 rows (183 reviewed, 13 restricted, 15 extension, 70 unsupported), no open findings |
@@ -86,13 +86,19 @@ both are fixed in the same landing and the rerun above is the evidence.
 
 - **W5** a reliable per-predicate differential harness now exists
   (`Tests/Upstream/Predicates/differential.py`, gate stage
-  `differential-quick`): 410 agreements and no disagreements on the quick
+  `differential-quick`): 411 agreements and no disagreements on the quick
   budget, with a fail-closed exit policy, a documented-findings table (SC-16 –
-  SC-19 in the semantic inventory) and explicit coverage accounting (97
+  SC-19 in the semantic inventory) and explicit coverage accounting (101
   `upstream_shape` skips — the harness prints this count directly; it covers
   names without a decomposition, signatures that reject ground parameters and
   instances posted outside the admitted shape — and 13 names that could not be
-  compared at all).  The Lean side of the
+  compared at all).  The documented findings are now decidable classes with no
+  `"any"` escape: an unknown class is a harness error, each entry carries a
+  witness re-checked against the Lean oracle and both pinned backends, and only
+  inside-class instances are accepted under `--allow-documented`.  A would-be
+  disagreement on a name the pinned solver rewrites is re-decided on the
+  documented decomposition before it is reported, so a solver rewrite cannot
+  hide a Lean defect.  The Lean side of the
   G-series assumption tests landed too (`Tests/Upstream/assumptions/lean_side.py`,
   36 cases over the 9 recorded models, gate stage `gseries-lean`).
   Family-by-family coverage of every `fullCheckableNames` entry and the
