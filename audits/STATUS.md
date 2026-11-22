@@ -115,10 +115,10 @@ both are fixed in the same landing and the rerun above is the evidence.
 - **W7b** every native substitution is now covered by a kernel-checked
   equality theorem. The before/after checker timing in
   `audits/checker_performance.md` (−14 % median wall time on an 806400-solution
-  input) does not yet support a performance claim: the "before" commit already
+  input) does not support a performance claim: the "before" commit already
   precomputed the filtered plan, the two run ranges overlap, and the review
-  attributed the difference to noise. A re-measurement with interleaved A/B
-  pairs is tracked as R4; until it lands this row records no speed-up.
+  attributed the difference to noise. Timing not re-measured; see plan phase P
+  (P1). Until it lands this row records no speed-up.
 - **W6** one theorem for what the CLI prints (event core + `IO` shell): not
   started.
 - **W8** `output_var`/`output_array` selection in the proved emitter: not

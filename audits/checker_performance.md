@@ -1,9 +1,20 @@
 # Checker performance evidence (W7b)
 
+> **Status: no performance claim.** The original before/after measurement
+> recorded below does not support the −14.2 % median it reported: the "before"
+> commit (`3e4bf33`) already precomputed the completion plan, the two run
+> ranges overlap, and the review attributed the difference to noise. The
+> measurement has not been re-run. Timing is deferred to plan phase P (P1),
+> which rebuilds both binaries in isolated build directories and runs
+> interleaved A/B pairs. Until that lands, nothing here is a speed-up claim.
+> The reason this file is kept is the W7b correctness record: both native
+> substitutions are kernel-checked equalities (`completedBoxPrepared_eq_impl`,
+> the `expectTok` seam).
+
 `W7b` replaced two existence-checked native substitutions with kernel-checked
 equality theorems: `expectTok` (`@[csimp]`) and `completedBoxPrepared`
 (`@[implemented_by]`).  Both sit on the parse and check hot paths, so the
-landing records a before/after measurement rather than an assumption.
+landing recorded a before/after measurement rather than an assumption.
 
 This file is the maintained record; the raw timing files and logs are scratch
 evidence and are not committed.
@@ -28,21 +39,26 @@ evidence and are not committed.
   sequential on an idle 16-core machine (no other build, gate or Lean server
   running during the measurement).
 
-## Result
+## Original result (withdrawn)
+
+The numbers below are kept for the phase-P re-measurement, which should
+reproduce this table with isolated build directories and interleaved runs.
+**They are not evidence of a speed-up.**
 
 | Binary | Wall time over five runs (s) | Median (s) |
 | --- | --- | --- |
 | Before (`3e4bf33`) | 21.159, 21.416, 22.111, 22.204, 22.816 | 22.111 |
 | After (W7b landing) | 18.352, 18.634, 18.972, 19.792, 22.429 | 18.972 |
 
-Median change: **−14.2 %** wall time (the requirement is a ≤ 2 % slowdown).
-Every run reports the same verdict and the same solution count, so the
-substitution preserves behaviour on the measured input.
+Median change: **−14.2 %** wall time as originally reported. **Withdrawn**: see
+the status note at the top. Every run reports the same verdict and the same
+solution count, so the substitution preserves behaviour on the measured input
+(that part is the correctness record, not the timing).
 
-The improvement is expected: the `@[csimp]` replacement of `expectTok` is
-chosen by the compiler from the kernel-proved equation, and the prepared
-checker no longer re-filters the completion plan per solution (the invariant
-travels in `PreparedModel`'s type instead).
+Original interpretation, now unsupported: the `@[csimp]` replacement of
+`expectTok` is chosen by the compiler from the kernel-proved equation, and the
+prepared checker does not re-filter the completion plan per solution.
+Superseded by phase P, which measures interleaved A/B pairs.
 
 ## Reproducing
 
