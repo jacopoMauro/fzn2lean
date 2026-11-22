@@ -85,9 +85,12 @@ def IsConstSet : Val → SetLiteral → Prop
 /-! ## Integer families
 
 `specification/minizinc-2.10.1/lib-flatzinc-int.html` and
-`tmp/upstream/std/flatzinc_builtins.mzn` (commit
-`c3448c48e7f05f13805616cfd1b9e94972eef58c`).  Line references are to
-`flatzinc_builtins.mzn` unless another file is named. -/
+`share/minizinc/std/flatzinc_builtins.mzn` from the pinned MiniZinc 2.10.1
+tree (`upstream_commit` in
+`specification/minizinc-2.10.1/semantic_conformance.json`).  Line references
+are to `flatzinc_builtins.mzn` unless another file is named.  The decompositions
+themselves are installed by `audits/install_oracles.sh` under
+`tmp/oracles/minizinc/share/minizinc/std/`. -/
 
 /-- `int_eq(x, y)`: `x = y`.  Source: `flatzinc_builtins.mzn` line 19. -/
 def IntEq (x y : Int) : Prop := x = y

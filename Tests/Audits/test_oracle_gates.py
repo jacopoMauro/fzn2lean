@@ -10,7 +10,6 @@ from __future__ import annotations
 import os
 import runpy
 import shutil
-import stat
 import subprocess
 import tempfile
 import unittest

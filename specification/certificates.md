@@ -474,7 +474,7 @@ with the SAT witness — which is why the artifact is a *pair*.
 
 ## 8. Measurements
 
-Run in `/tmp/wt/w9` (branch `w9/certificates`) with the prebuilt binary
+Run from the repository root with the built binary
 `.lake/build/bin/leanfzn solve FILE --stats`, statistics line from
 `EngineStats` (`LeanFzn/Engine/Types.lean:242-267`, printed by
 `emitStats`, `LeanFzn/Integration/Public/Driver.lean:41`). **Measured**;
@@ -669,7 +669,6 @@ must budget it explicitly.
 ## Appendix B — Measured commands
 
 ```bash
-cd /tmp/wt/w9
 for f in int_ne_unsat pigeon5_4 latin4 reified_mix objective_sum; do
   .lake/build/bin/leanfzn solve audits/benchmark_fixtures/$f.fzn --stats
 done

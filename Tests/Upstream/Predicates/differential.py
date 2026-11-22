@@ -4,24 +4,25 @@
 For each admitted name this harness
 
 1. generates small ground instances (scalars in about -3..3, arrays of
-   length 0..3, sets over a small universe), including the edge cases the
-   brief lists (empty arrays, mismatched lengths, duplicates, invalid
-   indices, reversed ranges, negative durations, invalid automaton states);
+   length 0..3, sets over a small universe) plus the documented edge cases
+   (empty arrays, mismatched lengths, duplicates, invalid indices);
 2. asks LeanFzn for its value through the value oracle
    (`tests_upstream_values`, `Tests/Upstream/Predicates/ValueOracle.lean`),
    which calls the real `fullInterpB`;
 3. asks MiniZinc 2.10.1 for the *upstream* truth value by posting the
-   predicate on a fully ground model with `solve satisfy`, so MiniZinc's own
-   standard-library decomposition decides it -- never a solver-native
-   propagator;
-4. records every agreement, disagreement, oracle error and `unsupported`
-   answer in a JSON report under `tmp/`.
+   predicate on a fully ground model that `include`s its own decomposition
+   (`<name>.mzn`), so MiniZinc's library decides it -- never a solver-native
+   propagator that happens to share the name.  A name whose decomposition is
+   missing, or rejects the ground shape, is reported as a skip with the
+   reason;
+4. records every agreement, disagreement, oracle error and reported gap in a
+   JSON report under `tmp/`.
 
 Usage
 -----
     python3 Tests/Upstream/Predicates/differential.py --quick
     python3 Tests/Upstream/Predicates/differential.py --predicate int_eq
-    python3 Tests/Upstream/Predicates/differential.py --out tmp/w5/full
+    python3 Tests/Upstream/Predicates/differential.py --instances 25 --out tmp/w5/full
     python3 Tests/Upstream/Predicates/differential.py --self-test
 
 Exit status (the policy, also exercised by `--self-test`)
@@ -42,7 +43,6 @@ import argparse
 import json
 import os
 import random
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -117,16 +117,6 @@ class Val:
 class Shape:
     """The argument kinds of one predicate."""
     args: list[str]        # "int" | "bool" | "set" | "ints" | "bools" | "sets"
-
-    def describe(self) -> str:
-        return ",".join(self.args)
-
-
-KINDS = {
-    "int": "int", "ints": "array-int", "bool": "bool", "bools": "array-bool",
-    "set": "set", "sets": "array-set",
-}
-
 
 def gen_arg(kind: str, rng: random.Random, small: bool = False) -> Val:
     lo, hi = (-1, 1) if small else (-3, 3)
@@ -590,7 +580,7 @@ def self_test() -> int:
 
     # 3. `compare` records a MiniZinc error as a failure rather than a pass.
     tally = run_with_fake_minizinc("#!/bin/sh\necho 'Error: boom' >&2\nexit 1\n",
-                                   FakeOracle(True), expected_lean=False)
+                                   FakeOracle(True))
     check("a MiniZinc error is recorded as an oracle error",
           len(tally.oracle_error) == 1 and tally.agree == 0)
 
@@ -598,16 +588,16 @@ def self_test() -> int:
     # `FakeOracle(True)` says Lean accepts; MiniZinc's sat answer therefore
     # *agrees*, which is the control for the disagreement case below.
     agree_tally = run_with_fake_minizinc("#!/bin/sh\necho '----------'\nexit 0\n",
-                                         FakeOracle(True), expected_lean=False)
+                                         FakeOracle(True))
     check("an agreeing instance is counted as agreement",
           agree_tally.agree == 1 and not agree_tally.disagree)
     tally = run_with_fake_minizinc("#!/bin/sh\necho '=====UNSATISFIABLE====='\nexit 0\n",
-                                   FakeOracle(True), expected_lean=False)
+                                   FakeOracle(True))
     check("a disagreement is recorded", len(tally.disagree) == 1)
 
     # 5. `compare` records a Lean-side error instead of skipping it.
     tally = run_with_fake_minizinc("#!/bin/sh\necho '----------'\nexit 0\n",
-                                   BrokenOracle(), expected_lean=False)
+                                   BrokenOracle())
     check("a Lean-side error is recorded as unsupported",
           len(tally.lean_unsupported) == 1)
     return 0 if failures == 0 else 1
@@ -620,7 +610,7 @@ class BrokenOracle:
         return {"error": "not checkable"}
 
 
-def run_with_fake_minizinc(script_text: str, oracle, expected_lean: bool) -> Tally:
+def run_with_fake_minizinc(script_text: str, oracle) -> Tally:
     """Run one `compare` against a fake MiniZinc executable.
 
     The fake script lives outside the model work directory: `mzn_model` writes
