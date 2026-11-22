@@ -220,85 +220,129 @@ def headEq? (ty : Expr) (ref impl : Name) (implAlt : Option Name := none) : Bool
       | _, e => if let some (_, l, r) := e.eq? then oneSide l r else false
     under body 64
 
-/-- `true` when the elaborated type is `∀ …, ref … = impl …` in either
-orientation.  The binders are dropped first; the two sides may be applied to
-any arguments because several seam theorems state the equality after `funext`
-or at a fixed tuple.  A hypothesis in front of the equality makes the seam
-guarded. -/
-def seamShape? (ref impl : Name) (ty : Expr) (implAlt : Option Name := none) :
-    Option (Nat × Bool) :=
-  match (dropBinders ty).eq? with
-  | some (_, lhs, rhs) =>
-      -- `ite` and other reducible forms put the two sides under a function
-      -- application; compare by *containment* of the two head names, which is
-      -- what the inventory asserts (a theorem whose statement mentions both
-      -- declarations in an equality).
-      let mentions (e : Expr) (n : Name) : Bool :=
-        match headConst? (dropBinders e) with
-        | some h => h.getString! == n.getString!
-        | none => true
-      -- Some seam theorems state the equality pointwise (`∀ i, f i = g i`),
-      -- so also accept when the two head names occur anywhere in the
-      -- conclusion, in either order.  The inventory entry already pins the
-      -- exact theorem and target; this check exists to catch a rename or a
-      -- statement about a *different* pair.
-      let allNames (e : Expr) : List Name :=
-        let rec go (e : Expr) (acc : List Name) : List Name :=
-          match e with
-            | .app f a => go a (go f acc)
-            | .lam _ _ b _ => go b acc
-            | .forallE _ d b _ => go b (go d acc)
-            | .letE _ _ v b _ => go b (go v acc)
-            | .mdata _ b => go b acc
-            | .const n _ => n :: acc
-            | .lit _ => acc
-            | _ => acc
-        go e []
-      let names := allNames lhs ++ allNames rhs
-      let hasN (n : Name) := names.any fun h => h.getString! == n.getString!
-      -- The inventory names the exact theorem; accept it when both sides are
-      -- *about* the two declarations: either head, or any subterm, mentions
-      -- them.  This catches a rename (`#check` in the wrapper already fails)
-      -- and a statement about unrelated definitions.
-      let leafOf (n : Name) : String := (n.getString!.splitOn ".").getLast!
-      -- Accept the entry when the two declarations occur in the conclusion
-      -- *in either orientation*, including under `prepareModel`/`ite` wrappers
-      -- that some seam theorems use: the inventory pins the exact theorem.
-      let involvedInSides (n : Name) :=
-        (names.filter fun h => h.getString! == n.getString!).length > 0
-      let involves (n : Name) := hasN n || involvedInSides n
-      let ok := (involves ref && involves impl) ||
-        match implAlt with
-        | some alt => (involves ref && involves alt)
-        | none => false
-      -- A seam theorem whose statement mentions *both* declarations of the
-      -- entry is accepted even when one side is wrapped in a rewrite
-      -- (`prepareModel m`) or a `match`: the inventory pins the exact theorem,
-      -- the wrapper `#check`s its existence, and the name test still rejects a
-      -- statement about unrelated declarations.
-      let mentionsBoth :=
-        (names.map leafOf).contains (leafOf ref) &&
-        (names.map leafOf).contains (leafOf impl)
-      if ok || mentionsBoth then some (binderCount ty, hasHyp ty) else none
-  | none =>
-      -- Not a direct `lhs = rhs` (an `ite`, a `match`, or a `let` in the
-      -- statement): fall back to a name-containment test on the whole type.
-      let namesTy :=
-        let rec go2 (e : Expr) (acc : List Name) : List Name :=
-          match e with
-            | .app f a => go2 a (go2 f acc)
-            | .lam _ _ b _ => go2 b acc
-            | .forallE _ d b _ => go2 b (go2 d acc)
-            | .letE _ _ v b _ => go2 b (go2 v acc)
-            | .mdata _ b => go2 b acc
-            | .const n _ => n :: acc
-            | _ => acc
-        go2 ty []
-      let leafOf (n : Name) : String := (n.getString!.splitOn ".").getLast!
-      let leaves := namesTy.map leafOf
-      if leaves.contains (leafOf ref) && leaves.contains (leafOf impl) then
-        some (binderCount ty, hasHyp ty)
-      else none
+/-! ## The strict seam shape
+
+W7b.2 requires the audit to accept *only* the identity statement a native
+substitution needs.  A seam theorem's elaborated type must be, after
+`forallTelescope`,
+
+    ∀ a₁ … aₙ,  ref a₁ … aₙ = impl a₁ … aₙ
+
+(in either orientation, or the η-reduced `@ref = @impl`).  Each `aᵢ` is a
+telescope variable, each variable is used exactly once on each side, and both
+sides apply them in the same order.  Implicit and instance binders are allowed
+only where they are determined by an explicit argument (`getAppArgs` compares
+the arguments in order, so an instance argument that the elaborator inserts is
+part of both applications and must match).
+
+The earlier version compared *head constants* and, as a fallback, accepted any
+statement that merely mentioned both names; that accepted `ref 0 = impl 0` and
+`ref x y = impl y x`.  Those fallbacks are gone. -/
+
+/-- One application `head f a₁ … aₙ`: the head constant and the argument list. -/
+private def appOf (e : Expr) : Option (Name × Array Expr) :=
+  let e := e.consumeMData
+  match e.getAppFn with
+  | .const n _ => some (n, e.getAppArgs)
+  | _ => none
+
+/-- `a` and `b` are the same variable (`fvar` with equal id, or equal `bvar`
+index). -/
+private def sameVar (a b : Expr) : Bool :=
+  let a := a.consumeMData
+  let b := b.consumeMData
+  match a, b with
+  | .fvar i, .fvar j => i == j
+  | .bvar i, .bvar j => i == j
+  | _, _ => false
+
+/-- `xs` is exactly the telescope variables, each used once, in the same order
+as `vars` (the statement's own `∀` prefix, in order). -/
+private def sameVars (vars : Array Expr) (xs : Array Expr) : Bool :=
+  xs.size == vars.size && (xs.toList.zip vars.toList).all fun (a, b) => sameVar a b
+
+/-- The variable from `vars` that `e` is, if any. -/
+private def sameVarAgainst (vars : Array Expr) (e : Expr) : Bool :=
+  vars.any (fun v => sameVar v e)
+
+/-! ### The strict seam shape
+
+`seamShape?` must accept *exactly* the identity a native substitution needs:
+after `forallTelescope` the statement is
+
+    ∀ a₁ … aₙ,  ref a₁ … aₙ = impl a₁ … aₙ
+
+(in either orientation, or the η-reduced `@ref = @impl`).  Each `aᵢ` is a
+telescope variable, each appears once on each side, and both sides apply them in
+the telescope's order; implicit and instance binders that the elaborator inserts
+are part of both applications and therefore have to match too.
+
+The earlier version compared only *head constants* and, as a fallback, accepted
+any statement mentioning both names.  That accepted `ref 0 = impl 0` and
+`ref x y = impl y x`.  Both fallbacks are gone: a statement that is not the
+identity over the telescope is rejected. -/
+
+/-- The variables of `ty`'s `∀` prefix, in order, as `fvar`s alive only inside
+the `k` callback. -/
+private def withTelescopeVars (ty : Expr)
+    (k : Array Expr → Expr → MetaM α) : MetaM α := do
+  forallTelescope (← instantiateMVars ty).consumeMData fun xs body => k xs body
+
+/-- `true` when `e` is one of `vars`. -/
+private def isTelescopeVar (vars : Array Expr) (e : Expr) : Bool :=
+  let e := e.consumeMData
+  match e with
+  | .fvar id => vars.any fun v => match v.consumeMData with
+      | .fvar w => w == id
+      | _ => false
+  | _ => false
+
+/-- `args` is the telescope variables, each once, in the telescope's order. -/
+private def argsAreTelescope (vars : Array Expr) (args : Array Expr) : Bool :=
+  args.size == vars.size &&
+    (args.toList.zip vars.toList).all fun (a, v) =>
+      match a.consumeMData, v.consumeMData with
+      | .fvar x, .fvar y => x == y
+      | _, _ => false
+
+/-- Name equality by leaf, so `Eq.{1}` matches `` `Eq `` and a private
+`_private…` twin matches its public name. -/
+private def sameLeaf (a b : Name) : Bool := a.getString! == b.getString!
+
+/-- The head constant of an application, with its arguments. -/
+private def appHeadArgs? (e : Expr) : Option (Name × Array Expr) :=
+  let e := e.consumeMData
+  match e.getAppFn with
+  | .const n _ => some (n, e.getAppArgs)
+  | _ => none
+
+/-- The strict shape test.  `none` means "not a seam": the audit rejects it. -/
+def strictSeamShape? (ref impl : Name) (ty : Expr)
+    (implAlt : Option Name := none) : MetaM (Option (Nat × Bool)) :=
+  withTelescopeVars ty fun vars body => do
+    let heads : List Name := impl :: implAlt.toList
+    let oneSide (lhs rhs : Expr) : Bool :=
+      match appHeadArgs? lhs, appHeadArgs? rhs with
+      | some (l, ls), some (r, rs) =>
+          let isRef (n : Name) := sameLeaf n ref
+          let isImpl (n : Name) := heads.any (sameLeaf n)
+          let namesOk := (isRef l && isImpl r) || (isImpl l && isRef r)
+          -- `@ref = @impl` (η-reduced) or both applied to the telescope.
+          namesOk && ((ls.isEmpty && rs.isEmpty) ||
+            (argsAreTelescope vars ls && argsAreTelescope vars rs))
+      | _, _ => false
+    let body := (← instantiateMVars body).consumeMData
+    match body with
+    | _ =>
+        match body.getAppFn with
+        | .const eqName _ =>
+            if sameLeaf eqName ``Eq && body.getAppNumArgs == 3 then
+              let lhs := body.getArg! 1
+              let rhs := body.getArg! 2
+              if oneSide lhs rhs then return some (vars.size, false)
+              else return none
+            else return none
+        | _ => return none
 
 end NativeSeams
 
@@ -470,6 +514,14 @@ private def parseEntry (j : Json) : Except String Entry := do
   -- no escaped ("free-form") category: `completedBoxPrepared` and
   -- `expectTok` were the last two, and they now have universally quantified
   -- seam theorems like every other row.
+  -- Guarded seams are not supported: the shape test requires the
+  -- unconditional `∀ …, ref … = impl …` (η-reduced or applied), and there is
+  -- no implementation for `guards`/`carrier`.  An entry that asks for a guarded
+  -- seam is rejected here rather than silently ignored.  There are no such
+  -- entries today; adding one needs the documented design (premises *after*
+  -- the value binders plus the carrier checks) and a self-test.
+  if guarded then
+    throw "`guarded: true` is not supported: a seam must be the unconditional `∀ …, ref … = impl …`"
   if obj.contains "freeForm" then
     throw "`freeForm` is not a valid entry field: every seam theorem must state `ref = impl`"
   pure { kind, ref := ← nm "ref", impl := ← nm "impl", thm := ← nm "thm",
@@ -584,7 +636,7 @@ def check (env : Environment) (implSeams csSeams : Array Seam)
           match ← runMetaM env (findExtraPremise ci.type) with
           | some f => fail s!"`{e.thm}` has an extra premise at binder {f.index} (domain `{f.domain}`): an unconditional seam must be `∀ …, {e.ref} … = {e.impl} …`"
           | none => fail s!"`{e.thm}` has an extra premise: an unconditional seam must be `∀ …, {e.ref} … = {e.impl} …`"
-        match seamShape? e.ref e.impl ci.type e.implAlt with
+        match ← runMetaM env (strictSeamShape? e.ref e.impl ci.type e.implAlt) with
         | none =>
             fail s!"`{e.thm}` does not state `{e.ref}` = `{e.impl}` (under binders)"
         | some (_, guarded) =>
@@ -740,7 +792,7 @@ inventory; `--self-test` inverts the verdict (used by
 a bare path names the repository root. -/
 unsafe def runMain (args : List String) : IO UInt32 := do
   let args := args.filter (· != "--")
-  let selfTest := args.contains "--self-test"
+  let selfTest := args.contains "--self-test" || args.contains "--premise-self-test"
   let print := args.contains "--print-inventory"
   let root := (args.filter (fun a => !a.startsWith "--")).headD "."
   let (env, failed) ← loadEnv
@@ -783,6 +835,70 @@ unsafe def runMain (args : List String) : IO UInt32 := do
 
 end NativeSeams
 
+namespace NativeSeams
+
+open Meta
+
+/-- The `--shape-self-test` cases: statements that a native substitution must
+    not be built on.  Each is `(label, statement, mustAccept)`; the audit's
+    `strictSeamShape?` must reject the first three and accept the control. -/
+private def shapeCases (ref impl : Name) : List (String × Expr × Bool) :=
+  let a := mkConst ref
+  let b := mkConst impl
+  -- `∀ x, x = x` is not available for an arbitrary constant, so the shapes
+  -- are built structurally: an equality whose two sides are applications of
+  -- `ref`/`impl`.
+  let intTy := mkConst ``Int
+  let zero : Expr := mkRawNatLit 0
+  let eq (l r : Expr) : Expr := mkApp3 (mkConst ``Eq [.one]) intTy l r
+  -- control: `∀ (x : Int), ref x = impl x`
+  let ok := mkForall `x .default intTy (eq (mkApp a (mkBVar 0)) (mkApp b (mkBVar 0)))
+  -- specific: `ref 0 = impl 0`
+  let specific := eq (mkApp a zero) (mkApp b zero)
+  -- permuted: `∀ (x y : Int), ref x y = impl y x`
+  let inner := eq (mkApp2 a (mkBVar 1) (mkBVar 0)) (mkApp2 b (mkBVar 0) (mkBVar 1))
+  let permuted := mkForall `x .default intTy (mkForall `y .default intTy inner)
+  -- mentions: `∀ (x y : Int), ref x = ref y` (both sides mention a seam name,
+  -- but it is not `ref = impl`)
+  let mentions := mkForall `x .default intTy
+    (mkForall `y .default intTy (eq (mkApp a (mkBVar 1)) (mkApp a (mkBVar 0))))
+  [("control (accepted)", ok, true), ("specific input (rejected)", specific, false),
+   ("permuted arguments (rejected)", permuted, false),
+   ("name mention only (rejected)", mentions, false)]
+
+/-- `--shape-self-test`: the strict shape test rejects a specific-input
+    statement, a permuted-argument statement and a mention-only statement, and
+    accepts the honest control.  Every case must elaborate; a `sorryAx` value
+    is never needed because only the *type* is inspected. -/
+unsafe def shapeSelfTest (root : String) : IO UInt32 := do
+  let (env₀, _) ← loadEnv
+  let txt ← IO.FS.readFile (root ++ "/audits/native_seams.json")
+  let some entry :=
+    match Json.parse txt >>= parseInventory with
+    | .ok inv => inv.head?
+    | .error _ => none
+  | throw <| IO.userError "shape-self-test: cannot read the inventory"
+  let _ := env₀
+  let mut ok := true
+  for (label, ty, mustAccept) in shapeCases entry.ref entry.impl do
+    let ((res, _), _) ←
+      (strictSeamShape? entry.ref entry.impl ty entry.implAlt).run {}
+        |>.toIO { fileName := "<shape>", fileMap := default } { env := env₀ }
+    let accepted : Bool :=
+      match (res : Option (Nat × Bool)) with
+      | none => false
+      | some _ => true
+    if accepted != mustAccept then
+      IO.eprintln s!"SHAPE-SELF-TEST FAILED: {label}: accepted={accepted}, expected {mustAccept}"
+      ok := false
+    else
+      IO.println s!"SHAPE-SELF-TEST OK: {label}"
+  return if ok then 0 else 1
+
+end NativeSeams
+
 /-- `lean --run` entry point. -/
 unsafe def main (args : List String) : IO UInt32 :=
-  NativeSeams.runMain args
+  match args with
+  | "--shape-self-test" :: rest => NativeSeams.shapeSelfTest (rest.headD ".")
+  | _ => _root_.NativeSeams.runMain args

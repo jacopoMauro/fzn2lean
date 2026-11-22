@@ -35,17 +35,29 @@ against the imported environment.  Every seam must have exactly one row in
 `audits/native_seams.json` whose theorem computes `ref = impl` for every
 input:
 
-- an unconditional row must elaborate to `∀ …, ref … = impl …` with **no
-  further premise**; `audits/NativeSeams.lean` infers the kernel type of each
-  binder domain, so an equality (`0 = 1`), a conjunction, a disjunction or an
-  arbitrary predicate hypothesis are all rejected with the offending binder;
-- a guarded row must state `… → ref … = impl …` and name a carrier theorem
-  that supplies the premise.
+- a row must elaborate to **exactly the identity over the telescope**:
+  `∀ a₁ … aₙ, ref a₁ … aₙ = impl a₁ … aₙ` (either orientation, or the η-reduced
+  `@ref = @impl`).  Each `aᵢ` must be a telescope variable, each appears once
+  on each side, and both sides apply them in the telescope's order, so a
+  specific-input statement (`ref 0 = impl 0`) and a permuted one
+  (`ref x y = impl y x`) are both rejected.  A statement that merely mentions
+  both names in an equality is rejected too; there are no name-containment
+  fallbacks;
+- it must have **no further premise**; `audits/NativeSeams.lean` infers the
+  kernel type of each binder domain, so an equality (`0 = 1`), a conjunction, a
+  disjunction or an arbitrary predicate hypothesis are all rejected with the
+  offending binder;
+- `guarded: true` is **not supported** and the inventory parser rejects it
+  with a clear message.  There are no guarded entries; adding one needs the
+  documented design (premises *after* the value binders plus the carrier
+  checks) and a self-test, not a silent acceptance.
 
 `--self-test` runs the audit on a temporary copy and requires it to reject a
-mis-named target and four extra-premise statements (equality, conjunction,
-inequality, disjunction).  The script creates `tmp/` itself, so a fresh
-checkout or CI can run it.  [checker_performance.md](checker_performance.md)
+mis-named target, four extra-premise statements (equality, conjunction,
+inequality, disjunction), the three non-identity shapes (specific input,
+permuted arguments, name mention only; via `--shape-self-test`) and a
+`guarded: true` entry.  The script creates `tmp/` itself, so a fresh checkout
+or CI can run it.  [checker_performance.md](checker_performance.md)
 records the before/after checker timing for the seam change and the fixture
 `benchmark_fixtures/many_solutions.fzn` it uses.
 

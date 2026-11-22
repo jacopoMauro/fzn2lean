@@ -168,7 +168,7 @@ anchor = "\nend NativeSeams\n"
 assert s.rindex(anchor) > 0, "expected the module trailer"
 i = s.rindex(anchor)
 s = s[:i] + "\n" + block + s[i:]
-old = "  NativeSeams.runMain args"
+old = "_root_.NativeSeams.runMain args"
 assert s.count(old) == 1, "expected one runMain call"
 s = s.replace(old, "  NativeSeams.selfTestMain args \"%s\"" % case)
 open(src, "w", encoding="utf-8").write(s)
@@ -195,6 +195,44 @@ PY
     fi
     echo "SELF-TEST OK: a seam theorem with an extra $case premise was rejected"
   done
+
+  # Third case: the strict shape test rejects a specific-input statement
+  # (`ref 0 = impl 0`), a permuted form (`ref x y = impl y x`) and a
+  # mention-only form, and accepts the honest control.
+  if lake env lean --run "$ROOT/audits/NativeSeams.lean" --shape-self-test "$ROOT" \
+       >"$TMP/shape.log" 2>&1; then
+    echo "SELF-TEST OK: the strict shape test rejects specific, permuted and mention-only statements"
+  else
+    echo "SELF-TEST FAILED: the strict shape self-test failed" >&2
+    cat "$TMP/shape.log" >&2
+    exit 1
+  fi
+
+  # Fourth case: a `guarded: true` entry must be rejected by the parser
+  # (guarded seams are not implemented; the shape test is the unconditional
+  # identity).
+  mkdir -p "$TMP/guarded/audits"
+  cp "$ROOT/audits/NativeSeams.lean" "$ROOT/audits/native_seams_scan.py" \
+     "$TMP/guarded/audits/"
+  python3 - "$ROOT/audits/native_seams.json" \
+      "$TMP/guarded/audits/native_seams.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+data["seams"][0]["guarded"] = True
+json.dump(data, open(sys.argv[2], "w", encoding="utf-8"), indent=1)
+PY
+  if lake env lean --run "$ROOT/audits/NativeSeams.lean" -- "$TMP/guarded" \
+       >"$TMP/guarded.log" 2>&1; then
+    echo "SELF-TEST FAILED: a guarded entry was accepted" >&2
+    cat "$TMP/guarded.log" >&2
+    exit 1
+  fi
+  if ! grep -q 'guarded: true' "$TMP/guarded.log"; then
+    echo "SELF-TEST FAILED: the guarded entry gave no such message" >&2
+    cat "$TMP/guarded.log" >&2
+    exit 1
+  fi
+  echo "SELF-TEST OK: a guarded entry was rejected"
   exit 0
 fi
 
