@@ -48,7 +48,7 @@ tested, not proved; the oracles are independent evidence, never a pass source.
 | Axiom audit | 2083/2083 theorem profiles, allowlist-only axioms, no `sorryAx` |
 | Module boundaries | 290 modules, no cycles, public Core/CLI independent of the retired solver |
 | Gate usage | 3 raw-`Model` verdict definitions, all allow-listed, 14 entries |
-| Native seams | pass, including `--self-test` (5 cases: bad target, and equality, conjunction, inequality and disjunction premises) |
+| Native seams | pass under the strict shape (`∀ a₁ … aₙ, ref a₁ … aₙ = impl a₁ … aₙ` in either orientation or η-reduced; no name-containment fallback); `guarded: true` is rejected; `--self-test` rejects a bad target, four extra-premise shapes, specific-input / permuted / mention-only statements and a guarded entry |
 | Upstream citations | `audits/check_upstream_citations.py`: 39 citations verified against the pinned bundle (38 predicate declarations, 1 prose cross-reference); fails closed on a missing bundle and rejects a wrong line |
 | Differential quick suite | `Tests/Upstream/Predicates/differential.py --quick`: 411 agree, 0 disagree, 8 reviewed findings, 101 `upstream_shape` skips, 76 empty-edge, 13 uncovered (named) |
 | G-series Lean side | `Tests/Upstream/assumptions/lean_side.py`: 9 recorded models, 36 cases, 0 failures (Lean agrees with the recorded MiniZinc reading; the three fails-closed models require rejection) |
