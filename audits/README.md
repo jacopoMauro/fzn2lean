@@ -15,6 +15,13 @@ they are not solver runtime dependencies.
   a script, a Lake target, an import, a test or a maintained document; `tmp/`,
   `*.log`, `prompt.md` and `plan.md` may not be tracked. The allow-list entries
   carry a one-line justification and the audit reports stale ones.
+- `check_upstream_citations.py`: every `Source:` citation in
+  `LeanFzn/Specification/Upstream/Upstream.lean` is resolved against the pinned
+  MiniZinc bundle and the cited span must mention the cited predicate (gate
+  stage `upstream-citations`, preceded by `upstream-citations-self-test`); a
+  missing bundle is a failure, never a skip, and `--self-test` runs the checker
+  on synthetic trees and requires it to reject a wrong line, a missing pinned
+  file and a missing bundle.
 
 Build the relevant libraries before running the axiom audit:
 

@@ -127,6 +127,14 @@ fi
 # The upstream reference library cites the pinned decompositions by line.  A
 # stale citation is a documentation defect, so the check fails closed (it is
 # never a skip) and requires the oracle bundle.
+# Its self-test runs first on synthetic trees: the checker must accept a
+# correct citation and reject a wrong line, a missing pinned file and a
+# missing bundle, so a regression in the checker itself cannot pass silently.
+if python3 -B audits/check_upstream_citations.py --self-test >"$LOG/upstream-citations-selftest.log" 2>&1; then
+  summary "upstream-citations-self-test: PASS ($(tail -1 "$LOG/upstream-citations-selftest.log"))"
+else
+  failing "upstream-citations-self-test (see $LOG/upstream-citations-selftest.log)"
+fi
 if python3 -B audits/check_upstream_citations.py >"$LOG/upstream-citations.log" 2>&1; then
   summary "upstream-citations: PASS ($(tail -1 "$LOG/upstream-citations.log"))"
 else

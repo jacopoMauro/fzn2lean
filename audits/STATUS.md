@@ -4,12 +4,12 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: 29 November 2026, describing `main` at `fd83d6c`. The latest
-landings are R1 (upstream reference semantics repaired), R2 (differential
-exemptions narrowed to decidable classes), R3 (strict native-seam shape) and C0
-(unsupported timing claim withdrawn). No source or script has changed since
-`67fa1a9` (R3); later commits and this update are documentation only. No
-upstream *equivalence* is claimed.
+Last updated: 29 November 2026, describing `main` with the C1 landing
+(reference-semantics test gaps) on top of `fd83d6c`. The latest landings are
+R1 (upstream reference semantics repaired), R2 (differential exemptions
+narrowed to decidable classes), R3 (strict native-seam shape), C0 (unsupported
+timing claim withdrawn) and C1 (test gaps closed, never-run `tests_upstream`
+exe repaired). No upstream *equivalence* is claimed.
 
 ## What is certified
 
@@ -56,7 +56,7 @@ Each table names the revision it ran on. Logs are local, untracked files under
 | Semantic inventory | `--require-clean` pass: 218 implemented names, 281 rows (183 reviewed, 13 restricted, 15 extension, 70 unsupported) |
 | Differential quick suite | 411 agree, 0 disagree, 8 reviewed findings, 101 `upstream_shape` skips, 76 empty-edge, 13 uncovered (named) |
 | G-series Lean side | 9 recorded models, 36 cases, 0 failures |
-| Registered executables | 40 run, 3 skipped (argument-driven, stdin server, and `leanfzn`, which runs through the suite) |
+| Registered executables | 40 run, 3 skipped (argument-driven, stdin server, and `leanfzn`, which runs through the suite); the `tests_upstream` pass was exit-code-only — its `main` never ran (see the C1 repair below) |
 | Python suites | `Tests/Audits` 214 tests (1 skipped), `Tests/Architecture` 19 tests, CLI scripts pass |
 | Quick suite | 11/11 complete, contract agreement 11/11, witnesses 8/8 |
 | Oracle check | 2 witnesses checked and accepted |
@@ -92,7 +92,8 @@ change is **not** validated, and the tables above do not cover it.
 
 | Revision | Change | Checks still owed |
 | --- | --- | --- |
-| `C0 docs: land the 29 November status update` (hash to be filled by the next documentation commit) | maintainer's documentation-only update: `audits/STATUS.md` rewrite (per-revision evidence, pending table, open gaps), `README.md`/`audits/README.md` wording, `specification/certificates.md` shelving note; no source, script or test changed | V1 full gates on the final batch B1 revision; no code-level check is owed beyond the static checks recorded above |
+| `431b908` (`C0 docs: land the 29 November status update`) | maintainer's documentation-only update: `audits/STATUS.md` rewrite (per-revision evidence, pending table, open gaps), `README.md`/`audits/README.md` wording, `specification/certificates.md` shelving note; no source, script or test changed | V1 full gates on the final batch B1 revision; no code-level check is owed beyond the static checks recorded above |
+| `C1: reference-semantics test gaps` | `Tests/Specification/UpstreamTest.lean`: kernel-checked `upstreamNames_satisfiable` replaces the executed `evalHolds` transcription, boundary cases added, `main` moved to top level so `tests_upstream` actually runs (it never did, see the C1 repair below); `audits/check_upstream_citations.py` `--self-test` + gate stage `upstream-citations-self-test` in `audits/run_gates.sh` | V1 full gates on the final batch B1 revision (the exe row should re-pass with real output); hashes to be filled by the next documentation commit |
 
 On the verification machine, from a clean checkout of the revision:
 
@@ -120,6 +121,19 @@ both were fixed in that landing (`3e4bf33`).
   prepend it (`release_compare.oracle_child_env`), the convention already used
   by `audits/coverage_fuzz.py`.
 
+## UpstreamTest executable repair (C1)
+
+Rebuilding `tests_upstream` (29 November) exposed a defect that the
+executables gate row had counted as a pass since R1: the module declared
+`main` inside `LeanFzn.Specification.Upstream.Tests`, but Lean's C backend
+emits the executable entry point only for a top-level `main`, so the linked
+binary had no entry of its own and fell back to a stub from `-lLeanExport`
+that prints a JSON meta line and exits 0. The exe never ran its report, and
+the gate's exit-code-only exe check could not tell. C1 moves `main` to the
+top level; `tests_upstream` now prints its report and still exits 0. A gate
+check that also asserts the expected output is a follow-up for the
+maintainer (the exe loop is generic over all executables).
+
 ## Open gaps
 
 ### Upstream reference semantics (W4)
@@ -132,14 +146,17 @@ decompositions. Do not read it as an upstream-conformance claim.
 - **No equivalence theorem exists.** `UpstreamLink` has no module yet, the
   model-level `ConstraintLinks` assumption is unproved, and every family in
   `specification/upstream_semantics_review.md` is unchecked.
-- `Tests/Specification/UpstreamTest.lean` proves a satisfied and a violated
-  call for the listed names, but the check that *every* listed name is
-  satisfiable runs on a `Bool` transcription (`evalHolds`) that no theorem
-  connects to `UpstreamHolds`.
-- `audits/check_upstream_citations.py` has no `--self-test`, so nothing in the
-  gate shows that it still rejects a wrong citation.
-- Untested boundaries: `all_different` on an empty array, and
-  `array_var_bool_element` with a negative index.
+- `Tests/Specification/UpstreamTest.lean` now proves, kernel-checked, that
+  every name in `upstreamNames` has a satisfied `UpstreamHolds` call
+  (`upstreamNames_satisfiable`; axioms `propext`, `Classical.choice`,
+  `Quot.sound`), one satisfied and one violated instance per name, and the
+  boundary cases: empty arrays for every array family, a length mismatch for
+  every `int_lin_*` family, negative element indices and single-element
+  extrema. The executed `evalHolds` transcription is deleted; the two
+  `#guard`s now pin only the structural facts (38 names, no duplicates).
+- `audits/check_upstream_citations.py` has a `--self-test` (correct citation
+  passes; wrong line, missing pinned file and missing bundle fail), and the
+  gate runs it (`upstream-citations-self-test`) before the real check.
 
 ### Differential testing (W5)
 
@@ -189,8 +206,8 @@ Exportable certificates are out of scope by maintainer decision (29 November
 
 ## Next steps
 
-1. Close the reference-semantics test gaps and the differential review
-   findings.
+1. Close the differential review findings (C2), then the remaining
+   correctness work in the plan's task order.
 2. Prove the W4 equivalences, starting with the `Value`/`Val` correspondence.
 3. Extend differential coverage, then W6 and W8.
 4. Run the heavy checks and the challenge-corpus comparison on the

@@ -147,8 +147,16 @@ family, and what is explicitly *not* claimed yet, is
 `Specification/UpstreamTest.lean` is the acceptance test for that library
 (executable `tests_upstream`, which the gate builds and runs): for every one of
 the 38 names in `upstreamNames` it proves a satisfied and a violated
-`UpstreamHolds` instance, the element families also the `i = 0` and `i = n + 1`
-negatives, and `#guard`s that execute the dispatch transcription on all 38.
+`UpstreamHolds` instance, the element families also the `i = 0`, `i = n + 1`
+and negative-index negatives, the array families have empty-array and
+length-mismatch boundary cases, and the extrema have single-element cases.
+`upstreamNames_satisfiable` then proves, kernel-checked, that every listed name
+has a satisfied call, so coverage no longer depends on an executed `Bool`
+transcription; the remaining `#guard`s only pin the two structural facts (38
+names, no duplicates).  The exe's `main` must stay a top-level declaration:
+a `main` inside the module's namespace is not the executable entry point.
 The line citations in the library are checked against the pinned decompositions
-by `audits/check_upstream_citations.py` (gate stage `upstream-citations`); the
-check fails when the oracle bundle is missing and rejects a wrong line number.
+by `audits/check_upstream_citations.py` (gate stages `upstream-citations-self-test`
+and `upstream-citations`); the check fails when the oracle bundle is missing,
+rejects a wrong line number, and its self-test proves it still rejects bad
+citations.

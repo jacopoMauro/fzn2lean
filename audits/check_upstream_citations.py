@@ -34,16 +34,25 @@ against the pinned sources.
 
 Usage:
     python3 audits/check_upstream_citations.py [--root REPO] [-v]
+    python3 audits/check_upstream_citations.py --self-test
 
 `--root` selects the repository root (default: the directory two levels above
 this script, i.e. the repo that contains `audits/`).
+
+`--self-test` runs the checker on synthetic trees in a temporary directory
+and requires it to accept a correct citation and to reject a wrong line, a
+citation to a file missing from the pinned bundle, and a missing bundle (the
+last is a fail-closed error, never a skip).
 """
 from __future__ import annotations
 
 import argparse
+import io
 import re
 import sys
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_ROOT = SCRIPT_DIR.parent
@@ -252,6 +261,74 @@ def check(root: Path, verbose: bool):
     return 0
 
 
+def self_test() -> int:
+    """Require the checker to accept good input and reject bad input.
+
+    Each scenario builds a synthetic repository (module plus, where noted, a
+    synthetic pinned bundle) in a temporary directory and runs `check` on it,
+    capturing the checker's own output so a passing self-test prints one line
+    per scenario:
+
+    * a correct citation passes;
+    * a citation whose span does not mention the predicate (a wrong line)
+      fails;
+    * a citation to a file missing from the bundle fails;
+    * a missing bundle fails closed (it is never a skip).
+    """
+    correct_module = (
+        "/-- `int_le(x, y)`: synthetic.  Source: line 2. -/\n"
+        "def synthetic_a : Nat := 1\n"
+    )
+    wrong_line_module = (
+        "/-- `int_lt(x, y)`: synthetic.  Source: line 2. -/\n"
+        "def synthetic_b : Nat := 2\n"
+    )
+    missing_file_module = (
+        "/-- `foo_bar(x)`: synthetic.  Source: `not_a_file.mzn` line 1. -/\n"
+        "def synthetic_c : Nat := 3\n"
+    )
+    bundle_text = (
+        "% synthetic bundle for the self-test\n"
+        "predicate int_le(var int: x, var int: y);\n"
+        "predicate int_lt(var int: x, var int: y);\n"
+    )
+
+    def scenario(name: str, module: str, with_bundle: bool, expected: int) -> bool:
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            module_path = root / MODULE_REL
+            module_path.parent.mkdir(parents=True)
+            module_path.write_text(module, encoding="utf-8")
+            if with_bundle:
+                bundle_dir = root / BUNDLE_REL
+                bundle_dir.mkdir(parents=True)
+                (bundle_dir / DEFAULT_SOURCE).write_text(bundle_text, encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = check(root, False)
+        if rc == expected:
+            print(f"ok {name}")
+            return True
+        print(
+            f"FAIL {name}: expected exit {expected}, got {rc}; "
+            f"stdout {out.getvalue()!r}; stderr {err.getvalue()!r}",
+            file=sys.stderr,
+        )
+        return False
+
+    results = [
+        scenario("correct citation passes", correct_module, True, 0),
+        scenario("wrong line fails", wrong_line_module, True, 1),
+        scenario("missing pinned file fails", missing_file_module, True, 1),
+        scenario("missing bundle fails closed", correct_module, False, 1),
+    ]
+    if all(results):
+        print("upstream-citations self-test: PASS (4 scenarios)")
+        return 0
+    print("upstream-citations self-test: FAIL", file=sys.stderr)
+    return 1
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -261,7 +338,15 @@ def main(argv=None):
         help="repository root (default: two levels above this script)",
     )
     parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="run the checker on synthetic trees and require it to reject a "
+        "wrong line, a missing pinned file and a missing bundle",
+    )
     args = parser.parse_args(argv)
+    if args.self_test:
+        return self_test()
     return check(args.root.resolve(), args.verbose)
 
 
