@@ -4,13 +4,12 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: the R1 landing (repair of the W4 reference semantics). `main`
-now dispatches all 38 upstream names, reads the element relations only on
-`1..n`, re-derives every `Source:` citation against the pinned bundle (checked
-by the `upstream-citations` gate stage) and carries a per-name acceptance test
-(`Tests/Specification/UpstreamTest.lean`, exe `tests_upstream`). No upstream
-*equivalence* is claimed: `UpstreamLink` and the W4.1-W4.4 proofs are still
-to come, and the review checklist stays unticked.
+Last updated: 29 November 2026, describing `main` at `fd83d6c`. The latest
+landings are R1 (upstream reference semantics repaired), R2 (differential
+exemptions narrowed to decidable classes), R3 (strict native-seam shape) and C0
+(unsupported timing claim withdrawn). No source or script has changed since
+`67fa1a9` (R3); later commits and this update are documentation only. No
+upstream *equivalence* is claimed.
 
 ## What is certified
 
@@ -39,36 +38,75 @@ with a registered equality theorem that `audits/check_native_seams.sh` accepts.
 The Python wrapper, the benchmark harnesses and the MiniZinc/Gecode oracles are
 tested, not proved; the oracles are independent evidence, never a pass source.
 
-## Validation evidence (one commit: the `L3` gate-script fixes)
+## Validation evidence
+
+Each table names the revision it ran on. Logs are local, untracked files under
+`tmp/` on the authoring machine.
+
+### Full gates: `67fa1a9` (22 November), `GATES: PASS`, logs `tmp/gates-r3/`
 
 | Check | Result |
 | --- | --- |
-| `lake build LeanFzn Tests leanfzn` | pass (739 jobs) |
-| `bash audits/run_gates.sh` | `GATES: PASS` (logs `tmp/gates-l0/`) |
+| Build (`lake build LeanFzn Tests leanfzn`) | pass |
 | Axiom audit | 2083/2083 theorem profiles, allowlist-only axioms, no `sorryAx` |
 | Module boundaries | 290 modules, no cycles, public Core/CLI independent of the retired solver |
 | Gate usage | 3 raw-`Model` verdict definitions, all allow-listed, 14 entries |
-| Native seams | pass under the strict shape (`∀ a₁ … aₙ, ref a₁ … aₙ = impl a₁ … aₙ` in either orientation or η-reduced; no name-containment fallback); `guarded: true` is rejected; `--self-test` rejects a bad target, four extra-premise shapes, specific-input / permuted / mention-only statements and a guarded entry |
-| Upstream citations | `audits/check_upstream_citations.py`: 39 citations verified against the pinned bundle (38 predicate declarations, 1 prose cross-reference); fails closed on a missing bundle and rejects a wrong line |
-| Differential quick suite | `Tests/Upstream/Predicates/differential.py --quick`: 411 agree, 0 disagree, 8 reviewed findings, 101 `upstream_shape` skips, 76 empty-edge, 13 uncovered (named) |
-| G-series Lean side | `Tests/Upstream/assumptions/lean_side.py`: 9 recorded models, 36 cases, 0 failures (Lean agrees with the recorded MiniZinc reading; the three fails-closed models require rejection) |
-| Upstream reference library | `LeanFzn.Specification.Upstream` builds; `IsInts.uniq`/`IsBools.uniq` registered (axiom audit 2076/2076); the AST-only import rule rejects a `Semantics` import |
-| Semantic inventory | `--require-clean` pass: 218 implemented names, 281 rows (183 reviewed, 13 restricted, 15 extension, 70 unsupported), no open findings |
-| Registered executables | 39 run, 2 skipped (`challenge_scan` is argument-driven, `leanfzn` runs through the suite) |
-| Python suites | `Tests/Architecture`, `Tests/Audits` (including the minimal-repository check) pass |
+| Native seams | 63 entries (33 `implemented_by`, 30 `csimp`) pass the strict shape (`∀ a₁ … aₙ, ref a₁ … aₙ = impl a₁ … aₙ`, either orientation or η-reduced); the self-test rejects a broken inventory, four extra-premise shapes, specific-input / permuted / mention-only statements and a guarded entry |
+| Upstream citations | 39 citations verified against the pinned bundle (38 predicate declarations, 1 prose cross-reference) |
+| Semantic inventory | `--require-clean` pass: 218 implemented names, 281 rows (183 reviewed, 13 restricted, 15 extension, 70 unsupported) |
+| Differential quick suite | 411 agree, 0 disagree, 8 reviewed findings, 101 `upstream_shape` skips, 76 empty-edge, 13 uncovered (named) |
+| G-series Lean side | 9 recorded models, 36 cases, 0 failures |
+| Registered executables | 40 run, 3 skipped (argument-driven, stdin server, and `leanfzn`, which runs through the suite) |
+| Python suites | `Tests/Audits` 214 tests (1 skipped), `Tests/Architecture` 19 tests, CLI scripts pass |
 | Quick suite | 11/11 complete, contract agreement 11/11, witnesses 8/8 |
+| Oracle check | 2 witnesses checked and accepted |
 | Coverage fuzz vs Gecode 6.4.0 | 842 models, 776 comparisons, 776 agree, 66 unsupported (rate 0.078) |
-| `audits/check_repo_minimal.py` | pass: 159 support files audited, 1 allow-listed |
-| Release gate (`audits/run_release_gates.sh`) | PASS — 10/10 cohort cases (3 SAT, 2 UNSAT, 3 optimal, 2 honest incomplete), PGO and non-PGO binaries byte-distinct (`d651f52…`/`1340ee6…`) with identical deterministic counters, every witness re-checked by both front doors, oracles minizinc 2.10.1 + fzn-gecode 6.4.0 recorded by hash |
+| Repository-minimal | pass: 177 support files audited, 1 allow-listed |
+
+### Release gate: `88a5706` (21 November), `RELEASE GATE: PASS`, logs `tmp/release-gates/20261121T214630Z-88a570692693/`
+
+10/10 cohort cases (3 SAT, 2 UNSAT, 3 optimal, 2 honest incomplete), 178
+witnesses checked, PGO and non-PGO binaries byte-distinct
+(`e0b143ca…`/`229ba62c…`), oracles MiniZinc 2.10.1 and fzn-gecode 6.4.0
+recorded by hash. No source of the `leanfzn` binary has changed since: the
+later source changes are in the reference library, tests, audit scripts and
+the test targets of `lakefile.toml`.
+
+### Static re-check: `fd83d6c` plus this documentation update (29 November)
+
+Repository-minimal, module boundaries, gate usage, semantic inventory
+(`--require-clean`) and upstream citations pass. An incremental
+`lake build LeanFzn Tests leanfzn` of `fd83d6c` passed (739 jobs). The axiom
+audit, native seams, differential, fuzz and release gates were not re-run.
 
 The independent oracles are the pinned MiniZinc 2.10.1 bundle with Gecode
 6.4.0 (`audits/install_oracles.sh`). A missing oracle fails the gate; it is
 never a silent pass.
 
+## Pending verification
+
+Heavy checks no longer run on the authoring machine. A change that has landed
+after only light checks is listed here, with its revision, until the full
+checks pass for that exact revision on the verification machine. A listed
+change is **not** validated, and the tables above do not cover it.
+
+| Revision | Change | Checks still owed |
+| --- | --- | --- |
+| `C0 docs: land the 29 November status update` (hash to be filled by the next documentation commit) | maintainer's documentation-only update: `audits/STATUS.md` rewrite (per-revision evidence, pending table, open gaps), `README.md`/`audits/README.md` wording, `specification/certificates.md` shelving note; no source, script or test changed | V1 full gates on the final batch B1 revision; no code-level check is owed beyond the static checks recorded above |
+
+On the verification machine, from a clean checkout of the revision:
+
+```bash
+bash audits/install_oracles.sh
+lake build LeanFzn Tests leanfzn
+bash audits/run_gates.sh
+bash audits/run_release_gates.sh
+```
+
 ## Release gate repair (L3)
 
 The first release-gate run on `main` exposed two defects in the gate itself;
-both are fixed in the same landing and the rerun above is the evidence.
+both were fixed in that landing (`3e4bf33`).
 
 - The frozen snapshot allowlist omitted four files whose reviewed hashes the
   semantic inventory checks (`Tests/Cli/test_admission.py`,
@@ -84,53 +122,79 @@ both are fixed in the same landing and the rerun above is the evidence.
 
 ## Open gaps
 
-- **W5** a reliable per-predicate differential harness now exists
-  (`Tests/Upstream/Predicates/differential.py`, gate stage
-  `differential-quick`): 411 agreements and no disagreements on the quick
-  budget, with a fail-closed exit policy, a documented-findings table (SC-16 –
-  SC-19 in the semantic inventory) and explicit coverage accounting (101
-  `upstream_shape` skips — the harness prints this count directly; it covers
-  names without a decomposition, signatures that reject ground parameters and
-  instances posted outside the admitted shape — and 13 names that could not be
-  compared at all).  The documented findings are now decidable classes with no
-  `"any"` escape: an unknown class is a harness error, each entry carries a
-  witness re-checked against the Lean oracle and both pinned backends, and only
-  inside-class instances are accepted under `--allow-documented`.  A would-be
-  disagreement on a name the pinned solver rewrites is re-decided on the
-  documented decomposition before it is reported, so a solver rewrite cannot
-  hide a Lean defect.  The Lean side of the
-  G-series assumption tests landed too (`Tests/Upstream/assumptions/lean_side.py`,
-  36 cases over the 9 recorded models, gate stage `gseries-lean`).
-  Family-by-family coverage of every `fullCheckableNames` entry and the
-  solver-verdict cross-check remain.
-- **W4** the independent upstream reference semantics (`UpstreamHolds` in
-  `LeanFzn/Specification/Upstream/`, importing the AST only, boundary rule
-  enforced) is landed and repaired: all 38 names dispatch through
-  `IsInts`/`IsBools`, the element families read only `1..n`, and every line
-  citation resolves to the pinned decomposition (gate stage
-  `upstream-citations`). **No equivalence theorem exists yet**: the model-level
-  `ConstraintLinks` assumption is unproved, and every family in
-  `specification/upstream_semantics_review.md` is still unchecked.  Do not
-  read the reference library as an upstream-conformance claim.
-- **W7b** every native substitution is now covered by a kernel-checked
-  equality theorem. The before/after checker timing in
-  `audits/checker_performance.md` (−14 % median wall time on an 806400-solution
-  input) does not support a performance claim: the "before" commit already
-  precomputed the filtered plan, the two run ranges overlap, and the review
-  attributed the difference to noise. Timing not re-measured; see plan phase P
-  (P1). Until it lands this row records no speed-up.
+### Upstream reference semantics (W4)
+
+`UpstreamHolds` (`LeanFzn/Specification/Upstream/`, importing the AST only,
+boundary rule enforced) dispatches all 38 names, reads the element relations
+only on `1..n` and has line citations checked against the pinned
+decompositions. Do not read it as an upstream-conformance claim.
+
+- **No equivalence theorem exists.** `UpstreamLink` has no module yet, the
+  model-level `ConstraintLinks` assumption is unproved, and every family in
+  `specification/upstream_semantics_review.md` is unchecked.
+- `Tests/Specification/UpstreamTest.lean` proves a satisfied and a violated
+  call for the listed names, but the check that *every* listed name is
+  satisfiable runs on a `Bool` transcription (`evalHolds`) that no theorem
+  connects to `UpstreamHolds`.
+- `audits/check_upstream_citations.py` has no `--self-test`, so nothing in the
+  gate shows that it still rejects a wrong citation.
+- Untested boundaries: `all_different` on an empty array, and
+  `array_var_bool_element` with a negative index.
+
+### Differential testing (W5)
+
+The quick suite has no disagreement, with a fail-closed exit policy. Findings
+are decidable classes with no `"any"` escape. A would-be disagreement on a name
+the pinned solver rewrites (such as `fzn_sum_set`) is re-decided on the
+documented decomposition and reported as a skip.
+
+- 13 names are never compared, and 101 instances are `upstream_shape` skips.
+- Solver verdicts are not cross-checked against the checker and MiniZinc on
+  these instances.
+- Review findings still open in
+  `Tests/Upstream/Predicates/documented_findings.py`:
+  - an instance with both unequal lengths and a negative resource is rewritten
+    by trimming only, so the rewritten instance can keep the negative value;
+  - `_cumulatives_machine` scans only `range(len(start))`, although its
+    docstring says every entry is tested, and raises `IndexError` when
+    `machine` is shorter than `start`;
+  - the class "arrays shorter than start" is decided by a predicate that tests
+    for *longer* arrays;
+  - `classify` returns every hit while `classify_all` separates witnessed from
+    class-only hits;
+  - `_gcc_cover_longer_or_low` and its class name "cover longer than a bound
+    array" do not match.
+- `Tests/Upstream/README.md` states 36 self-test cases; the self-test now
+  prints more.
+
+### Other
+
+- **Challenge corpus**: solver verdicts on `minizinc-challenge/` have not been
+  compared with the official results under a recorded procedure.
 - **W6** one theorem for what the CLI prints (event core + `IO` shell): not
   started.
 - **W8** `output_var`/`output_array` selection in the proved emitter: not
   started.
-- **W9 Phase B** certificate prototype: blocked on the maintainer decision
-  recorded in `specification/certificates.md`.
+- **Fragment coverage**: solver compilation supports fewer shapes than the
+  solution checker.
+- **Performance** (deferred to a dedicated machine): the recorded checker
+  before/after timing in `audits/checker_performance.md` supports no claim and
+  has not been re-measured. The 29 November build also reported that PGO
+  profile data is discarded for some functions (at least in
+  `Integration/Public/Driver` and `Cli/Main`) because of a hash mismatch.
 - The Docker image is rebuilt from source but is not gated.
+
+Exportable certificates are out of scope by maintainer decision (29 November
+2026); `specification/certificates.md` is kept as a design record only.
 
 ## Next steps
 
-1. Land the round-2 packages in the order fixed by the coordination plan
-   (`W5` and `W7b`, then `W6` and `W8`), updating this file at each landing.
-2. Keep the semantic inventory reviewed: a changed implementation, helper or
+1. Close the reference-semantics test gaps and the differential review
+   findings.
+2. Prove the W4 equivalences, starting with the `Value`/`Val` correspondence.
+3. Extend differential coverage, then W6 and W8.
+4. Run the heavy checks and the challenge-corpus comparison on the
+   verification machine; performance comes last.
+5. Keep the semantic inventory reviewed: a changed implementation, helper or
    reference invalidates its hash, and the gate fails until the contract is
    re-reviewed.

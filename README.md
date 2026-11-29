@@ -45,8 +45,8 @@ remain under `Solver/`; current tests retain exhaustive-enumeration checks and
 independent Gecode comparisons.
 
 The project certifies a solver for a restricted finite-domain fragment.
-Language conformance beyond the reviewed contracts, completeness and W9
-certificates remain open. The semantic inventory passes `--require-clean`: 218
+Language conformance beyond the reviewed contracts and completeness remain
+open; exportable certificates are out of scope. The semantic inventory passes `--require-clean`: 218
 implemented names, 281 reviewed rows and no open recorded findings. Thirteen
 rows retain explicit restrictions: eight have public admission gates and five
 native contracts are excluded from public checking and compilation. The

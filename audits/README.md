@@ -370,4 +370,4 @@ The [certification status](STATUS.md) records the current assurance boundaries,
 validation evidence, open gaps and next steps. The
 [certificate design](../specification/certificates.md) study records the
 Phase A comparison of VeriPB-style external logging and a project-specific Lean
-trace checker; Phase B is blocked on a maintainer decision.
+trace checker. It is shelved: no implementation phase is planned.

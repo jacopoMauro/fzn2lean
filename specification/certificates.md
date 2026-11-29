@@ -1,5 +1,9 @@
 # Exportable UNSAT and optimality certificates — design (Phase A)
 
+**Shelved** by maintainer decision on 29 November 2026. No implementation
+phase is planned; this document is kept as a design record, and nothing in it
+is a task.
+
 Status: **design only**. This document specifies what an exportable proof
 artifact for LeanFzn would be, what would have to be trusted to check one,
 and which of two competing designs the project should adopt. It introduces no
