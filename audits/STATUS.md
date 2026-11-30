@@ -98,6 +98,7 @@ change is **not** validated, and the tables above do not cover it.
 | `C2: differential review findings` | `Tests/Upstream/Predicates/documented_findings.py`: rewrite-contract validation (`CONTRACTS`), total `machine`/`bound` class predicates, the length class renamed to `an array longer than start`, `classify`/`classify_all` unified with the JSON as the split source, the closed-GCC class renamed; `documented_findings.json` and SC-17 wording aligned; `Tests/Upstream/README.md` count enforced by a test (70 cases); six new unit tests | V1 full gates on the final batch B1 revision; the quick differential re-run reproduced the recorded counts exactly (411 agree, 0 disagree, 8 findings, 101 `upstream_shape`, 76 empty-edge, 13 uncovered), so no differential full run is owed beyond V2 |
 | `C3.1: the UpstreamLink Pair bridge` | `LeanFzn/Specification/UpstreamLink/Pair.lean` + the library root `UpstreamLink.lean`: the `Value`/`Val` correspondence and decode bridges (W4.1's first module); boundary rule for the link layer added to `check_module_boundaries.py`; theorems registered in `certified_axioms.lean`; `code-structure.md` section | V1 full gates on the final batch B2 revision; `#print axioms` verified locally (propext only or none) |
 | `C3.2: the Arith family equivalences` | `LeanFzn/Specification/UpstreamLink/Arith.lean`: sixteen W4.1 equivalences (`fullInterp n vs ↔ UpstreamHolds n (toVals vs)`) for the comparisons, arithmetic, extrema and linear families (the latter two for all-integer arrays, recorded in the inventory `preconditions`); the review checklist names the theorems; `maxValue`/`minValue` mixed-tail docstring mismatch recorded above | V1 full gates on the final batch B2 revision; `#print axioms` verified locally (propext/Classical.choice/Quot.sound only) |
+| `C3r: fail-closed maxValue/minValue` | maintainer Decision 1: `LeanFzn/Semantics/StdLib.lean`'s `maxValue`/`minValue` return `none` on any non-integer element (docstrings and the upstream decode already said so); `UpstreamLink/Arith.lean` gains `maxValue_some_iff`/`minValue_some_iff` and the two extrema equivalences become unconditional; `Compiler/Proofs/CompileAux2c.lean`'s audit theorem renamed to `array_int_minimum_rewrite_gap_closed` and negated (the badly-typed store satisfies neither reading now); three downstream docstrings updated; semantic-inventory rows re-reviewed (hash + line references + precondition text); maintainer Decision 2: `audits/run_gates.sh`'s executable row now also fails a test program that prints nothing or prints the `lean4export` stub | V1 full gates on the final batch B2 revision; the one-off full `lake build LeanFzn Tests leanfzn` was re-run here (739 jobs, no errors), `#print axioms` verified locally (propext/Quot.sound only), the inventory check is clean |
 
 On the verification machine, from a clean checkout of the revision:
 
@@ -153,10 +154,12 @@ decompositions. Do not read it as an upstream-conformance claim.
   bridges) and `Arith`, which proves
   `fullInterp n vs ↔ UpstreamHolds n (toVals vs)` for the four
   comparisons, the seven arithmetic families, the two extrema and the
-  three linear families — the scalar ones unconditionally (both
-  dispatches are `False` on mis-shapen lists), the extrema and linear
-  ones for all-integer arrays (the shape the compiled fragment admits;
-  the premise is recorded in the inventory rows' `preconditions`).
+  three linear families — the scalar families and the extrema
+  unconditionally (both dispatches are `False` on mis-shapen lists, and
+  the fail-closed `maxValue`/`minValue` repair of 30 November 2026 closed
+  the mixed-element gap), the linear ones for all-integer arrays (a
+  statement choice; the premise is recorded in the inventory rows'
+  `preconditions`).
   Axioms: `propext`/`Classical.choice`/`Quot.sound` only; registered in
   `audits/certified_axioms.lean`.  The boundary rule for the link layer
   is enforced.  Still open: the Boolean/clause/reified families (W4.2),
@@ -223,19 +226,45 @@ documented decomposition and reported as a skip.
 Exportable certificates are out of scope by maintainer decision (29 November
 2026); `specification/certificates.md` is kept as a design record only.
 
-### Found while proving the W4.1 equivalences (C3)
+### Repaired: the `maxValue`/`minValue` fail-closed reading (C3r, 30 November 2026)
 
-`StdLib.lean`'s `maxValue`/`minValue` answer `some x` when a non-integer
-value sits in the tail of an int-headed list (observed:
+Found while proving the W4.1 extrema equivalences: `StdLib.lean`'s
+`maxValue`/`minValue` answered `some x` when a non-integer value sat in
+the tail of an int-headed list (observed:
 `maxValue [.int 5, .bool true] = some 5`), although their docstrings
-promise `none` "if empty or any element is not an integer".  The reference
-decode is fail-closed there, so the extrema equivalences are stated for
-all-integer arrays (which the compiled fragment admits); `dotProduct`
-fails closed and the linear families needed no premise.  A maintainer
-decision is owed: fix the helpers to match their docstrings (a semantics
-change that invalidates the semantic-inventory review of those rows and
-the differential evidence) or fix the docstrings; the equivalence
-theorems hold either way on the admitted fragment.
+promise `none` "if empty or any element is not an integer", and the
+reference decode (`IsInts`) is fail-closed there.  Reported to the
+maintainer, who chose the code repair (Decision 1, 30 November 2026):
+the helpers now return `none` as soon as any element is not an integer,
+matching their docstrings and the upstream reading.
+
+Consequences, all landed together:
+
+- the extrema equivalences are now **unconditional**
+  (`fullInterp_array_int_maximum_iff`, `fullInterp_array_int_minimum_iff`
+  carry no shape premise); the fail-closed content is factored out as
+  `maxValue_some_iff`/`minValue_some_iff` (`maxValue vs = some m` exactly
+  when `vs` is an integer encoding with `maxList is = some m`) and
+  registered in the axiom audit;
+- the linear families keep their all-integer-array premise as a statement
+  choice (`dotProduct` already failed closed; the premise makes the decode
+  explicit);
+- the audit theorem that pinned the old behaviour is renamed and negated
+  (`LeanFzn.Compiler.array_int_minimum_rewrite_gap_closed`): the
+  badly-typed two-element store now satisfies neither reading, so the
+  rewrite is unsound there for both readings, not only for the rewritten
+  one;
+- the semantic-inventory rows were re-reviewed (hash refreshed, the
+  `implementation.line` references followed the shift, the precondition
+  text now states the unconditional result);
+- downstream docstrings in `Compiler/Proofs/CompileAux2c.lean`,
+  `Solver/Propagation/DomainConstraints/Repr.lean` and
+  `Solver/Propagation/Proofs/Fam/Arith.lean` no longer describe the
+  removed asymmetry.
+
+The full `lake build LeanFzn Tests leanfzn` was re-run once on the
+authoring machine after the repair (maintainer-authorised single rebuild):
+739 jobs, no errors.
 
 ## Next steps
 

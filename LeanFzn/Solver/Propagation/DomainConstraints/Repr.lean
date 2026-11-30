@@ -213,9 +213,10 @@ inductive DomConstraint where
       carries the minimum of the two operands, and all THREE operands
       must be integers — the source predicate's exact
       `[.int a, .int b, .int c] ↦ c = min a b` reading, so a
-      non-integer operand is unsatisfiable in either reading (unlike
-      `array_int_minimum`'s `minValue` reading, which ignores a
-      non-integer tail element). -/
+      non-integer operand is unsatisfiable in either reading (the
+      `minValue` reading is fail-closed on non-integer elements since
+      the repair of 30 November 2026, so the two readings agree
+      there). -/
   | minPair (o₀ o₁ r : DomIntArg)
   /-- The GENERAL two-operand `int_max` shape, the `max` twin of
       `minPair`: `c = max a b` with all three operands integers. -/

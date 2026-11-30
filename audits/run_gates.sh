@@ -165,8 +165,23 @@ for exe in "${EXES[@]}"; do
   fi
   timeout 300 ".lake/build/bin/$exe" >"$LOG/exe_$exe.out" 2>&1
   code=$?
-  if [ $code -eq 0 ]; then exe_pass=$((exe_pass+1));
-  else exe_fail=$((exe_fail+1)); fail=1; summary "exe $exe: FAIL(rc=$code, $LOG/exe_$exe.out)"; fi
+  if [ $code -ne 0 ]; then
+    exe_fail=$((exe_fail+1)); fail=1; summary "exe $exe: FAIL(rc=$code, $LOG/exe_$exe.out)"; continue
+  fi
+  # A zero exit status alone is not a pass: a module whose `main` is not a
+  # top-level declaration links LeanExport's stub, which prints a JSON meta
+  # line and exits 0 (exactly how the `tests_upstream` defect hid until C1).
+  # Every registered test program prints a report, and no report mentions
+  # lean4export; both checks below are cheap and fail the gate.
+  if [ ! -s "$LOG/exe_$exe.out" ]; then
+    exe_fail=$((exe_fail+1)); fail=1
+    summary "exe $exe: FAIL(no output — a test program must print its report; see $LOG/exe_$exe.out)"
+  elif grep -q 'lean4export' "$LOG/exe_$exe.out"; then
+    exe_fail=$((exe_fail+1)); fail=1
+    summary "exe $exe: FAIL(printed the LeanExport stub, not a test report — is its main top-level? see $LOG/exe_$exe.out)"
+  else
+    exe_pass=$((exe_pass+1))
+  fi
 done
 if [ $exe_fail -eq 0 ]; then
   summary "executables: PASS ($exe_pass run, $exe_skip skipped)"

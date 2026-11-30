@@ -334,11 +334,11 @@ two readings. `Pair` is the typed correspondence between the checker's
 `Pair.uniq` the uniqueness, `Pair.isInts`/`Pair.isBools` the decode
 bridges), and `Arith` proves the first W4.1 family equivalences over it
 (`fullInterp n vs ↔ UpstreamHolds n (toVals vs)` for the comparisons,
-arithmetic, extrema and linear families; the extrema and linear ones for
-all-integer arrays, the shape the compiled fragment admits). The boundary
-rule allows this library to import the semantics and the reference
-library, and nothing else. Both libraries' theorems are registered in
-`audits/certified_axioms.lean`.
+arithmetic, extrema and linear families; only the linear ones keep an
+all-integer-array premise, a statement choice recorded in the inventory).
+The boundary rule allows this library to import the semantics and the
+reference library, and nothing else. Both libraries' theorems are
+registered in `audits/certified_axioms.lean`.
 
 ## Semantic conformance review
 

@@ -331,7 +331,9 @@ binaries cannot mask a broken checkout. It builds current libraries/test suites
 and registered native executables, runs native/Python regressions (including
 validation-script and wrapper failure paths), audits axioms/import boundaries,
 and runs the public quick suite, witness oracles and optional Gecode coverage
-fuzz. The Legacy comparison tool, battery and harness fuzz were retired with
+fuzz. An executable must also *print* its report: a zero exit with empty
+output, or with the `lean4export` stub a namespaced `main` produces, fails the
+gate. The Legacy comparison tool, battery and harness fuzz were retired with
 the old implementation. Current compiler tests retain small exhaustive oracles.
 See [Tests/README.md](../Tests/README.md) for focused test commands. `Tests/`
 is not a Python package: run its suites with

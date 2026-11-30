@@ -23,7 +23,7 @@
     "LeanFzn/Semantics/Model.lean": "36bb43a65ba07eec9111d9d4a2b24463f0c174ea697d0f801f34d3983778c333",
     "LeanFzn/Semantics/Evaluation.lean": "d4688e489b56d3d5c5a4a99babfb5b825b402c12997195bde5a0bd9bfa64e615",
     "LeanFzn/Semantics/Globals.lean": "0984737774b2cec027d46c56a086753f3e26ee1d8216d690745407601d75720d",
-    "LeanFzn/Semantics/StdLib.lean": "7313dfd116b5af41322d1f2e8c8f6f6611f3b4437e0734aa57a885953de3cdce",
+    "LeanFzn/Semantics/StdLib.lean": "32d2eb16d872197b208878f35083a670eea4f664c8a061b0c346b45f371e6f45",
     "LeanFzn/Semantics/Globals/AllDiffCounting.lean": "f274d22d32ef834c25190255c124db5fd13d22270909ed57b315cf8cdf0f9c69",
     "LeanFzn/Semantics/Globals/Channeling.lean": "c84bb1301e4a8fc170a8a8babfc18cd87a5ab77428e288f81fb627377ab319ad",
     "LeanFzn/Semantics/Globals/Common.lean": "5896c5992b98b4f3a3bca4432e3a24fa714a3183b4ce27220bf1c6d0a92c071a",
@@ -1588,11 +1588,11 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1168,
+        "line": 1172,
         "definition": "stdInterp"
       },
       "preconditions": [
-        "The upstream equivalence (UpstreamLink.Arith.fullInterp_array_int_maximum_iff) is stated for all-integer array arguments, which this row's well-typedness precondition already guarantees.",
+        "The upstream equivalence (UpstreamLink.Arith.fullInterp_array_int_maximum_iff) is unconditional: the fail-closed repair of 30 November 2026 makes the local extrema helper answer `none` on any non-integer element, matching the upstream decode, so no shape restriction is needed.",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem."
       ],
@@ -1627,11 +1627,11 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1172,
+        "line": 1176,
         "definition": "stdInterp"
       },
       "preconditions": [
-        "The upstream equivalence (UpstreamLink.Arith.fullInterp_array_int_minimum_iff) is stated for all-integer array arguments, which this row's well-typedness precondition already guarantees.",
+        "The upstream equivalence (UpstreamLink.Arith.fullInterp_array_int_minimum_iff) is unconditional: the fail-closed repair of 30 November 2026 makes the local extrema helper answer `none` on any non-integer element, matching the upstream decode, so no shape restriction is needed.",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem."
       ],

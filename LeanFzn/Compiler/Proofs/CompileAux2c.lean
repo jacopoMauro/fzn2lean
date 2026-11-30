@@ -1464,9 +1464,9 @@ theorem maxValue_int_int (p q : Int) :
 
 /-- **The two-element `minValue` reading with an INTEGER tail is
     integer-headed**: `minValue [v, .int k] = some m` forces
-    `v = .int p` with `m = min p k`. (Note the asymmetry of the
-    declared semantics: a non-integer TAIL leaves the head's reading
-    intact, so this lemma — not the tail — is what the exactness proof
+    `v = .int p` with `m = min p k`. (Since the fail-closed repair of
+    30 November 2026 the declared semantics returns `none` on any
+    non-integer element, so this lemma is what the exactness proof
     needs; the `compile_covers_agree` direction obtains the integer
     tail from the WF-typed element slot.) -/
 theorem minValue_pair_int_tail {v : Value} {k m : Int}
@@ -1492,30 +1492,29 @@ theorem maxValue_pair_int_tail {v : Value} {k m : Int}
   | setOfInt s => simp [maxValue] at h
   | array xs => simp [maxValue] at h
 
-/-- **The semantics audit of the two-element array rewrite**: the
-    rewrite `array_int_minimum(r, [e₁, e₂]) → int_min(e₁, e₂, r)` (and
-    its maximum twin) is NOT semantics-preserving on arbitrary value
-    stores: the declared `minValue` reading IGNORES a non-integer TAIL
+/-- **The semantics audit of the two-element array rewrite, after the
+    fail-closed repair**: the gap this theorem used to record is closed.
+    The declared `minValue` reading used to IGNORE a non-integer TAIL
     element (`minValue [x, ·] = some x`), so a store reading `e₂` as a
-    Boolean keeps the SOURCE predicate true while the rewritten
-    `int_min` is false. The rewrite is therefore sound only under the
-    TYPING obligation: the array's elements are WF-typed `var int`s,
-    so an honest store reads them as integers — the two
-    kernel-checked guards `checkBase_int_of_array_elem` (the element
-    arguments check against the signature's int element type) and
-    `store_int_read_of_slot_checkArg` (a declared-type-respecting
-    store at an int-typed slot reads an integer), used by
-    `compile_covers_agree`. The `int_min` ⇒ source direction needs no
-    typing at all (`holds_array_int_minimum_of_minSlot`). -/
-theorem array_int_minimum_rewrite_gap :
-    fullInterp (Ident.mk "array_int_minimum")
+    Boolean kept the source predicate true while the rewritten
+    `int_min` was false — the rewrite was sound only under the typing
+    obligation.  Since `minValue`/`maxValue` return `none` on any
+    non-integer element (the repair of 30 November 2026, matching the
+    docstrings and the upstream reading), both sides are FALSE on that
+    store, and this theorem now pins the repaired behaviour: the
+    badly-typed store satisfies neither reading.  The well-typed
+    fragment still carries the typing obligations
+    (`checkBase_int_of_array_elem`, `store_int_read_of_slot_checkArg`,
+    used by `compile_covers_agree`). -/
+theorem array_int_minimum_rewrite_gap_closed :
+    ¬ fullInterp (Ident.mk "array_int_minimum")
         [Value.int 3, .array [Value.int 3, .bool true]] ∧
       ¬ fullInterp (Ident.mk "int_min")
         [Value.int 3, .bool true, Value.int 3] := by
   constructor
   · rw [fullInterp_std (by decide)]
-    show minValue [Value.int 3, Value.bool true] = some 3
-    rfl
+    show minValue [Value.int 3, Value.bool true] ≠ some 3
+    simp [minValue]
   · rw [fullInterp_std (by decide)]
     show ¬ (match [Value.int 3, Value.bool true, Value.int 3] with
       | [.int a, .int b, .int c] => c = min a b

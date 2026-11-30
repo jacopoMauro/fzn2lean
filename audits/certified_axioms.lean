@@ -283,7 +283,7 @@ open LeanFzn LeanFzn.Compiler LeanFzn.Integration LeanFzn.Solver.Reference LeanF
 #print axioms LeanFzn.Compiler.maxValue_int_int
 #print axioms LeanFzn.Compiler.minValue_pair_int_tail
 #print axioms LeanFzn.Compiler.maxValue_pair_int_tail
-#print axioms LeanFzn.Compiler.array_int_minimum_rewrite_gap
+#print axioms LeanFzn.Compiler.array_int_minimum_rewrite_gap_closed
 #print axioms LeanFzn.Compiler.sigEnv_array_int_extreme
 #print axioms LeanFzn.Compiler.holds_array_int_minimum_of_minSlot
 #print axioms LeanFzn.Compiler.holds_array_int_maximum_of_maxSlot
@@ -2199,11 +2199,14 @@ recursor applications pull in `propext` only). -/
 /-! ### Upstream link layer (`LeanFzn.Specification.UpstreamLink.Arith`)
 
 The first W4.1 family equivalences: comparisons, arithmetic, array extrema
-and linear, `fullInterp n vs ↔ UpstreamHolds n (toVals vs)` (the extrema
-and linear families for all-integer arrays, the shape the compiled
+and linear, `fullInterp n vs ↔ UpstreamHolds n (toVals vs)` (the
+comparisons, arithmetic and the extrema are unconditional; the linear
+families are stated for all-integer arrays, the shape the compiled
 fragment admits). -/
 #print axioms LeanFzn.Specification.UpstreamLink.maxValue_intVals
 #print axioms LeanFzn.Specification.UpstreamLink.minValue_intVals
+#print axioms LeanFzn.Specification.UpstreamLink.maxValue_some_iff
+#print axioms LeanFzn.Specification.UpstreamLink.minValue_some_iff
 #print axioms LeanFzn.Specification.UpstreamLink.intVals_inj
 #print axioms LeanFzn.Specification.UpstreamLink.dotProduct_intVals
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_eq_iff

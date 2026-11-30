@@ -448,7 +448,9 @@ def maxValue : List Value → Option Int
   | [] => none
   | .int x :: xs => match maxValue xs with
     | some m => some (max x m)
-    | none => some x
+    | none => match xs with
+      | [] => some x
+      | _ :: _ => none
   | _ :: _ => none
 
 /-- Minimum of the integers in a value list; `none` if empty or any
@@ -457,7 +459,9 @@ def minValue : List Value → Option Int
   | [] => none
   | .int x :: xs => match minValue xs with
     | some m => some (min x m)
-    | none => some x
+    | none => match xs with
+      | [] => some x
+      | _ :: _ => none
   | _ :: _ => none
 
 /-- 1-based element access (FlatZinc arrays are 1-based): the `i`-th

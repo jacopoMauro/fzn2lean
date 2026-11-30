@@ -1476,9 +1476,12 @@ theorem propAbs_entitled
 /-! ## L3: the pair / two-element array shapes reduce to the slot forms
 
 `minPair`/`maxPair` over three SLOT operands imply the corresponding
-`minSlot`/`maxSlot` (NOT the two-element `minGen`/`maxGen`, whose
-`minValue` reading ignores a non-integer tail element) (a bang read `a[i]!` is an integer only when
-the slot is in range, since the default value is Boolean). -/
+`minSlot`/`maxSlot` (the two-element `minGen`/`maxGen` implication is
+not claimed here; since the fail-closed `minValue`/`maxValue` repair of
+30 November 2026 the two readings agree on non-integer elements, so
+that implication is expected to hold but is not needed) (a bang read
+`a[i]!` is an integer only when the slot is in range, since the default
+value is Boolean). -/
 
 theorem slotBang_int {a : List Value} {i : Nat} {p : Int}
     (h : a[i]! = .int p) : a[i]? = some (.int p) := by
