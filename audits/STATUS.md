@@ -4,11 +4,12 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: 30 November 2026, describing `main` with the follow-up to C4
-(reified linear length mismatch rejected by the reference, gate build covers
-`UpstreamLink`). The latest landings are C0–C2 (batch B1), C3.1, C3.2, C3r and
-C4 with its follow-up (batch B2), all **pending verification**. No upstream
-equivalence is *reviewed* yet: the checklist rows stay unticked.
+Last updated: 30 November 2026, describing `main` with the C4 follow-ups (the
+array Boolean families and the reified linear families fail closed on
+malformed arguments; the gate build covers `UpstreamLink`). The latest
+landings are C0–C2 (batch B1), C3.1, C3.2, C3r and C4 with its two follow-ups
+(batch B2), all **pending verification**. No upstream equivalence is
+*reviewed* yet: the checklist rows stay unticked.
 
 ## What is certified
 
@@ -98,7 +99,8 @@ change is **not** validated, and the tables above do not cover it.
 | `c29735e` (`C3.2: the Arith family equivalences`) | `LeanFzn/Specification/UpstreamLink/Arith.lean`: sixteen W4.1 equivalences (`fullInterp n vs ↔ UpstreamHolds n (toVals vs)`) for the comparisons, arithmetic, extrema and linear families (the latter two for all-integer arrays, recorded in the inventory `preconditions`); the review checklist names the theorems; `maxValue`/`minValue` mixed-tail docstring mismatch recorded above | V1 full gates on the final batch B2 revision; `#print axioms` verified locally (propext/Classical.choice/Quot.sound only) |
 | `bcf9ac6` (`C3r: fail-closed maxValue/minValue`) | maintainer Decision 1: `LeanFzn/Semantics/StdLib.lean`'s `maxValue`/`minValue` return `none` on any non-integer element (docstrings and the upstream decode already said so); `UpstreamLink/Arith.lean` gains `maxValue_some_iff`/`minValue_some_iff` and the two extrema equivalences become unconditional; `Compiler/Proofs/CompileAux2c.lean`'s audit theorem renamed to `array_int_minimum_rewrite_gap_closed` and negated (the badly-typed store satisfies neither reading now); three downstream docstrings updated; semantic-inventory rows re-reviewed (hash + line references + precondition text); maintainer Decision 2: `audits/run_gates.sh`'s executable row now also fails a test program that prints nothing or prints the `lean4export` stub | V1 full gates on the final batch B2 revision; the one-off full `lake build LeanFzn Tests leanfzn` was re-run here (739 jobs, no errors), `#print axioms` verified locally (propext/Quot.sound only), the inventory check is clean |
 | `ebae9c9` (`C4: the Boolean/clause/reified equivalences (W4.2)`) | `LeanFzn/Specification/UpstreamLink/Boolean.lean`: sixteen W4.2 equivalences (`fullInterp n vs ↔ UpstreamHolds n (toVals vs)`) — the six Boolean scalars and the four reified comparisons unconditionally, `array_bool_and`/`bool_clause`/`bool_clause_reif` for all-Boolean arrays, `int_lin_*_reif` for all-integer arrays of equal length; three kernel-checked divergence witnesses (`*_outside_shape`) for the excluded shapes; theorems registered in `certified_axioms.lean`; the review checklist names them; the inventory preconditions and `implementation.line` references refreshed | V1 full gates on the final batch B2 revision; `#print axioms` verified locally (propext/Classical.choice/Quot.sound only); the inventory check is clean |
-| `C4 follow-up: reject mismatched reified linear calls` | `Upstream.lean`: `int_lin_{eq,le,ne}_reif` require equal lengths; `UpstreamTest.lean` mismatch cases flipped; `UpstreamLink/Boolean.lean`: the three reified linear equivalences drop the length premise, the `int_lin_eq_reif` divergence witness is removed; `UpstreamLink.lean` imports `Boolean`; `audits/run_gates.sh` builds `LeanFzn.Specification.UpstreamLink`, which the axiom audit imports and nothing else built (at `ebae9c9` the gate on a clean checkout would fail there) | V1 full gates on this revision (batch B2); locally: targeted builds of the changed modules, `tests_upstream`, `#print axioms` on the changed theorems and an existence check of all registered `UpstreamLink` names |
+| `fb6f26f` (`C4 follow-up: reject mismatched reified linear calls`) | `Upstream.lean`: `int_lin_{eq,le,ne}_reif` require equal lengths; `UpstreamTest.lean` mismatch cases flipped; `UpstreamLink/Boolean.lean`: the three reified linear equivalences drop the length premise, the `int_lin_eq_reif` divergence witness is removed; `UpstreamLink.lean` imports `Boolean`; `audits/run_gates.sh` builds `LeanFzn.Specification.UpstreamLink`, which the axiom audit imports and nothing else built (at `ebae9c9` the gate on a clean checkout would fail there) | V1 full gates on this revision (batch B2); locally: targeted builds of the changed modules, `tests_upstream`, `#print axioms` on the changed theorems and an existence check of all registered `UpstreamLink` names |
+| `C4b: array Boolean families fail closed` | `StdLib.lean`: `array_bool_and/or/xor` and `bool_clause(_reif)` reject a non-Boolean element in both readings (`valuesAllBoolB`); `Compiler/Proofs`: the clause and `array_bool_and` links derive Boolean element reads from the signature check (`checkArg_bool_array_elem`, `bool_read_of_checkArg_elem_ext`, `valuesAllBoolB_slot_reads`), with no solver change; `UpstreamLink/Boolean.lean`: the three equivalences become unconditional and the two divergence witnesses are removed; twelve checker tests | V1 full gates on this revision (batch B2); locally: `lake build LeanFzn Tests leanfzn LeanFzn.Specification.UpstreamLink` (748 jobs), thirteen related test programs, the quick differential (411 agree, 0 disagree, 8 findings, 101 `upstream_shape`, 76 empty-edge, 13 uncovered), `#print axioms` on the changed theorems, the static audits |
 
 On the verification machine, from a clean checkout of the revision:
 
@@ -153,11 +155,10 @@ decompositions. Do not read it as an upstream-conformance claim.
   correspondence), `Arith` and `Boolean`, which prove
   `fullInterp n vs ↔ UpstreamHolds n (toVals vs)`.
   - Unconditional: the comparisons, the arithmetic families, the two array
-    extrema, the Boolean scalars and the reified comparisons.
+    extrema, the Boolean scalars, `array_bool_and`, `bool_clause`,
+    `bool_clause_reif` and the reified comparisons.
   - For all-integer arrays: the three linear and the three reified linear
     families (a statement choice, recorded in the inventory `preconditions`).
-  - For all-Boolean arrays: `array_bool_and`, `bool_clause`,
-    `bool_clause_reif`. This restriction is behavioural (see below).
 
   Axioms: `propext`/`Classical.choice`/`Quot.sound` only; registered in
   `audits/certified_axioms.lean`. The boundary rule for the link layer is
@@ -268,22 +269,18 @@ authoring machine after the repair (maintainer-authorised single rebuild):
 
 Two differences between the declared and the reference readings, both on
 arguments the compiler does not admit. The maintainer decided on 30 November
-2026 that both sides should reject them.
+2026 that both sides should reject them; both are repaired.
 
-1. **Open: Boolean folds ignore a non-Boolean element.** `stdInterp` folds with
+1. **Boolean folds ignored a non-Boolean element.** `stdInterp` folded with
    `Value.eqB`, so `array_bool_and [.array [.int 5], .bool false]` and
-   `bool_clause [.array [.int 5, .bool true], []]` are **true**, while the
-   reference decode `IsBools` rejects both
-   (`Boolean.array_bool_and_outside_shape`,
-   `Boolean.bool_clause_outside_shape`). Decided repair: the five array Boolean
-   families (`array_bool_and/or/xor`, `bool_clause(_reif)`) fail closed. It is
-   **not landed**. The local branch `wip-bool-fail-closed` changes
-   `StdLib.lean` and adds the tests, with only that module built; the compiler
-   proofs downstream still have to be repaired, which needs a rebuild of most of
-   the project.
-2. **Repaired: reified linear calls with a length mismatch.** The reference
-   used to reify the false sum, so `r = false` satisfied a malformed call that
-   the declared reading rejects. The reference now requires equal lengths.
+   `bool_clause [.array [.int 5, .bool true], []]` were true, while the
+   reference decode `IsBools` rejects both. The five array Boolean families
+   now require every element to be a Boolean, whatever the result flag says.
+   The checker makes one extra tag test per element; its cost has not been
+   measured.
+2. **Reified linear calls with a length mismatch.** The reference used to
+   reify the false sum, so `r = false` satisfied a malformed call that the
+   declared reading rejects. The reference now requires equal lengths.
    Evidence: the pinned Gecode 6.4.0 FlatZinc backend rejects mismatched
    `int_lin_{eq,le}`, `int_lin_{eq,le,ne}_reif` calls with an error. MiniZinc's
    MIP decomposition (`linear/redefs_lin_reifs.mzn`) sums over
@@ -291,12 +288,11 @@ arguments the compiler does not admit. The maintainer decided on 30 November
 
 ## Next steps
 
-1. Land the Boolean fail-closed repair (branch `wip-bool-fail-closed`).
-2. Continue W4 with the element/`all_different`/set families, then the
+1. Continue W4 with the element/`all_different`/set families, then the
    model-level theorems.
-3. Extend differential coverage, then W6 and W8.
-4. Run the heavy checks and the challenge-corpus comparison on the
+2. Extend differential coverage, then W6 and W8.
+3. Run the heavy checks and the challenge-corpus comparison on the
    verification machine; performance comes last.
-5. Keep the semantic inventory reviewed: a changed implementation, helper or
+4. Keep the semantic inventory reviewed: a changed implementation, helper or
    reference invalidates its hash, and the gate fails until the contract is
    re-reviewed.

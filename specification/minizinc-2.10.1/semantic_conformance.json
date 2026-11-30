@@ -23,7 +23,7 @@
     "LeanFzn/Semantics/Model.lean": "36bb43a65ba07eec9111d9d4a2b24463f0c174ea697d0f801f34d3983778c333",
     "LeanFzn/Semantics/Evaluation.lean": "d4688e489b56d3d5c5a4a99babfb5b825b402c12997195bde5a0bd9bfa64e615",
     "LeanFzn/Semantics/Globals.lean": "0984737774b2cec027d46c56a086753f3e26ee1d8216d690745407601d75720d",
-    "LeanFzn/Semantics/StdLib.lean": "32d2eb16d872197b208878f35083a670eea4f664c8a061b0c346b45f371e6f45",
+    "LeanFzn/Semantics/StdLib.lean": "4706bdf467f8a69f0c70144febff8f273a300e41b132d77d469858970836856c",
     "LeanFzn/Semantics/Globals/AllDiffCounting.lean": "f274d22d32ef834c25190255c124db5fd13d22270909ed57b315cf8cdf0f9c69",
     "LeanFzn/Semantics/Globals/Channeling.lean": "c84bb1301e4a8fc170a8a8babfc18cd87a5ab77428e288f81fb627377ab319ad",
     "LeanFzn/Semantics/Globals/Common.lean": "5896c5992b98b4f3a3bca4432e3a24fa714a3183b4ce27220bf1c6d0a92c071a",
@@ -1254,7 +1254,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1069,
+        "line": 1087,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -1289,7 +1289,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1073,
+        "line": 1091,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -1327,11 +1327,11 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1180,
+        "line": 1198,
         "definition": "stdInterp"
       },
       "preconditions": [
-        "The upstream equivalence (UpstreamLink.Boolean.fullInterp_array_bool_and_iff) is stated for all-Boolean array arguments (`∃ bs, xs = boolVals bs`), which this row's well-typedness precondition guarantees; outside that shape the declared `Value.eqB` fold ignores a non-Boolean element while the reference decode rejects it (UpstreamLink.Boolean.array_bool_and_outside_shape).",
+        "The array Boolean families fail closed: a non-Boolean element in either array makes the declared and the executable readings false, whatever the result flag says (StdLib.valuesAllBoolB). The upstream equivalence (UpstreamLink.Boolean.fullInterp_array_bool_and_iff) holds on every argument list.",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem."
       ],
@@ -1368,7 +1368,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1139,
+        "line": 1157,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -1406,10 +1406,11 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1188,
+        "line": 1207,
         "definition": "stdInterp"
       },
       "preconditions": [
+        "The array Boolean families fail closed: a non-Boolean element in either array makes the declared and the executable readings false, whatever the result flag says (StdLib.valuesAllBoolB).",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem."
       ],
@@ -1442,10 +1443,11 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1184,
+        "line": 1203,
         "definition": "stdInterp"
       },
       "preconditions": [
+        "The array Boolean families fail closed: a non-Boolean element in either array makes the declared and the executable readings false, whatever the result flag says (StdLib.valuesAllBoolB).",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem."
       ],
@@ -1551,7 +1553,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1127,
+        "line": 1145,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -1589,7 +1591,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1172,
+        "line": 1190,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -1628,7 +1630,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1176,
+        "line": 1194,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -1669,7 +1671,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1151,
+        "line": 1169,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -1709,7 +1711,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1143,
+        "line": 1161,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -1772,7 +1774,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1147,
+        "line": 1165,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -1881,7 +1883,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1131,
+        "line": 1149,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -1944,7 +1946,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1135,
+        "line": 1153,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -1984,7 +1986,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1158,
+        "line": 1176,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2047,7 +2049,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1165,
+        "line": 1183,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2085,7 +2087,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 928,
+        "line": 946,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2125,7 +2127,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 881,
+        "line": 897,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2163,11 +2165,11 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 914,
+        "line": 930,
         "definition": "stdInterp"
       },
       "preconditions": [
-        "The upstream equivalence (UpstreamLink.Boolean.fullInterp_bool_clause_iff) is stated for all-Boolean array arguments (`∃ bs, xs = boolVals bs`), which this row's well-typedness precondition guarantees; outside that shape the declared `Value.eqB` fold ignores a non-Boolean element while the reference decode rejects it (UpstreamLink.Boolean.bool_clause_outside_shape).",
+        "The array Boolean families fail closed: a non-Boolean element in either array makes the declared and the executable readings false, whatever the result flag says (StdLib.valuesAllBoolB). The upstream equivalence (UpstreamLink.Boolean.fullInterp_bool_clause_iff) holds on every argument list.",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem."
       ],
@@ -2204,11 +2206,11 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 920,
+        "line": 937,
         "definition": "stdInterp"
       },
       "preconditions": [
-        "The upstream equivalence (UpstreamLink.Boolean.fullInterp_bool_clause_reif_iff) is stated for all-Boolean array arguments (`∃ bs, xs = boolVals bs`), which this row's well-typedness precondition guarantees; outside that shape the declared `Value.eqB` fold ignores a non-Boolean element while the reference decode rejects it (UpstreamLink.Boolean.bool_clause_outside_shape).",
+        "The array Boolean families fail closed: a non-Boolean element in either array makes the declared and the executable readings false, whatever the result flag says (StdLib.valuesAllBoolB). The upstream equivalence (UpstreamLink.Boolean.fullInterp_bool_clause_reif_iff) holds on every argument list.",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem."
       ],
@@ -2243,7 +2245,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 873,
+        "line": 889,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2283,7 +2285,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 901,
+        "line": 917,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2321,7 +2323,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 893,
+        "line": 909,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2361,7 +2363,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 905,
+        "line": 921,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2401,7 +2403,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1119,
+        "line": 1137,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2444,7 +2446,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1123,
+        "line": 1141,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2485,7 +2487,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 897,
+        "line": 913,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2525,7 +2527,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 909,
+        "line": 925,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2563,7 +2565,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 877,
+        "line": 893,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2603,7 +2605,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 885,
+        "line": 901,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2643,7 +2645,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 889,
+        "line": 905,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -2679,7 +2681,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 981,
+        "line": 999,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10316,7 +10318,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 960,
+        "line": 978,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10356,7 +10358,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 944,
+        "line": 962,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10394,7 +10396,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 825,
+        "line": 841,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10434,7 +10436,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 849,
+        "line": 865,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10470,7 +10472,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 841,
+        "line": 857,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10507,7 +10509,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 865,
+        "line": 881,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10543,7 +10545,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 845,
+        "line": 861,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10580,7 +10582,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 869,
+        "line": 885,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10618,7 +10620,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 833,
+        "line": 849,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10658,7 +10660,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 857,
+        "line": 873,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10698,7 +10700,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1077,
+        "line": 1095,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10744,7 +10746,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1089,
+        "line": 1107,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10788,7 +10790,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1081,
+        "line": 1099,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10834,7 +10836,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1101,
+        "line": 1119,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10878,7 +10880,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1085,
+        "line": 1103,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10924,7 +10926,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1110,
+        "line": 1128,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -10966,7 +10968,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 837,
+        "line": 853,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11006,7 +11008,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 861,
+        "line": 877,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11046,7 +11048,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 956,
+        "line": 974,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11086,7 +11088,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 952,
+        "line": 970,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11123,7 +11125,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 936,
+        "line": 954,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11163,7 +11165,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 948,
+        "line": 966,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11201,7 +11203,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 829,
+        "line": 845,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11241,7 +11243,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 853,
+        "line": 869,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11281,7 +11283,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 932,
+        "line": 950,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11321,7 +11323,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 964,
+        "line": 982,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11361,7 +11363,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 968,
+        "line": 986,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11401,7 +11403,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 940,
+        "line": 958,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11485,7 +11487,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 985,
+        "line": 1003,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11525,7 +11527,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1059,
+        "line": 1077,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11563,7 +11565,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 989,
+        "line": 1007,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11603,7 +11605,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 993,
+        "line": 1011,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11641,7 +11643,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 972,
+        "line": 990,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11681,7 +11683,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 976,
+        "line": 994,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11721,7 +11723,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1054,
+        "line": 1072,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11759,7 +11761,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1009,
+        "line": 1027,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11799,7 +11801,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1013,
+        "line": 1031,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11837,7 +11839,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1019,
+        "line": 1037,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11877,7 +11879,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1023,
+        "line": 1041,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11915,7 +11917,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 999,
+        "line": 1017,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11955,7 +11957,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1003,
+        "line": 1021,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -11993,7 +11995,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1029,
+        "line": 1047,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -12033,7 +12035,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1033,
+        "line": 1051,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -12071,7 +12073,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1039,
+        "line": 1057,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -12111,7 +12113,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1043,
+        "line": 1061,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -12151,7 +12153,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1064,
+        "line": 1082,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -12191,7 +12193,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1049,
+        "line": 1067,
         "definition": "stdInterp"
       },
       "preconditions": [
@@ -12224,7 +12226,7 @@
       },
       "implementation": {
         "path": "LeanFzn/Semantics/StdLib.lean",
-        "line": 1192,
+        "line": 1212,
         "definition": "stdInterp"
       },
       "preconditions": [

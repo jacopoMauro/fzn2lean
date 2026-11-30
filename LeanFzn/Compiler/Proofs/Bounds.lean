@@ -188,8 +188,9 @@ theorem stdInterp_bool_clause_apply (args : List Value) :
     stdInterp (Ident.mk "bool_clause") args =
       match args with
       | [.array xs, .array ys] =>
-          ((xs.any (fun x => x.eqB (.bool true))) ||
-            (ys.any (fun y => y.eqB (.bool false)))) = true
+          (valuesAllBoolB xs && valuesAllBoolB ys) = true ∧
+            ((xs.any (fun x => x.eqB (.bool true))) ||
+              (ys.any (fun y => y.eqB (.bool false)))) = true
       | _ => False := rfl
 
 theorem stdInterp_int_eq_reif_apply (args : List Value) :

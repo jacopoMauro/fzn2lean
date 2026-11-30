@@ -723,7 +723,18 @@ theorem compile_sat_link_extracted {m : Model}
       exact List.mem_singleton.mp h1
     have hchk := checkArg_lin_reif_elem hfor hparameq hargs hxmem
     exact int_read_of_checkArg_slot hwf hslot hfor hchk hxi hmem
-  exact extractConstraint_holds_converse hnu halt hex hreads harr hsat
+  -- the array-element reads for the two Boolean array shapes
+  have hbarr : ∀ (elems : ArrayLiteral) (x : Ident) (i : Nat),
+      Expr.array elems ∈ c.args →
+      BasicExpr.ident x ∈ elems →
+      nameIndex (slots.map Prod.fst) x.name = some i →
+      (c.name.name = "bool_clause" ∨ c.name.name = "array_bool_and") →
+      ∃ p, a[i]! = Value.bool p := by
+    intro elems x i harg hxmem hxi hname
+    obtain ⟨params, hsig, hfor⟩ := hwf.constraintsChecked c hc
+    have hchk := checkArg_bool_array_elem hsig hfor hpred hname harg hxmem
+    exact bool_read_of_checkArg_slot hwf hslot hfor hchk hxi hmem
+  exact extractConstraint_holds_converse hnu halt hex hreads harr hbarr hsat
 
 
 
@@ -3899,6 +3910,34 @@ theorem int_read_of_checkArg_elem_ext {m : Model}
   subst hij
   exact int_read_of_checkArg_slot_ext hwf hslot hchecked hcheck hxj hmem
 
+/-- The bool twin of `int_read_of_checkArg_elem_ext`: an element
+    checked against the bool element type reads a Boolean at its model
+    slot. -/
+theorem bool_read_of_checkArg_elem_ext {m : Model}
+    {slots0 auxs : List (String × List Value)} {a : List Value}
+    {c : ConstraintItem} {params : List PredParamType} {x : Ident} {i : Nat}
+    (hvars : ∀ d ∈ m.variables, ∃ (ty : BasicVarType) (n : Ident)
+      (anns : List Annotation), d = .basic ty n anns none)
+    (hwf : WellFormed fullSig m)
+    (hslot : slotsChecked m = .ok slots0)
+    (hauxfresh : ∀ (n2 : Nat) (p : String × List Value),
+      auxs[n2]? = some p → p.1 ∉ auxTaken m slots0)
+    (hchecked : Forall2 (Expr.checkArg m.staticEnv) c.args params)
+    (hcheck :
+      (Expr.basic (.ident x)).checkArg m.staticEnv (.basic (.var (.par .bool))))
+    (hxi : nameIndex ((slots0 ++ auxs).map Prod.fst) x.name = some i)
+    (hmem : a ∈ allAssigns ((slots0 ++ auxs).map Prod.snd)) :
+    ∃ p, a[i]! = Value.bool p := by
+  obtain ⟨isVar, hstaticx⟩ := staticEnv_bool_of_checkArg hcheck
+  have hstatic : m.staticEnv x ≠ none := by rw [hstaticx]; simp
+  obtain ⟨j, hxj⟩ :=
+    nameIndex_model_of_ext hvars hslot hauxfresh hstatic hxi
+  have hextj : nameIndex ((slots0 ++ auxs).map Prod.fst) x.name = some j :=
+    nameIndex_ext_eq_model hxj
+  have hij : i = j := Option.some.inj (hxi.symm.trans hextj)
+  subst hij
+  exact bool_read_of_checkArg_slot_ext hwf hslot hchecked hcheck hxj hmem
+
 /-- The master int-reads lemma over the extended names: any int-signed
     argument of a well-formed constraint reads an integer. -/
 theorem int_read_of_checkArg_master_ext {m : Model}
@@ -4804,6 +4843,17 @@ theorem compile_sat_link_ext {m : Model}
       exact List.mem_singleton.mp h1
     have hchk := checkArg_lin_reif_elem hfor hparameq hargs hxmem
     exact int_read_of_checkArg_elem_ext hvars hwf hslot hauxfresh hfor hchk hxi hmem
+  -- the array-element reads for the two Boolean array shapes
+  have hbarr : ∀ (elems : ArrayLiteral) (x : Ident) (i : Nat),
+      Expr.array elems ∈ c.args →
+      BasicExpr.ident x ∈ elems →
+      nameIndex ((slots0 ++ auxs).map Prod.fst) x.name = some i →
+      (c.name.name = "bool_clause" ∨ c.name.name = "array_bool_and") →
+      ∃ p, a[i]! = Value.bool p := by
+    intro elems x i harg hxmem hxi hname
+    obtain ⟨params, hsig, hfor⟩ := hwf.constraintsChecked c hc
+    have hchk := checkArg_bool_array_elem hsig hfor hpred hname harg hxmem
+    exact bool_read_of_checkArg_elem_ext hvars hwf hslot hauxfresh hfor hchk hxi hmem
   cases hnone : extractConstraint ((slots0 ++ auxs).map Prod.fst) c with
   | some dc' =>
       have hcdc : dc = dc' := by
@@ -4811,7 +4861,7 @@ theorem compile_sat_link_ext {m : Model}
         simp only [hnone] at hcc
         exact (Except.ok.inj hcc).symm
       subst hcdc
-      exact extractConstraint_holds_converse hnu halt hnone hreads harr hsat
+      exact extractConstraint_holds_converse hnu halt hnone hreads harr hbarr hsat
   | none =>
       -- the fallback arm: the family linkers are generic over the
       -- slot list except the bool-reads chain (the ext derivation)

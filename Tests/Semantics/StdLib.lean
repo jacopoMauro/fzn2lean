@@ -114,6 +114,30 @@ private def dynamicCases : List (String × String × List Value × Bool) :=
       [.array [.bool false], .array [.bool false]], true)
   , ("bool_clause pos-neg-false", "bool_clause",
       [.array [.bool false], .array [.bool true]], false)
+  -- The array Boolean families fail closed on a non-Boolean element, in
+  -- either array and whatever the result flag says.
+  , ("array_bool_and non-Boolean", "array_bool_and",
+      [.array [.int 5], .bool false], false)
+  , ("array_bool_and mixed", "array_bool_and",
+      [.array [.bool false, .int 5], .bool false], false)
+  , ("array_bool_and empty", "array_bool_and", [.array [], .bool true], true)
+  , ("array_bool_or non-Boolean", "array_bool_or",
+      [.array [.int 5], .bool false], false)
+  , ("array_bool_or mixed", "array_bool_or",
+      [.array [.bool true, .int 5], .bool true], false)
+  , ("array_bool_or empty", "array_bool_or", [.array [], .bool false], true)
+  , ("array_bool_xor mixed", "array_bool_xor",
+      [.array [.bool true, .int 5]], false)
+  , ("bool_clause non-Boolean positive", "bool_clause",
+      [.array [.int 5, .bool true], .array []], false)
+  , ("bool_clause non-Boolean negative", "bool_clause",
+      [.array [.bool true], .array [.int 5]], false)
+  , ("bool_clause_reif non-Boolean false", "bool_clause_reif",
+      [.array [.int 5], .array [], .bool false], false)
+  , ("bool_clause_reif non-Boolean true", "bool_clause_reif",
+      [.array [.bool true], .array [.int 5], .bool true], false)
+  , ("bool_clause_reif empty", "bool_clause_reif",
+      [.array [], .array [], .bool false], true)
   , ("int_eq_reif true", "int_eq_reif", [.int 3, .int 3, .bool true], true)
   , ("int_eq_reif false", "int_eq_reif", [.int 3, .int 4, .bool true], false)
   , ("int_eq_reif negated", "int_eq_reif", [.int 3, .int 4, .bool false], true)

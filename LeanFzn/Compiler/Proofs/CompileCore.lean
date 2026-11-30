@@ -1194,6 +1194,21 @@ theorem mem_allAssigns_fits : ∀ (doms : List (List Value))
               exact ih a' ha' i2 v hv
 
 
+/-- The slot reads of a Boolean element array pass the checker's
+    all-Boolean test: each position comes from a source identifier, and
+    each such identifier reads a Boolean. -/
+theorem valuesAllBoolB_slot_reads {names : List String} {a : List Value}
+    {elems : ArrayLiteral} {is : List Nat}
+    (his : linIndices names elems = some is)
+    (hread : ∀ (x : Ident) (i : Nat), BasicExpr.ident x ∈ elems →
+      nameIndex names x.name = some i → ∃ p, a[i]! = Value.bool p) :
+    valuesAllBoolB (is.map (fun i => a[i]!)) = true := by
+  rw [valuesAllBoolB_iff_forall]
+  intro v hv
+  obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hv
+  obtain ⟨x, hx, hxi⟩ := linIndices_mem elems is his i hi
+  exact hread x i hx hxi
+
 /-- **THE CONSTRAINT CORRESPONDENCE (assignment → store), recorded
     shapes**: if `extractConstraint` produced `dc` from `c` (the 21
     recorded shapes) and `dc` is satisfied by the assignment — with
@@ -1222,11 +1237,18 @@ theorem extractConstraint_holds_converse {m : Model}
         c.name.name = "int_lin_le_reif" ∨
         c.name.name = "int_lin_ne_reif") →
       ∃ p, a[i]! = Value.int p)
+    (hbarr : ∀ (elems : ArrayLiteral) (x : Ident) (i : Nat),
+      Expr.array elems ∈ c.args →
+      BasicExpr.ident x ∈ elems →
+      nameIndex (slots.map Prod.fst) x.name = some i →
+      (c.name.name = "bool_clause" ∨ c.name.name = "array_bool_and") →
+      ∃ p, a[i]! = Value.bool p)
     (hsat : dc.SatisfiedBy a) :
     c.Holds fullInterp ((assemble m slots dcs).toStore a) := by
-  -- (the int-reads premises are NAME-CONDITIONED: the eq/ne slot
-  -- shapes consult `hreads`, and the reified linear shapes consult
-  -- `harr`; the linker derives both from the typing chain)
+  -- (the typed-reads premises are NAME-CONDITIONED: the eq/ne slot
+  -- shapes consult `hreads`, the reified linear shapes consult `harr`
+  -- and the Boolean array shapes consult `hbarr`; the linker derives
+  -- all three from the typing chain)
   rcases extractConstraint_inv hdc with
     ⟨x, y, i, j, hname, hargs, hxi, hyi, hdc'⟩ |
     ⟨x, k, i, hname, hargs, hxi, hdc'⟩ |
@@ -1607,8 +1629,19 @@ theorem extractConstraint_holds_converse {m : Model}
     · rw [hargs]
       exact eval_two_arrays (m := m) hnu halt hidx1 hidx2 hin1 hin2
     · rw [ident_eq_of_name hname, fullInterp_std (by decide)]
-      show (((ps.map (fun i => a[i]!)).any (fun x => x.eqB (.bool true))) ||
-        ((ns.map (fun j => a[j]!)).any (fun y => y.eqB (.bool false)))) = true
+      show (valuesAllBoolB (ps.map (fun i => a[i]!)) &&
+          valuesAllBoolB (ns.map (fun j => a[j]!))) = true ∧
+        (((ps.map (fun i => a[i]!)).any (fun x => x.eqB (.bool true))) ||
+          ((ns.map (fun j => a[j]!)).any (fun y => y.eqB (.bool false)))) = true
+      have hmem1 : Expr.array elems1 ∈ c.args := by
+        rw [hargs]; exact List.mem_cons_self
+      have hmem2 : Expr.array elems2 ∈ c.args := by
+        rw [hargs]; exact List.mem_cons_of_mem _ List.mem_cons_self
+      refine ⟨Bool.and_eq_true_iff.mpr
+        ⟨valuesAllBoolB_slot_reads hidx1 (fun x i hx hxi =>
+          hbarr elems1 x i hmem1 hx hxi (Or.inl hname)),
+         valuesAllBoolB_slot_reads hidx2 (fun x i hx hxi =>
+          hbarr elems2 x i hmem2 hx hxi (Or.inl hname))⟩, ?_⟩
       rw [Bool.or_eq_true]
       rcases hsat with hsat | hsat
       · exact Or.inl ((bang_any_eqB_iff_slotIsBoolB hin1).mpr hsat)
@@ -1629,9 +1662,14 @@ theorem extractConstraint_holds_converse {m : Model}
     · rw [ident_eq_of_name hname, fullInterp_std (by decide)]
       show (match [Value.array (is.map (fun i => a[i]!)), a[k]!] with
         | [Value.array xs, Value.bool r] =>
-            r = (xs.all fun x => x.eqB (Value.bool true))
+            valuesAllBoolB xs = true ∧
+              r = (xs.all fun x => x.eqB (Value.bool true))
         | _ => False)
       rw [hkb]
+      have hmem1 : Expr.array elems ∈ c.args := by
+        rw [hargs]; exact List.mem_cons_self
+      refine ⟨valuesAllBoolB_slot_reads his (fun x i hx hxi =>
+        hbarr elems x i hmem1 hx hxi (Or.inr hname)), ?_⟩
       show (is.all fun i => slotIsBoolB a i true)
           = ((is.map fun i => a[i]!).all fun x => x.eqB (Value.bool true))
       rw [List.all_map]
@@ -2891,6 +2929,49 @@ theorem checkArg_lin_reif_elem {m : Model} {c : ConstraintItem}
   rw [hparams] at hchecked
   rw [hargs] at hchecked
   exact hchecked.2.1.2 (.ident x) hxmem
+
+/-- The element check of a Boolean array argument of `bool_clause` or
+    `array_bool_and`: the signature makes every element identifier
+    `bool`-typed. -/
+theorem checkArg_bool_array_elem {m : Model} {c : ConstraintItem}
+    {params : List PredParamType}
+    (hsig : params ∈ m.sigEnv fullSig c.name)
+    (hchecked : Forall2 (Expr.checkArg m.staticEnv) c.args params)
+    (hpred : m.predicates = [])
+    (hname : c.name.name = "bool_clause" ∨ c.name.name = "array_bool_and")
+    {elems : ArrayLiteral} {x : Ident}
+    (harg : Expr.array elems ∈ c.args)
+    (hxmem : BasicExpr.ident x ∈ elems) :
+    (Expr.basic (.ident x)).checkArg m.staticEnv (.basic (.var (.par .bool))) := by
+  obtain ⟨pt, hptmem, hchk⟩ :=
+    forall2_mem (Expr.checkArg m.staticEnv) c.args params hchecked
+      (Expr.array elems) harg
+  have hsig' : params ∈ m.sigEnv fullSig (Ident.mk c.name.name) := hsig
+  have hpt : pt = .array .int (.var (.par .bool)) ∨
+      pt = .basic (.var (.par .bool)) := by
+    rcases hname with h | h
+    · rw [h] at hsig'
+      have hres : m.sigEnv fullSig (Ident.mk "bool_clause") =
+          [[.array .int (.var (.par .bool)),
+            .array .int (.var (.par .bool))]] := by
+        simp [Model.sigEnv, Model.declaredSigs, hpred, lookupIdent, fullSig,
+          globalsSig, stdSig]
+      rw [hres, List.mem_singleton] at hsig'
+      subst hsig'
+      simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hptmem
+      exact Or.inl hptmem
+    · rw [h] at hsig'
+      have hres : m.sigEnv fullSig (Ident.mk "array_bool_and") =
+          [[.array .int (.var (.par .bool)), .basic (.var (.par .bool))]] := by
+        simp [Model.sigEnv, Model.declaredSigs, hpred, lookupIdent, fullSig,
+          globalsSig, stdSig]
+      rw [hres, List.mem_singleton] at hsig'
+      subst hsig'
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hptmem
+      exact hptmem
+  rcases hpt with rfl | rfl
+  · exact hchk.2 (.ident x) hxmem
+  · exact False.elim hchk
 
 /-! ## The compile-list inversions (the whole-model assemblies' fuel) -/
 

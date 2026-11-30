@@ -1867,7 +1867,7 @@ theorem holds_bool_clause {store : Store} {c : ConstraintItem}
               [.array vs1, .array vs2] :=
             interp_of_hname hname hinterp
           rw [fullInterp_of_extracted_boolClause "bool_clause" rfl] at h1'
-          exact ⟨vs1, vs2, rfl, rfl, h1'⟩
+          exact ⟨vs1, vs2, rfl, rfl, h1'.2⟩
 
 /-- A slot list's bang-read `eqB` conjunction agrees with the
     option-read `slotIsBoolB` conjunction, at in-bounds slots (the
@@ -1907,10 +1907,12 @@ theorem holds_array_bool_and {store : Store} {c : ConstraintItem}
     interp_of_hname hname hinterp
   rw [fullInterp_of_extracted_boolArr "array_bool_and" (Or.inl rfl)] at h1
   have hmatch : (match [.array vs, vr] with
-    | [.array xs, .bool r] => r = (xs.all (fun x => x.eqB (.bool true)))
+    | [.array xs, .bool r] =>
+        valuesAllBoolB xs = true ∧
+          r = (xs.all (fun x => x.eqB (.bool true)))
     | _ => False) := h1
   cases vr with
-  | bool p => exact ⟨vs, .bool p, hvs, hsr, by simpa using hmatch⟩
+  | bool p => exact ⟨vs, .bool p, hvs, hsr, by simpa using hmatch.2⟩
   | int w => exact absurd hmatch (by simp)
   | setOfInt w => exact absurd hmatch (by simp)
   | array w => exact absurd hmatch (by simp)

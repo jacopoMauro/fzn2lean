@@ -7,8 +7,7 @@ Purpose: the second family block of W4: the Boolean scalars (`bool_eq`,
   reified comparisons and linear families (`int_eq_reif`, `int_ne_reif`,
   `int_le_reif`, `int_lt_reif`, `int_lin_eq_reif`, `int_lin_le_reif`,
   `int_lin_ne_reif`), each as
-  `fullInterp n vs ↔ UpstreamHolds n (toVals vs)` where the two readings
-  need the shapes the compiled fragment admits.
+  `fullInterp n vs ↔ UpstreamHolds n (toVals vs)`.
 Imports: `LeanFzn.Semantics.Globals` (for `fullInterp` and the helper
   twins), the reference library, and the `Pair` bridge.  The boundary rule
   allows exactly these.
@@ -17,25 +16,14 @@ DAG: Upstream.Upstream -> Pair -> this module -> (W4.3 Collections.lean and
 
 ## Shape restrictions
 
-The Boolean scalars and the reified comparisons (`int_eq_reif`, `int_ne_reif`,
-`int_le_reif`, `int_lt_reif`) take only scalar arguments, so both dispatches
-are `False` on every mis-shapen argument list and the equivalences hold
-unconditionally.
+The Boolean scalars, the reified comparisons (`int_eq_reif`, `int_ne_reif`,
+`int_le_reif`, `int_lt_reif`) and the Boolean array families
+(`array_bool_and`, `bool_clause`, `bool_clause_reif`) hold unconditionally:
+both dispatches are `False` on every mis-shapen argument list, and both
+reject a non-Boolean element of a Boolean array.
 
 The reified linear families are stated for **all-integer arrays**.  A length
 mismatch is rejected by both readings, so no length premise is needed.
-
-Two families are stated for shapes the compiled fragment admits because the two
-readings differ **outside** them (recorded in `audits/STATUS.md` as open; the
-checker definitions are unchanged here):
-
-* `array_bool_and` and `bool_clause`/`bool_clause_reif` are stated for
-  **all-Boolean arrays** (`∃ bs, xs = boolVals bs`).  The checker's reading
-  folds with `Value.eqB`, which ignores a non-Boolean element, while the
-  reference decode `IsBools` fails on it, so e.g.
-  `stdInterp "array_bool_and" [.array [.int 5], .bool false]` is `true`
-  (the element is not `.bool true`, so `all` answers `false` and the result
-  matches) while the reference reading is `False`.
 -/
 import LeanFzn.Semantics.Globals
 import LeanFzn.Specification.Upstream.Upstream
@@ -360,113 +348,159 @@ theorem fullInterp_int_lt_reif_iff (vs : List Value) :
 
 /-! ## The clause family and `array_bool_and`
 
-Stated for all-Boolean arrays: the checker's `Value.eqB` folds ignore a
-non-Boolean element while the reference decode rejects it (see the module
-docstring). -/
+The checker first requires every element to be a Boolean
+(`valuesAllBoolB`) and the reference decodes each array with `IsBools`;
+both reject any other element, so the equivalences hold unconditionally. -/
 
-/-- The reference decode of a Boolean encoding pins the Booleans. -/
-private theorem isBools_boolVals {bs : List Bool} {xs : List Bool}
-    (h : IsBools (toVals (boolVals bs)) xs) : xs = bs :=
-  IsBools.uniq h (isBools_toVals bs)
+/-- The checker's all-Boolean test holds exactly on a Boolean encoding. -/
+private theorem valuesAllBoolB_iff_boolVals (vs : List Value) :
+    valuesAllBoolB vs = true ↔ ∃ bs, vs = boolVals bs := by
+  rw [valuesAllBoolB_iff_forall]
+  induction vs with
+  | nil => exact ⟨fun _ => ⟨[], rfl⟩, fun _ _ h => absurd h (by simp)⟩
+  | cons v vs ih =>
+      rw [List.forall_mem_cons, ih]
+      constructor
+      · rintro ⟨⟨b, hb⟩, bs, hbs⟩
+        exact ⟨b :: bs, by rw [hb, hbs]; rfl⟩
+      · rintro ⟨bs, h⟩
+        cases bs with
+        | nil => simp [boolVals] at h
+        | cons c cs =>
+            simp only [boolVals, List.cons.injEq] at h
+            exact ⟨⟨c, h.1⟩, cs, h.2⟩
 
-/-- `array_bool_and` on an all-Boolean array: the checker's `all`-fold
-    agrees with the reference's `xs.all id`. -/
-theorem fullInterp_array_bool_and_iff (vs : List Value)
-    (hshape : ∃ bs r, vs = [Value.array (boolVals bs), Value.bool r]) :
-    fullInterp (Ident.mk "array_bool_and") vs ↔
-      UpstreamHolds "array_bool_and" (toVals vs) := by
-  obtain ⟨bs, r, rfl⟩ := hshape
-  rw [fullInterp_std ng_arr_bool_and]
-  show r = (boolVals bs).all (fun v => v.eqB (.bool true)) ↔
-    ∃ xs, IsBools (toVals (boolVals bs)) xs ∧ ArrayBoolAnd xs r
-  rw [boolVals_all]
+/-- The reference decode of a converted list pins it to a Boolean
+    encoding. -/
+private theorem valuesAllBoolB_of_isBools {vs : List Value} {bs : List Bool}
+    (h : IsBools (toVals vs) bs) : valuesAllBoolB vs = true :=
+  (valuesAllBoolB_iff_boolVals vs).mpr ⟨bs, isBools_toVals_iff.mp h⟩
+
+/-- `array_bool_and` on its matching shape. -/
+private theorem arrayBoolAnd_shape (xs : List Value) (r : Bool) :
+    (valuesAllBoolB xs = true ∧ r = xs.all (fun v => v.eqB (.bool true))) ↔
+      ∃ bs, IsBools (toVals xs) bs ∧ ArrayBoolAnd bs r := by
   constructor
-  · intro h
+  · rintro ⟨hall, h⟩
+    obtain ⟨bs, rfl⟩ := (valuesAllBoolB_iff_boolVals xs).mp hall
+    rw [boolVals_all] at h
     exact ⟨bs, isBools_toVals bs, h⟩
-  · rintro ⟨xs, hxs, h⟩
-    rw [isBools_boolVals hxs] at h
+  · rintro ⟨bs, hbs, h⟩
+    refine ⟨valuesAllBoolB_of_isBools hbs, ?_⟩
+    obtain rfl := isBools_toVals_iff.mp hbs
+    rw [boolVals_all]
     exact h
 
-/-- `bool_clause` on all-Boolean arrays: the checker's two `any`-folds
-    agree with the reference's disjunction of the positive and negated
-    literals. -/
-theorem fullInterp_bool_clause_iff (vs : List Value)
-    (hshape : ∃ xs ys, vs = [Value.array (boolVals xs), Value.array (boolVals ys)]) :
+/-- The checker's clause on two Boolean encodings is the reference's
+    disjunction of the positive and negated literals. -/
+private theorem boolVals_clause_iff (xs ys : List Bool) :
+    (((boolVals xs).any (fun v => v.eqB (.bool true))) ||
+      ((boolVals ys).any (fun v => v.eqB (.bool false)))) = true ↔
+    BoolClause xs ys := by
+  rw [boolVals_any_true, boolVals_any_false, Bool.or_eq_true_iff]
+  unfold BoolClause
+  exact or_congr List.any_eq_true (any_not_true ys)
+
+/-- `bool_clause` on its matching shape. -/
+private theorem boolClause_shape (xs ys : List Value) :
+    ((valuesAllBoolB xs && valuesAllBoolB ys) = true ∧
+      ((xs.any (fun v => v.eqB (.bool true))) ||
+        (ys.any (fun v => v.eqB (.bool false)))) = true) ↔
+      ∃ as_ bs_, IsBools (toVals xs) as_ ∧ IsBools (toVals ys) bs_ ∧
+        BoolClause as_ bs_ := by
+  constructor
+  · rintro ⟨hall, h⟩
+    obtain ⟨hx, hy⟩ := Bool.and_eq_true_iff.mp hall
+    obtain ⟨as_, rfl⟩ := (valuesAllBoolB_iff_boolVals xs).mp hx
+    obtain ⟨bs_, rfl⟩ := (valuesAllBoolB_iff_boolVals ys).mp hy
+    exact ⟨as_, bs_, isBools_toVals as_, isBools_toVals bs_,
+      (boolVals_clause_iff as_ bs_).mp h⟩
+  · rintro ⟨as_, bs_, has, hbs, h⟩
+    refine ⟨Bool.and_eq_true_iff.mpr
+      ⟨valuesAllBoolB_of_isBools has, valuesAllBoolB_of_isBools hbs⟩, ?_⟩
+    obtain rfl := isBools_toVals_iff.mp has
+    obtain rfl := isBools_toVals_iff.mp hbs
+    exact (boolVals_clause_iff as_ bs_).mpr h
+
+/-- `bool_clause_reif` on its matching shape. -/
+private theorem boolClauseReif_shape (xs ys : List Value) (r : Bool) :
+    ((valuesAllBoolB xs && valuesAllBoolB ys) = true ∧
+      ((r = true ∧ ((xs.any (fun v => v.eqB (.bool true))) ||
+          (ys.any (fun v => v.eqB (.bool false))))) ∨
+        (r = false ∧ ¬((xs.any (fun v => v.eqB (.bool true))) ||
+          (ys.any (fun v => v.eqB (.bool false))))))) ↔
+      ∃ as_ bs_, IsBools (toVals xs) as_ ∧ IsBools (toVals ys) bs_ ∧
+        BoolClauseReif as_ bs_ r := by
+  constructor
+  · rintro ⟨hall, h⟩
+    obtain ⟨hx, hy⟩ := Bool.and_eq_true_iff.mp hall
+    obtain ⟨as_, rfl⟩ := (valuesAllBoolB_iff_boolVals xs).mp hx
+    obtain ⟨bs_, rfl⟩ := (valuesAllBoolB_iff_boolVals ys).mp hy
+    refine ⟨as_, bs_, isBools_toVals as_, isBools_toVals bs_, ?_⟩
+    rw [boolVals_clause_iff] at h
+    exact h
+  · rintro ⟨as_, bs_, has, hbs, h⟩
+    refine ⟨Bool.and_eq_true_iff.mpr
+      ⟨valuesAllBoolB_of_isBools has, valuesAllBoolB_of_isBools hbs⟩, ?_⟩
+    obtain rfl := isBools_toVals_iff.mp has
+    obtain rfl := isBools_toVals_iff.mp hbs
+    rw [boolVals_clause_iff]
+    exact h
+
+/-- `array_bool_and`: the two dispatches agree on every argument list. -/
+theorem fullInterp_array_bool_and_iff (vs : List Value) :
+    fullInterp (Ident.mk "array_bool_and") vs ↔
+      UpstreamHolds "array_bool_and" (toVals vs) := by
+  rw [fullInterp_std ng_arr_bool_and]
+  cases vs with
+  | nil => rfl
+  | cons v1 vs1 =>
+    cases vs1 with
+    | nil => cases v1 <;> rfl
+    | cons v2 vs2 =>
+      cases vs2 with
+      | nil =>
+        cases v1 <;> cases v2 <;>
+          first | exact arrayBoolAnd_shape _ _ | rfl
+      | cons v3 rest => cases v1 <;> cases v2 <;> rfl
+
+/-- `bool_clause`: the two dispatches agree on every argument list. -/
+theorem fullInterp_bool_clause_iff (vs : List Value) :
     fullInterp (Ident.mk "bool_clause") vs ↔
       UpstreamHolds "bool_clause" (toVals vs) := by
-  obtain ⟨xs, ys, rfl⟩ := hshape
   rw [fullInterp_std ng_bool_clause]
-  show (((boolVals xs).any (fun v => v.eqB (.bool true))) ||
-      ((boolVals ys).any (fun v => v.eqB (.bool false)))) = true ↔
-    ∃ as_ bs_, IsBools (toVals (boolVals xs)) as_ ∧
-      IsBools (toVals (boolVals ys)) bs_ ∧ BoolClause as_ bs_
-  rw [boolVals_any_true, boolVals_any_false]
-  constructor
-  · intro h
-    refine ⟨xs, ys, isBools_toVals xs, isBools_toVals ys, ?_⟩
-    unfold BoolClause
-    rcases Bool.or_eq_true_iff.mp h with h | h
-    · exact Or.inl (List.any_eq_true.mp h)
-    · exact Or.inr ((any_not_true ys).mp h)
-  · rintro ⟨as_, bs_, has, hbs, h⟩
-    rw [isBools_boolVals has, isBools_boolVals hbs] at h
-    refine Bool.or_eq_true_iff.mpr ?_
-    rcases h with h | h
-    · exact Or.inl (List.any_eq_true.mpr h)
-    · exact Or.inr ((any_not_true ys).mpr h)
+  cases vs with
+  | nil => rfl
+  | cons v1 vs1 =>
+    cases vs1 with
+    | nil => cases v1 <;> rfl
+    | cons v2 vs2 =>
+      cases vs2 with
+      | nil =>
+        cases v1 <;> cases v2 <;>
+          first | exact boolClause_shape _ _ | rfl
+      | cons v3 rest => cases v1 <;> cases v2 <;> rfl
 
-/-- `bool_clause_reif` on all-Boolean arrays: the same two-folds clause,
-    reified. -/
-theorem fullInterp_bool_clause_reif_iff (vs : List Value)
-    (hshape : ∃ xs ys r,
-      vs = [Value.array (boolVals xs), Value.array (boolVals ys), Value.bool r]) :
+/-- `bool_clause_reif`: the two dispatches agree on every argument
+    list. -/
+theorem fullInterp_bool_clause_reif_iff (vs : List Value) :
     fullInterp (Ident.mk "bool_clause_reif") vs ↔
       UpstreamHolds "bool_clause_reif" (toVals vs) := by
-  obtain ⟨xs, ys, r, rfl⟩ := hshape
   rw [fullInterp_std ng_bool_clause_reif]
-  show ((r = true ∧ (((boolVals xs).any (fun v => v.eqB (.bool true))) ||
-          ((boolVals ys).any (fun v => v.eqB (.bool false))))) ∨
-        (r = false ∧ ¬(((boolVals xs).any (fun v => v.eqB (.bool true))) ||
-          ((boolVals ys).any (fun v => v.eqB (.bool false)))))) ↔
-    ∃ as_ bs_, IsBools (toVals (boolVals xs)) as_ ∧
-      IsBools (toVals (boolVals ys)) bs_ ∧ BoolClauseReif as_ bs_ r
-  rw [boolVals_any_true, boolVals_any_false]
-  constructor
-  · rintro (⟨hr, h⟩ | ⟨hr, h⟩)
-    · refine ⟨xs, ys, isBools_toVals xs, isBools_toVals ys, ?_⟩
-      rw [BoolClauseReif, Reifies]
-      refine Or.inl ⟨hr, ?_⟩
-      unfold BoolClause
-      rcases Bool.or_eq_true_iff.mp h with h | h
-      · exact Or.inl (List.any_eq_true.mp h)
-      · exact Or.inr ((any_not_true ys).mp h)
-    · refine ⟨xs, ys, isBools_toVals xs, isBools_toVals ys, ?_⟩
-      rw [BoolClauseReif, Reifies]
-      refine Or.inr ⟨hr, ?_⟩
-      intro hc
-      unfold BoolClause at hc
-      apply h
-      rcases hc with hc | hc
-      · exact Bool.or_eq_true_iff.mpr (Or.inl (List.any_eq_true.mpr hc))
-      · exact Bool.or_eq_true_iff.mpr (Or.inr ((any_not_true ys).mpr hc))
-  · rintro ⟨as_, bs_, has, hbs, h⟩
-    rw [isBools_boolVals has, isBools_boolVals hbs] at h
-    rw [BoolClauseReif, Reifies] at h
-    rcases h with ⟨hr, h⟩ | ⟨hr, h⟩
-    · left
-      unfold BoolClause at h
-      refine ⟨hr, Bool.or_eq_true_iff.mpr ?_⟩
-      rcases h with h | h
-      · exact Or.inl (List.any_eq_true.mpr h)
-      · exact Or.inr ((any_not_true ys).mpr h)
-    · right
-      refine ⟨hr, ?_⟩
-      intro hc
-      apply h
-      unfold BoolClause
-      rcases Bool.or_eq_true_iff.mp hc with h' | h'
-      · exact Or.inl (List.any_eq_true.mp h')
-      · exact Or.inr ((any_not_true ys).mp h')
+  cases vs with
+  | nil => rfl
+  | cons v1 vs1 =>
+    cases vs1 with
+    | nil => cases v1 <;> rfl
+    | cons v2 vs2 =>
+      cases vs2 with
+      | nil => cases v1 <;> cases v2 <;> rfl
+      | cons v3 vs3 =>
+        cases vs3 with
+        | nil =>
+          cases v1 <;> cases v2 <;> cases v3 <;>
+            first | exact boolClauseReif_shape _ _ _ | rfl
+        | cons v4 rest => cases v1 <;> cases v2 <;> cases v3 <;> rfl
 
 /-! ## Reified linear families
 
@@ -697,44 +731,5 @@ theorem fullInterp_int_lin_ne_reif_iff (vs : List Value)
     · refine Or.inr ⟨hr, Classical.byContradiction ?_⟩
       intro hne
       exact h ((intLinNe_iff hd).mpr hne)
-
-/-! ## Why the shape restrictions are needed
-
-The restrictions in the statements above are behavioural, not cosmetic: on the
-excluded shapes the declared and the reference readings differ.  The witnesses
-are kernel-checked, so a change to either definition shows up here (the same
-pattern as `LeanFzn.Compiler.array_int_minimum_rewrite_gap_closed`). -/
-
-/-- Outside the all-Boolean shape, `array_bool_and` diverges: the declared fold
-    ignores a non-Boolean element (so `r = false` is accepted), while the
-    reference decode rejects the list. -/
-theorem array_bool_and_outside_shape :
-    stdInterp (Ident.mk "array_bool_and") [.array [.int 5], .bool false] ∧
-      ¬ UpstreamHolds "array_bool_and"
-        [Val.array [Val.int 5], Val.bool false] := by
-  constructor
-  · show false = [Value.int 5].all (fun v : Value => v.eqB (.bool true))
-    decide
-  · show ¬ ∃ bs : List Bool, IsBools [Val.int 5] bs ∧ ArrayBoolAnd bs false
-    rintro ⟨bs, h, -⟩
-    cases h
-
-/-- Outside the all-Boolean shape, `bool_clause` diverges: a `true` literal in
-    a list that also holds a non-Boolean element satisfies the declared fold,
-    while the reference decode rejects the list. -/
-theorem bool_clause_outside_shape :
-    stdInterp (Ident.mk "bool_clause")
-        [.array [.int 5, .bool true], .array []] ∧
-      ¬ UpstreamHolds "bool_clause"
-        [Val.array [Val.int 5, Val.bool true], Val.array []] := by
-  constructor
-  · show (([Value.int 5, Value.bool true].any
-          (fun v : Value => v.eqB (.bool true))) ||
-        ([] : List Value).any (fun v : Value => v.eqB (.bool false))) = true
-    decide
-  · show ¬ ∃ as_ bs_ : List Bool, IsBools [Val.int 5, Val.bool true] as_ ∧
-        IsBools [] bs_ ∧ BoolClause as_ bs_
-    rintro ⟨as_, bs_, h, -⟩
-    cases h
 
 end LeanFzn.Specification.UpstreamLink

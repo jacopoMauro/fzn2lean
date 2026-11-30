@@ -336,10 +336,9 @@ bridges), and `Arith` proves the first W4.1 family equivalences over it
 (`fullInterp n vs ↔ UpstreamHolds n (toVals vs)` for the comparisons,
 arithmetic, extrema and linear families; only the linear ones keep an
 all-integer-array premise, a statement choice recorded in the inventory).
-`Boolean` adds the W4.2 block over the same bridge (the Boolean scalars and
-the reified comparisons unconditionally, the reified linear families for
-all-integer arrays, and the clause/array-Boolean families for all-Boolean
-arrays, with kernel-checked witnesses for the excluded shapes).
+`Boolean` adds the W4.2 block over the same bridge: the Boolean scalars, the
+clause and `array_bool_and` families and the reified comparisons
+unconditionally, and the reified linear families for all-integer arrays.
 The boundary rule allows this library to import the semantics and the
 reference library, and nothing else. Both libraries' theorems are
 registered in `audits/certified_axioms.lean`.

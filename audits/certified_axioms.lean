@@ -2228,11 +2228,9 @@ fragment admits). -/
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_ne_iff
 
 /- **W4.2 (Boolean, clause, reified).**  The Boolean scalars, the clause
-family and the reified comparisons and linear families;
-`fullInterp n vs ↔ UpstreamHolds n (toVals vs)` (the clause and array-Boolean
-families for all-Boolean arrays, the reified linear families for all-integer
-arrays of equal length), plus the kernel-checked witnesses showing why those
-restrictions are needed. -/
+family, `array_bool_and` and the reified comparisons and linear families;
+`fullInterp n vs ↔ UpstreamHolds n (toVals vs)`, unconditionally except that
+the reified linear families are stated for all-integer arrays. -/
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_bool_eq_iff
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_bool_not_iff
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_bool_and_iff
@@ -2249,5 +2247,3 @@ restrictions are needed. -/
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_eq_reif_iff
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_le_reif_iff
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_ne_reif_iff
-#print axioms LeanFzn.Specification.UpstreamLink.array_bool_and_outside_shape
-#print axioms LeanFzn.Specification.UpstreamLink.bool_clause_outside_shape

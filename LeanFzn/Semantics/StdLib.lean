@@ -499,6 +499,22 @@ theorem valuesGet1_bool_iff (i : Int) (xs : List Value) (e : Bool) :
     | setOfInt a => simp
     | array a => simp
 
+/-- Every element is a Boolean.  The array Boolean families
+    (`array_bool_and`, `array_bool_or`, `array_bool_xor`, `bool_clause`,
+    `bool_clause_reif`) fail closed on any other element, in either array and
+    whatever the result flag says.  One tag test per element, no allocation. -/
+def valuesAllBoolB (xs : List Value) : Bool :=
+  xs.all (fun x => match x with
+    | .bool _ => true
+    | _ => false)
+
+/-- `valuesAllBoolB` holds exactly when every element is a Boolean. -/
+theorem valuesAllBoolB_iff_forall (xs : List Value) :
+    valuesAllBoolB xs = true ↔ ∀ x ∈ xs, ∃ b, x = .bool b := by
+  rw [valuesAllBoolB, List.all_eq_true]
+  refine forall_congr' (fun x => imp_congr_right (fun _ => ?_))
+  cases x <;> simp
+
 /-- Odd number of `true`s among the Boolean values: the `Xor` of the
     list (`array_bool_xor`). -/
 def valuesXorB (xs : List Value) : Bool :=
@@ -914,16 +930,18 @@ def stdInterp : PredicateInterpretation := fun x =>
   | "bool_clause" => fun args =>
     match args with
     | [.array xs, .array ys] =>
-        ((xs.any (fun x => x.eqB (.bool true))) ||
-          (ys.any (fun y => y.eqB (.bool false)))) = true
+        (valuesAllBoolB xs && valuesAllBoolB ys) = true ∧
+          ((xs.any (fun x => x.eqB (.bool true))) ||
+            (ys.any (fun y => y.eqB (.bool false)))) = true
     | _ => False
   | "bool_clause_reif" => fun args =>
     match args with
     | [.array xs, .array ys, .bool r] =>
-        (r = true ∧ ((xs.any (fun x => x.eqB (.bool true))) ||
-          (ys.any (fun y => y.eqB (.bool false))))) ∨
-          (r = false ∧ ¬((xs.any (fun x => x.eqB (.bool true))) ||
-            (ys.any (fun y => y.eqB (.bool false)))))
+        (valuesAllBoolB xs && valuesAllBoolB ys) = true ∧
+          ((r = true ∧ ((xs.any (fun x => x.eqB (.bool true))) ||
+            (ys.any (fun y => y.eqB (.bool false))))) ∨
+            (r = false ∧ ¬((xs.any (fun x => x.eqB (.bool true))) ||
+              (ys.any (fun y => y.eqB (.bool false))))))
     | _ => False
   | "bool2int" => fun args =>
     match args with
@@ -1179,15 +1197,17 @@ def stdInterp : PredicateInterpretation := fun x =>
     | _ => False
   | "array_bool_and" => fun args =>
     match args with
-    | [.array xs, .bool r] => r = (xs.all (fun x => x.eqB (.bool true)))
+    | [.array xs, .bool r] =>
+        valuesAllBoolB xs = true ∧ r = (xs.all (fun x => x.eqB (.bool true)))
     | _ => False
   | "array_bool_xor" => fun args =>
     match args with
-    | [.array xs] => valuesXorB xs
+    | [.array xs] => valuesAllBoolB xs = true ∧ valuesXorB xs = true
     | _ => False
   | "array_bool_or" => fun args =>
     match args with
-    | [.array xs, .bool r] => r = (xs.any (fun x => x.eqB (.bool true)))
+    | [.array xs, .bool r] =>
+        valuesAllBoolB xs = true ∧ r = (xs.any (fun x => x.eqB (.bool true)))
     | _ => False
   | "true" => fun args =>
     match args with
@@ -1317,16 +1337,18 @@ def stdInterpB : Ident → List Value → Bool := fun x =>
   | "bool_clause" => fun args =>
     match args with
     | [.array xs, .array ys] =>
-        (xs.any (fun x => x.eqB (.bool true))) ||
-          (ys.any (fun y => y.eqB (.bool false)))
+        (valuesAllBoolB xs && valuesAllBoolB ys) &&
+          ((xs.any (fun x => x.eqB (.bool true))) ||
+            (ys.any (fun y => y.eqB (.bool false))))
     | _ => false
   | "bool_clause_reif" => fun args =>
     match args with
     | [.array xs, .array ys, .bool r] =>
-        decide ((r = true ∧ ((xs.any (fun x => x.eqB (.bool true))) ||
-          (ys.any (fun y => y.eqB (.bool false))))) ∨
-          (r = false ∧ ¬((xs.any (fun x => x.eqB (.bool true))) ||
-            (ys.any (fun y => y.eqB (.bool false))))))
+        (valuesAllBoolB xs && valuesAllBoolB ys) &&
+          decide ((r = true ∧ ((xs.any (fun x => x.eqB (.bool true))) ||
+            (ys.any (fun y => y.eqB (.bool false))))) ∨
+            (r = false ∧ ¬((xs.any (fun x => x.eqB (.bool true))) ||
+              (ys.any (fun y => y.eqB (.bool false))))))
     | _ => false
   | "bool2int" => fun args =>
     match args with
@@ -1492,15 +1514,17 @@ def stdInterpB : Ident → List Value → Bool := fun x =>
     | _ => false
   | "array_bool_and" => fun args =>
     match args with
-    | [.array xs, .bool r] => r == (xs.all (fun x => x.eqB (.bool true)))
+    | [.array xs, .bool r] =>
+        valuesAllBoolB xs && (r == (xs.all (fun x => x.eqB (.bool true))))
     | _ => false
   | "array_bool_xor" => fun args =>
     match args with
-    | [.array xs] => valuesXorB xs
+    | [.array xs] => valuesAllBoolB xs && valuesXorB xs
     | _ => false
   | "array_bool_or" => fun args =>
     match args with
-    | [.array xs, .bool r] => r == (xs.any (fun x => x.eqB (.bool true)))
+    | [.array xs, .bool r] =>
+        valuesAllBoolB xs && (r == (xs.any (fun x => x.eqB (.bool true))))
     | _ => false
   | "true" => fun args =>
     match args with
@@ -2289,13 +2313,14 @@ theorem builtin_bool_lt_reif_iff (args : List Value) :
 theorem builtin_bool_clause_iff (args : List Value) :
     stdInterpB (Ident.mk "bool_clause") args = true ↔
       stdInterp (Ident.mk "bool_clause") args :=
-  agreeAA (fun _ _ => Iff.rfl) args
+  agreeAA (fun _ _ => Bool.and_eq_true_iff) args
 
 /-- `bool_clause_reif` agreement. -/
 theorem builtin_bool_clause_reif_iff (args : List Value) :
     stdInterpB (Ident.mk "bool_clause_reif") args = true ↔
       stdInterp (Ident.mk "bool_clause_reif") args :=
-  agreeAAB (fun _ _ _ => decide_eq_true_iff) args
+  agreeAAB (fun _ _ _ =>
+    Bool.and_eq_true_iff.trans (and_congr Iff.rfl decide_eq_true_iff)) args
 
 /-- `bool2int` agreement. -/
 theorem builtin_bool2int_iff (args : List Value) :
@@ -2539,19 +2564,21 @@ theorem builtin_array_int_minimum_iff (args : List Value) :
 theorem builtin_array_bool_and_iff (args : List Value) :
     stdInterpB (Ident.mk "array_bool_and") args = true ↔
       stdInterp (Ident.mk "array_bool_and") args :=
-  agreeAB (fun _ _ => beq_iff_eq) args
+  agreeAB (fun _ _ =>
+    Bool.and_eq_true_iff.trans (and_congr Iff.rfl beq_iff_eq)) args
 
 /-- `array_bool_xor` agreement. -/
 theorem builtin_array_bool_xor_iff (args : List Value) :
     stdInterpB (Ident.mk "array_bool_xor") args = true ↔
       stdInterp (Ident.mk "array_bool_xor") args :=
-  agreeA (fun _ => Iff.rfl) args
+  agreeA (fun _ => Bool.and_eq_true_iff) args
 
 /-- `array_bool_or` (deprecated) agreement. -/
 theorem builtin_array_bool_or_iff (args : List Value) :
     stdInterpB (Ident.mk "array_bool_or") args = true ↔
       stdInterp (Ident.mk "array_bool_or") args :=
-  agreeAB (fun _ _ => beq_iff_eq) args
+  agreeAB (fun _ _ =>
+    Bool.and_eq_true_iff.trans (and_congr Iff.rfl beq_iff_eq)) args
 
 /-- `true` agreement. -/
 theorem builtin_true_iff (args : List Value) :

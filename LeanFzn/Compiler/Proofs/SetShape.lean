@@ -2051,12 +2051,14 @@ theorem holds_bool_clause_shape {s : Store} {pos neg : List String}
   · exact Or.inl (exists_true_of_mapM_any hvs hany)
   · exact Or.inr (exists_false_of_mapM_any hws hany)
 
-/-- A clause over identifier lists holds when a true positive or a false
-    negative exists. -/
+/-- A clause over identifier lists with Boolean values holds when a true
+    positive or a false negative exists. -/
 theorem holds_bool_clause_shape_of {s : Store} {pos neg : List String}
     {fpos fneg : String → Value}
     (hpv : ∀ x ∈ pos, s (Ident.mk x) = some (fpos x))
     (hnv : ∀ y ∈ neg, s (Ident.mk y) = some (fneg y))
+    (hpb : ∀ x ∈ pos, ∃ b, fpos x = .bool b)
+    (hnb : ∀ y ∈ neg, ∃ b, fneg y = .bool b)
     (hany : (((pos.map fpos).any (fun v => v.eqB (.bool true))) ||
       ((neg.map fneg).any (fun v => v.eqB (.bool false)))) = true) :
     (shapeConstraint "bool_clause"
@@ -2070,7 +2072,16 @@ theorem holds_bool_clause_shape_of {s : Store} {pos neg : List String}
   · show fullInterp (Ident.mk "bool_clause")
       [.array (pos.map fpos), .array (neg.map fneg)]
     rw [fullInterp_bool_clause, stdInterp_bool_clause_apply]
-    exact hany
+    have hall : ∀ (names : List String) (f : String → Value),
+        (∀ x ∈ names, ∃ b, f x = .bool b) →
+        valuesAllBoolB (names.map f) = true := by
+      intro names f hf
+      rw [valuesAllBoolB_iff_forall]
+      intro v hv
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hv
+      exact hf x hx
+    exact ⟨Bool.and_eq_true_iff.mpr ⟨hall pos fpos hpb, hall neg fneg hnb⟩,
+      hany⟩
 
 /-- The realised cache entry of `freshAux` is present in the new cache. -/
 theorem ShapeState.freshAux_get? {taken : List String} {st : ShapeState}
@@ -2435,6 +2446,7 @@ theorem holds_bool_clause_shape_bool {s : Store} {pos neg : List String}
       [.array (pos.map shapeName), .array (neg.map shapeName)]).Holds fullInterp s := by
   apply holds_bool_clause_shape_of
     (fpos := fun x => .bool (bp x)) (fneg := fun y => .bool (bn y)) hp hn
+    (fun x _ => ⟨bp x, rfl⟩) (fun y _ => ⟨bn y, rfl⟩)
   rw [bool_or_eq_true_iff]
   rcases h with ⟨x, hx, hb⟩ | ⟨y, hy, hb⟩
   · left
