@@ -10751,7 +10751,7 @@
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem.",
         "Index sets are normalized to 1..n; offset or non-contiguous declared index sets are outside this row's fragment.",
-        "The upstream equivalence (UpstreamLink.Boolean.fullInterp_int_lin_eq_reif_iff) is stated for all-integer coefficient and variable arrays of EQUAL length (`∀ is js, is.length = js.length`): on a length mismatch the declared reading is `False` even for `r = false`, while the reference reifies the false sum relation, which `r = false` satisfies (UpstreamLink.Boolean.int_lin_eq_reif_outside_shape)."
+        "The upstream equivalence (UpstreamLink.Boolean.fullInterp_int_lin_eq_reif_iff) is stated for all-integer coefficient and variable arrays of any lengths: a length mismatch is rejected by both the declared and the reference reading, whatever the result flag."
       ],
       "findings": [
         "SC-04"
@@ -10841,7 +10841,7 @@
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem.",
         "Index sets are normalized to 1..n; offset or non-contiguous declared index sets are outside this row's fragment.",
-        "The upstream equivalence (UpstreamLink.Boolean.fullInterp_int_lin_le_reif_iff) is stated for all-integer coefficient and variable arrays of EQUAL length (`∀ is js, is.length = js.length`): on a length mismatch the declared reading is `False` even for `r = false`, while the reference reifies the false sum relation, which `r = false` satisfies (UpstreamLink.Boolean.int_lin_eq_reif_outside_shape)."
+        "The upstream equivalence (UpstreamLink.Boolean.fullInterp_int_lin_le_reif_iff) is stated for all-integer coefficient and variable arrays of any lengths: a length mismatch is rejected by both the declared and the reference reading, whatever the result flag."
       ],
       "findings": [
         "SC-04"
@@ -10931,7 +10931,7 @@
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem.",
         "Index sets are normalized to 1..n; offset or non-contiguous declared index sets are outside this row's fragment.",
-        "The upstream equivalence (UpstreamLink.Boolean.fullInterp_int_lin_ne_reif_iff) is stated for all-integer coefficient and variable arrays of EQUAL length (`∀ is js, is.length = js.length`): on a length mismatch the declared reading is `False` even for `r = false`, while the reference reifies the false sum relation, which `r = false` satisfies (UpstreamLink.Boolean.int_lin_eq_reif_outside_shape)."
+        "The upstream equivalence (UpstreamLink.Boolean.fullInterp_int_lin_ne_reif_iff) is stated for all-integer coefficient and variable arrays of any lengths: a length mismatch is rejected by both the declared and the reference reading, whatever the result flag."
       ],
       "findings": [
         "SC-04"

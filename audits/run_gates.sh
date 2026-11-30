@@ -100,7 +100,9 @@ else
 fi
 
 # ---------------------------------------------------------------- 1. build
-if lake build LeanFzn Tests leanfzn >"$LOG/build.log" 2>&1; then
+# `UpstreamLink` is imported by no library, test or executable, only by the
+# axiom audit (which does not build), so it is listed here explicitly.
+if lake build LeanFzn Tests leanfzn LeanFzn.Specification.UpstreamLink >"$LOG/build.log" 2>&1; then
   built=$(grep -c '^✔' "$LOG/build.log" 2>/dev/null || true)
   summary "build: PASS (${built:-0} fresh targets)"
 else

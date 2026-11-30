@@ -2251,4 +2251,3 @@ restrictions are needed. -/
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_ne_reif_iff
 #print axioms LeanFzn.Specification.UpstreamLink.array_bool_and_outside_shape
 #print axioms LeanFzn.Specification.UpstreamLink.bool_clause_outside_shape
-#print axioms LeanFzn.Specification.UpstreamLink.int_lin_eq_reif_outside_shape

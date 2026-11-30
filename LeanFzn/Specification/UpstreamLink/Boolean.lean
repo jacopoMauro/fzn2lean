@@ -22,9 +22,12 @@ The Boolean scalars and the reified comparisons (`int_eq_reif`, `int_ne_reif`,
 are `False` on every mis-shapen argument list and the equivalences hold
 unconditionally.
 
-Three families are stated for shapes the compiled fragment admits because
-the two readings differ **outside** them (the divergence is reported to the
-maintainer; the helper definitions were not changed):
+The reified linear families are stated for **all-integer arrays**.  A length
+mismatch is rejected by both readings, so no length premise is needed.
+
+Two families are stated for shapes the compiled fragment admits because the two
+readings differ **outside** them (recorded in `audits/STATUS.md` as open; the
+checker definitions are unchanged here):
 
 * `array_bool_and` and `bool_clause`/`bool_clause_reif` are stated for
   **all-Boolean arrays** (`∃ bs, xs = boolVals bs`).  The checker's reading
@@ -33,13 +36,6 @@ maintainer; the helper definitions were not changed):
   `stdInterp "array_bool_and" [.array [.int 5], .bool false]` is `true`
   (the element is not `.bool true`, so `all` answers `false` and the result
   matches) while the reference reading is `False`.
-* `int_lin_*_reif` are stated for **all-integer arrays of equal length**.
-  `dotProduct` is `none` on a length mismatch and the declared reading then
-  is `False` *including* the `r = false` branch, whereas the reference
-  reifies the (false) sum relation, so `r = false` satisfies it: e.g.
-  `stdInterp "int_lin_eq_reif"
-   [.array [.int 1], .array [.int 2, .int 3], .int 0, .bool false]` is
-  `False` while the reference reading is `True`.
 -/
 import LeanFzn.Semantics.Globals
 import LeanFzn.Specification.Upstream.Upstream
@@ -507,6 +503,24 @@ private theorem intLinLe_iff {as_ xs : List Int} {d y : Int}
     exact hle
   · intro h; exact ⟨d, hd, h⟩
 
+/-- The reference sum is undefined on a length mismatch. -/
+private theorem dot_eq_none_of_length_ne {as_ xs : List Int}
+    (h : as_.length ≠ xs.length) : dot as_ xs = none := by
+  induction as_ generalizing xs with
+  | nil =>
+      cases xs with
+      | nil => exact absurd rfl h
+      | cons _ _ => rfl
+  | cons a as_ ih =>
+      cases xs with
+      | nil => rfl
+      | cons x xs =>
+          have h' : as_.length ≠ xs.length := fun e => h (by simp [e])
+          show (match dot as_ xs with
+                | some r => some (a * x + r)
+                | none => none) = none
+          rw [ih h']
+
 /-- On an equal-length pair the reference's `IntLinNe` is the checker's
     decoded comparison. -/
 private theorem intLinNe_iff {as_ xs : List Int} {d y : Int}
@@ -520,17 +534,33 @@ private theorem intLinNe_iff {as_ xs : List Int} {d y : Int}
     exact hne
   · intro h; exact ⟨d, hd, h⟩
 
-/-- `int_lin_eq_reif` on all-integer arrays of equal length: the checker's
+/-- `int_lin_eq_reif` on all-integer arrays: the checker's
     `dotProduct` and the reference's `dot` agree, and both reify the same
     equation. -/
 theorem fullInterp_int_lin_eq_reif_iff (vs : List Value)
     (hshape : ∃ is js b r, vs = [Value.array (intVals is),
                                  Value.array (intVals js), Value.int b,
-                                 Value.bool r] ∧ is.length = js.length) :
+                                 Value.bool r]) :
     fullInterp (Ident.mk "int_lin_eq_reif") vs ↔
       UpstreamHolds "int_lin_eq_reif" (toVals vs) := by
-  obtain ⟨is, js, b, r, rfl, hlen⟩ := hshape
+  obtain ⟨is, js, b, r, rfl⟩ := hshape
   rw [fullInterp_std ng_lin_eq_reif]
+  by_cases hlen : is.length = js.length
+  case neg =>
+    -- Both readings reject a length mismatch, whatever `r` is.
+    have hnone : dotProduct (intVals is) (intVals js) = none := by
+      rw [dotProduct_intVals]; exact dot_eq_none_of_length_ne hlen
+    constructor
+    · intro h
+      change (match dotProduct (intVals is) (intVals js) with
+        | some d => _
+        | none => False) at h
+      rw [hnone] at h
+      exact h.elim
+    · rintro ⟨as_, xs_, has, hxs, h, -⟩
+      rw [IsInts.uniq has (isInts_toVals is),
+        IsInts.uniq hxs (isInts_toVals js)] at h
+      exact absurd h hlen
   obtain ⟨d, hd⟩ := dotProduct_intVals_some hlen
   rw [dotProduct_intVals] at hd
   show (match dotProduct (intVals is) (intVals js) with
@@ -543,28 +573,47 @@ theorem fullInterp_int_lin_eq_reif_iff (vs : List Value)
   · rintro (⟨hr, h⟩ | ⟨hr, h⟩)
     · refine ⟨is, js, isInts_toVals is, isInts_toVals js, ?_⟩
       rw [IntLinEqReif, Reifies]
+      refine ⟨hlen, ?_⟩
       exact Or.inl ⟨hr, (intLinEq_iff hd).mpr h⟩
     · refine ⟨is, js, isInts_toVals is, isInts_toVals js, ?_⟩
       rw [IntLinEqReif, Reifies]
+      refine ⟨hlen, ?_⟩
       exact Or.inr ⟨hr, fun h' => h ((intLinEq_iff hd).mp h')⟩
   · rintro ⟨as_, xs_, has, hxs, h⟩
     rw [IsInts.uniq has (isInts_toVals is),
       IsInts.uniq hxs (isInts_toVals js)] at h
     rw [IntLinEqReif, Reifies] at h
+    replace h := h.2
     rcases h with ⟨hr, h⟩ | ⟨hr, h⟩
     · exact Or.inl ⟨hr, (intLinEq_iff hd).mp h⟩
     · exact Or.inr ⟨hr, fun hdb => h ((intLinEq_iff hd).mpr hdb)⟩
 
-/-- `int_lin_le_reif` on all-integer arrays of equal length: the same
+/-- `int_lin_le_reif` on all-integer arrays: the same
     `dotProduct`/`dot` agreement with the inequality reified. -/
 theorem fullInterp_int_lin_le_reif_iff (vs : List Value)
     (hshape : ∃ is js b r, vs = [Value.array (intVals is),
                                  Value.array (intVals js), Value.int b,
-                                 Value.bool r] ∧ is.length = js.length) :
+                                 Value.bool r]) :
     fullInterp (Ident.mk "int_lin_le_reif") vs ↔
       UpstreamHolds "int_lin_le_reif" (toVals vs) := by
-  obtain ⟨is, js, b, r, rfl, hlen⟩ := hshape
+  obtain ⟨is, js, b, r, rfl⟩ := hshape
   rw [fullInterp_std ng_lin_le_reif]
+  by_cases hlen : is.length = js.length
+  case neg =>
+    -- Both readings reject a length mismatch, whatever `r` is.
+    have hnone : dotProduct (intVals is) (intVals js) = none := by
+      rw [dotProduct_intVals]; exact dot_eq_none_of_length_ne hlen
+    constructor
+    · intro h
+      change (match dotProduct (intVals is) (intVals js) with
+        | some d => _
+        | none => False) at h
+      rw [hnone] at h
+      exact h.elim
+    · rintro ⟨as_, xs_, has, hxs, h, -⟩
+      rw [IsInts.uniq has (isInts_toVals is),
+        IsInts.uniq hxs (isInts_toVals js)] at h
+      exact absurd h hlen
   obtain ⟨d, hd⟩ := dotProduct_intVals_some hlen
   rw [dotProduct_intVals] at hd
   show (match dotProduct (intVals is) (intVals js) with
@@ -577,28 +626,47 @@ theorem fullInterp_int_lin_le_reif_iff (vs : List Value)
   · rintro (⟨hr, h⟩ | ⟨hr, h⟩)
     · refine ⟨is, js, isInts_toVals is, isInts_toVals js, ?_⟩
       rw [IntLinLeReif, Reifies]
+      refine ⟨hlen, ?_⟩
       exact Or.inl ⟨hr, (intLinLe_iff hd).mpr h⟩
     · refine ⟨is, js, isInts_toVals is, isInts_toVals js, ?_⟩
       rw [IntLinLeReif, Reifies]
+      refine ⟨hlen, ?_⟩
       exact Or.inr ⟨hr, fun h' => h ((intLinLe_iff hd).mp h')⟩
   · rintro ⟨as_, xs_, has, hxs, h⟩
     rw [IsInts.uniq has (isInts_toVals is),
       IsInts.uniq hxs (isInts_toVals js)] at h
     rw [IntLinLeReif, Reifies] at h
+    replace h := h.2
     rcases h with ⟨hr, h⟩ | ⟨hr, h⟩
     · exact Or.inl ⟨hr, (intLinLe_iff hd).mp h⟩
     · exact Or.inr ⟨hr, fun hdb => h ((intLinLe_iff hd).mpr hdb)⟩
 
-/-- `int_lin_ne_reif` on all-integer arrays of equal length: the same
+/-- `int_lin_ne_reif` on all-integer arrays: the same
     `dotProduct`/`dot` agreement with the disequation reified. -/
 theorem fullInterp_int_lin_ne_reif_iff (vs : List Value)
     (hshape : ∃ is js b r, vs = [Value.array (intVals is),
                                  Value.array (intVals js), Value.int b,
-                                 Value.bool r] ∧ is.length = js.length) :
+                                 Value.bool r]) :
     fullInterp (Ident.mk "int_lin_ne_reif") vs ↔
       UpstreamHolds "int_lin_ne_reif" (toVals vs) := by
-  obtain ⟨is, js, b, r, rfl, hlen⟩ := hshape
+  obtain ⟨is, js, b, r, rfl⟩ := hshape
   rw [fullInterp_std ng_lin_ne_reif]
+  by_cases hlen : is.length = js.length
+  case neg =>
+    -- Both readings reject a length mismatch, whatever `r` is.
+    have hnone : dotProduct (intVals is) (intVals js) = none := by
+      rw [dotProduct_intVals]; exact dot_eq_none_of_length_ne hlen
+    constructor
+    · intro h
+      change (match dotProduct (intVals is) (intVals js) with
+        | some d => _
+        | none => False) at h
+      rw [hnone] at h
+      exact h.elim
+    · rintro ⟨as_, xs_, has, hxs, h, -⟩
+      rw [IsInts.uniq has (isInts_toVals is),
+        IsInts.uniq hxs (isInts_toVals js)] at h
+      exact absurd h hlen
   obtain ⟨d, hd⟩ := dotProduct_intVals_some hlen
   rw [dotProduct_intVals] at hd
   show (match dotProduct (intVals is) (intVals js) with
@@ -611,9 +679,11 @@ theorem fullInterp_int_lin_ne_reif_iff (vs : List Value)
   · rintro (⟨hr, h⟩ | ⟨hr, h⟩)
     · refine ⟨is, js, isInts_toVals is, isInts_toVals js, ?_⟩
       rw [IntLinNeReif, Reifies]
+      refine ⟨hlen, ?_⟩
       exact Or.inl ⟨hr, (intLinNe_iff hd).mpr h⟩
     · refine ⟨is, js, isInts_toVals is, isInts_toVals js, ?_⟩
       rw [IntLinNeReif, Reifies]
+      refine ⟨hlen, ?_⟩
       refine Or.inr ⟨hr, ?_⟩
       intro hne
       exact ((intLinNe_iff hd).mp hne) h
@@ -621,6 +691,7 @@ theorem fullInterp_int_lin_ne_reif_iff (vs : List Value)
     rw [IsInts.uniq has (isInts_toVals is),
       IsInts.uniq hxs (isInts_toVals js)] at h
     rw [IntLinNeReif, Reifies] at h
+    replace h := h.2
     rcases h with ⟨hr, h⟩ | ⟨hr, h⟩
     · exact Or.inl ⟨hr, (intLinNe_iff hd).mp h⟩
     · refine Or.inr ⟨hr, Classical.byContradiction ?_⟩
@@ -665,32 +736,5 @@ theorem bool_clause_outside_shape :
         IsBools [] bs_ ∧ BoolClause as_ bs_
     rintro ⟨as_, bs_, h, -⟩
     cases h
-
-/-- Outside the equal-length shape, `int_lin_eq_reif` diverges: with a length
-    mismatch the declared reading is `False` even for `r = false`, while the
-    reference reifies the false equation, which `r = false` satisfies. -/
-theorem int_lin_eq_reif_outside_shape :
-    ¬ stdInterp (Ident.mk "int_lin_eq_reif")
-        [.array [.int 1], .array [.int 2, .int 3], .int 0, .bool false] ∧
-      UpstreamHolds "int_lin_eq_reif"
-        [Val.array [Val.int 1], Val.array [Val.int 2, Val.int 3], Val.int 0,
-          Val.bool false] := by
-  constructor
-  · show ¬ (match dotProduct [Value.int 1] [Value.int 2, Value.int 3] with
-          | some d => (false = true ∧ d = 0) ∨ (false = false ∧ d ≠ 0)
-          | none => False)
-    rw [show dotProduct [Value.int 1] [Value.int 2, Value.int 3] = none from by
-      decide]
-    simp
-  · show ∃ as_ xs_, IsInts [Val.int 1] as_ ∧
-        IsInts [Val.int 2, Val.int 3] xs_ ∧ IntLinEqReif as_ xs_ 0 false
-    refine ⟨[1], [2, 3], ?_, ?_, ?_⟩
-    · exact IsInts.cons IsInts.nil
-    · exact IsInts.cons (IsInts.cons IsInts.nil)
-    · unfold IntLinEqReif Reifies IntLinEq
-      right
-      refine ⟨rfl, ?_⟩
-      intro h
-      exact absurd h (by decide)
 
 end LeanFzn.Specification.UpstreamLink

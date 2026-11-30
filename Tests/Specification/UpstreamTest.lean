@@ -257,48 +257,58 @@ theorem lt_reif_no : ¬ IntLtReif 4 4 true := by unfold IntLtReif ReifiesB; deci
 
 theorem lin_eq_reif_ok : IntLinEqReif [2] [3] 6 true := by
   unfold IntLinEqReif Reifies
+  refine ⟨rfl, ?_⟩
   exact Or.inl ⟨rfl, (IntLinEq_nf [2] [3] 6 (by decide)).mpr (by dsimp only [Dot]; decide)⟩
 theorem lin_eq_reif_no : ¬ IntLinEqReif [2] [3] 6 false := by
   unfold IntLinEqReif Reifies
-  rintro (⟨hfalse, hp⟩ | ⟨_, hp⟩)
+  rintro ⟨-, ⟨hfalse, hp⟩ | ⟨_, hp⟩⟩
   · exact Bool.noConfusion hfalse
   · have hP : IntLinEq [2] [3] 6 :=
       (IntLinEq_nf [2] [3] 6 (by decide)).mpr (by dsimp only [Dot]; decide)
     exact hp hP
 theorem lin_le_reif_ok : IntLinLeReif [1] [3] 3 true := by
   unfold IntLinLeReif Reifies
+  refine ⟨rfl, ?_⟩
   exact Or.inl ⟨rfl, (IntLinLe_nf [1] [3] 3 (by decide)).mpr (by dsimp only [Dot]; decide)⟩
 theorem lin_le_reif_no : ¬ IntLinLeReif [1] [3] 3 false := by
   unfold IntLinLeReif Reifies
-  rintro (⟨hfalse, hp⟩ | ⟨_, hp⟩)
+  rintro ⟨-, ⟨hfalse, hp⟩ | ⟨_, hp⟩⟩
   · exact Bool.noConfusion hfalse
   · have hP : IntLinLe [1] [3] 3 :=
       (IntLinLe_nf [1] [3] 3 (by decide)).mpr (by dsimp only [Dot]; decide)
     exact hp hP
 theorem lin_ne_reif_ok : IntLinNeReif [1] [3] 4 true := by
   unfold IntLinNeReif Reifies
+  refine ⟨rfl, ?_⟩
   exact Or.inl ⟨rfl, (IntLinNe_nf [1] [3] 4 (by decide)).mpr (by dsimp only [Dot]; decide)⟩
 theorem lin_ne_reif_no : ¬ IntLinNeReif [1] [3] 4 false := by
   unfold IntLinNeReif Reifies
-  rintro (⟨hfalse, hp⟩ | ⟨_, hp⟩)
+  rintro ⟨-, ⟨hfalse, hp⟩ | ⟨_, hp⟩⟩
   · exact Bool.noConfusion hfalse
   · have hP : IntLinNe [1] [3] 4 :=
       (IntLinNe_nf [1] [3] 4 (by decide)).mpr (by dsimp only [Dot]; decide)
     exact hp hP
 
-/-- Length mismatch reified: `dot` is `none`, the linear relation is false, so
-    the reification is satisfied by `b = false`. -/
-theorem lin_eq_reif_mismatch : IntLinEqReif [1] [2, 3] 5 false := by
-  unfold IntLinEqReif Reifies
-  exact Or.inr ⟨rfl, lin_eq_mismatch⟩
+/-- Length mismatch reified: the call is malformed, so neither value of the
+    result flag satisfies it, whichever array is the longer one. -/
+theorem lin_eq_reif_mismatch (b : Bool) : ¬ IntLinEqReif [1] [2, 3] 5 b := by
+  rintro ⟨h, -⟩; exact absurd h (by decide)
 
-theorem lin_le_reif_mismatch : IntLinLeReif [1] [2, 3] 5 false := by
-  unfold IntLinLeReif Reifies
-  exact Or.inr ⟨rfl, lin_le_mismatch⟩
+theorem lin_le_reif_mismatch (b : Bool) : ¬ IntLinLeReif [1] [2, 3] 5 b := by
+  rintro ⟨h, -⟩; exact absurd h (by decide)
 
-theorem lin_ne_reif_mismatch : IntLinNeReif [1] [2, 3] 5 false := by
-  unfold IntLinNeReif Reifies
-  exact Or.inr ⟨rfl, lin_ne_mismatch⟩
+theorem lin_ne_reif_mismatch (b : Bool) : ¬ IntLinNeReif [1] [2, 3] 5 b := by
+  rintro ⟨h, -⟩; exact absurd h (by decide)
+
+theorem lin_eq_reif_mismatch_long (b : Bool) : ¬ IntLinEqReif [1, 1] [5] 5 b := by
+  rintro ⟨h, -⟩; exact absurd h (by decide)
+
+theorem lin_le_reif_mismatch_long (b : Bool) : ¬ IntLinLeReif [1, 1] [5] 5 b := by
+  rintro ⟨h, -⟩; exact absurd h (by decide)
+
+theorem lin_ne_reif_mismatch_long (b : Bool) : ¬ IntLinNeReif [1, 1] [5] 5 b := by
+  rintro ⟨h, -⟩; exact absurd h (by decide)
+
 theorem clause_reif_ok : BoolClauseReif [false] [false] true := by
   unfold BoolClauseReif Reifies BoolClause; decide
 theorem clause_reif_no : ¬ BoolClauseReif [false] [false] false := by
@@ -468,23 +478,44 @@ theorem holds_int_lin_eq_reif : UpstreamHolds "int_lin_eq_reif" [.array [.int 2]
   ⟨[2], [3], .cons .nil, .cons .nil, lin_eq_reif_ok⟩
 example : ¬ UpstreamHolds "int_lin_eq_reif" [.array [.int 2], .array [.int 3], .int 6, .bool false] := by
   rintro ⟨as_, xs, h1, h2, h⟩; rw [← IsInts.eq h1, ← IsInts.eq h2] at h; exact lin_eq_reif_no h
-theorem holds_int_lin_eq_reif_mismatch :
-    UpstreamHolds "int_lin_eq_reif" [.array [.int 1], .array [.int 2, .int 3], .int 5, .bool false] :=
-  ⟨[1], [2, 3], .cons .nil, .cons (.cons .nil), lin_eq_reif_mismatch⟩
+example (b : Bool) : ¬ UpstreamHolds "int_lin_eq_reif"
+    [.array [.int 1], .array [.int 2, .int 3], .int 5, .bool b] := by
+  rintro ⟨as_, xs, h1, h2, h⟩
+  rw [← IsInts.eq h1, ← IsInts.eq h2] at h
+  exact lin_eq_reif_mismatch b h
+example (b : Bool) : ¬ UpstreamHolds "int_lin_eq_reif"
+    [.array [.int 1, .int 1], .array [.int 5], .int 5, .bool b] := by
+  rintro ⟨as_, xs, h1, h2, h⟩
+  rw [← IsInts.eq h1, ← IsInts.eq h2] at h
+  exact lin_eq_reif_mismatch_long b h
 theorem holds_int_lin_le_reif : UpstreamHolds "int_lin_le_reif" [.array [.int 1], .array [.int 3], .int 3, .bool true] :=
   ⟨[1], [3], .cons .nil, .cons .nil, lin_le_reif_ok⟩
 example : ¬ UpstreamHolds "int_lin_le_reif" [.array [.int 1], .array [.int 3], .int 3, .bool false] := by
   rintro ⟨as_, xs, h1, h2, h⟩; rw [← IsInts.eq h1, ← IsInts.eq h2] at h; exact lin_le_reif_no h
-theorem holds_int_lin_le_reif_mismatch :
-    UpstreamHolds "int_lin_le_reif" [.array [.int 1], .array [.int 2, .int 3], .int 5, .bool false] :=
-  ⟨[1], [2, 3], .cons .nil, .cons (.cons .nil), lin_le_reif_mismatch⟩
+example (b : Bool) : ¬ UpstreamHolds "int_lin_le_reif"
+    [.array [.int 1], .array [.int 2, .int 3], .int 5, .bool b] := by
+  rintro ⟨as_, xs, h1, h2, h⟩
+  rw [← IsInts.eq h1, ← IsInts.eq h2] at h
+  exact lin_le_reif_mismatch b h
+example (b : Bool) : ¬ UpstreamHolds "int_lin_le_reif"
+    [.array [.int 1, .int 1], .array [.int 5], .int 5, .bool b] := by
+  rintro ⟨as_, xs, h1, h2, h⟩
+  rw [← IsInts.eq h1, ← IsInts.eq h2] at h
+  exact lin_le_reif_mismatch_long b h
 theorem holds_int_lin_ne_reif : UpstreamHolds "int_lin_ne_reif" [.array [.int 1], .array [.int 3], .int 4, .bool true] :=
   ⟨[1], [3], .cons .nil, .cons .nil, lin_ne_reif_ok⟩
 example : ¬ UpstreamHolds "int_lin_ne_reif" [.array [.int 1], .array [.int 3], .int 4, .bool false] := by
   rintro ⟨as_, xs, h1, h2, h⟩; rw [← IsInts.eq h1, ← IsInts.eq h2] at h; exact lin_ne_reif_no h
-theorem holds_int_lin_ne_reif_mismatch :
-    UpstreamHolds "int_lin_ne_reif" [.array [.int 1], .array [.int 2, .int 3], .int 5, .bool false] :=
-  ⟨[1], [2, 3], .cons .nil, .cons (.cons .nil), lin_ne_reif_mismatch⟩
+example (b : Bool) : ¬ UpstreamHolds "int_lin_ne_reif"
+    [.array [.int 1], .array [.int 2, .int 3], .int 5, .bool b] := by
+  rintro ⟨as_, xs, h1, h2, h⟩
+  rw [← IsInts.eq h1, ← IsInts.eq h2] at h
+  exact lin_ne_reif_mismatch b h
+example (b : Bool) : ¬ UpstreamHolds "int_lin_ne_reif"
+    [.array [.int 1, .int 1], .array [.int 5], .int 5, .bool b] := by
+  rintro ⟨as_, xs, h1, h2, h⟩
+  rw [← IsInts.eq h1, ← IsInts.eq h2] at h
+  exact lin_ne_reif_mismatch_long b h
 theorem holds_bool_clause_reif : UpstreamHolds "bool_clause_reif" [.array [.bool false], .array [.bool false], .bool true] :=
   ⟨[false], [false], .cons .nil, .cons .nil, clause_reif_ok⟩
 example : ¬ UpstreamHolds "bool_clause_reif" [.array [.bool false], .array [.bool false], .bool false] := by

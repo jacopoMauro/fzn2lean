@@ -5,3 +5,4 @@ semantics and the implementation's own semantics.  Imports the modules of
 semantics and the reference library, and nothing beyond them. -/
 import LeanFzn.Specification.UpstreamLink.Pair
 import LeanFzn.Specification.UpstreamLink.Arith
+import LeanFzn.Specification.UpstreamLink.Boolean

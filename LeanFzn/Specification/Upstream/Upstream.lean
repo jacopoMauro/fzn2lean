@@ -332,20 +332,28 @@ def IntLeReif (x y : Int) (b : Bool) : Prop := ReifiesB (x ≤ y) b
 /-- `int_lt_reif(x, y, b)`: `b ↔ x < y`.  Source: line 57. -/
 def IntLtReif (x y : Int) (b : Bool) : Prop := ReifiesB (x < y) b
 
+/-! A reified linear call whose two arrays differ in length is *malformed*, so
+neither value of `b` satisfies it (without the length condition, `b = false`
+would, because the relation itself is false there).  The declarations give
+`as` and `xs` as arrays over one index set, and the pinned Gecode 6.4.0
+FlatZinc backend rejects a mismatched call with an error.  MiniZinc's own MIP
+decomposition (`linear/redefs_lin_reifs.mzn`) sums over `index_set(xs)` and so
+reads such a call differently; that library is not the reference here. -/
+
 /-- `int_lin_eq_reif(as, xs, y, b)`: `b ↔ y = Σ_i as[i]*xs[i]`.
     Source: line 36. -/
 def IntLinEqReif (as_ xs : List Int) (y : Int) (b : Bool) : Prop :=
-  Reifies (IntLinEq as_ xs y) b
+  as_.length = xs.length ∧ Reifies (IntLinEq as_ xs y) b
 
 /-- `int_lin_le_reif(as, xs, y, b)`: `b ↔ Σ_i as[i]*xs[i] ≤ y`.  Source:
     line 45. -/
 def IntLinLeReif (as_ xs : List Int) (y : Int) (b : Bool) : Prop :=
-  Reifies (IntLinLe as_ xs y) b
+  as_.length = xs.length ∧ Reifies (IntLinLe as_ xs y) b
 
 /-- `int_lin_ne_reif(as, xs, y, b)`: `b ↔ y ≠ Σ_i as[i]*xs[i]`.  Source:
     line 40. -/
 def IntLinNeReif (as_ xs : List Int) (y : Int) (b : Bool) : Prop :=
-  Reifies (IntLinNe as_ xs y) b
+  as_.length = xs.length ∧ Reifies (IntLinNe as_ xs y) b
 
 /-- `bool_eq_reif(x, y, b)`: `b ↔ x = y`.  Source: line 89. -/
 def BoolEqReif (x y b : Bool) : Prop := ReifiesB (x = y) b
