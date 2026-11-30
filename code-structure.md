@@ -318,6 +318,26 @@ witness checked.
 Gate logs and generated benchmark reports belong under ignored `tmp/`; input
 manifests, regression fixtures and audit programs remain in the repository.
 
+## Upstream reference and link libraries
+
+`LeanFzn/Specification/Upstream/` is the independent reading of the compiled
+FlatZinc families from the pinned MiniZinc 2.10.1 library: it imports the
+AST only, and `audits/check_module_boundaries.py` rejects any import of the
+implementation layers. `UpstreamHolds` is its dispatch; the line citations
+in its docstrings are checked against the pinned bundle by
+`audits/check_upstream_citations.py` (gate stage `upstream-citations`,
+after its self-test).
+
+`LeanFzn/Specification/UpstreamLink/` is the link layer that relates the
+two readings. `Pair` is the typed correspondence between the checker's
+`Value` and the reference `Val` (`toVal`/`toVals` the function view,
+`Pair.uniq` the uniqueness, `Pair.isInts`/`Pair.isBools` the decode
+bridges), and the W4 equivalence modules (`Arith.lean` and its successors)
+prove `fullInterp n vs ↔ UpstreamHolds n (toVals vs)` family by family over
+it. The boundary rule allows this library to import the semantics and the
+reference library, and nothing else. Both libraries' theorems are
+registered in `audits/certified_axioms.lean`.
+
 ## Semantic conformance review
 
 The source-contract inventory is

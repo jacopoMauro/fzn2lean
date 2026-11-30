@@ -9,6 +9,7 @@ removed Legacy declarations are retired with their implementation.
 -/
 import LeanFzn.Integration.Emit.RoundTrip
 import LeanFzn.Specification.Upstream.Upstream
+import LeanFzn.Specification.UpstreamLink.Pair
 import LeanFzn.Integration.Public
 import LeanFzn.Solver.Propagation.FrameFilter
 import LeanFzn.Solver.Propagation.Propagate
@@ -2179,3 +2180,17 @@ library has until `UpstreamLink` lands; they must stay axiom-free. -/
 #print axioms LeanFzn.Specification.Upstream.elementAtB_eq
 #print axioms LeanFzn.Specification.Upstream.setIn_iff
 #print axioms LeanFzn.Specification.Upstream.dot_eq_dotSum
+
+/-! ### Upstream link layer (`LeanFzn.Specification.UpstreamLink.Pair`)
+
+The `Value`/`Val` correspondence and its decode lemmas, the bridge the W4
+equivalences are stated over.  They must stay axiom-free (the mutual
+recursor applications pull in `propext` only). -/
+#print axioms LeanFzn.Specification.UpstreamLink.Pair.uniq
+#print axioms LeanFzn.Specification.UpstreamLink.PairList.uniq
+#print axioms LeanFzn.Specification.UpstreamLink.toVal_pair
+#print axioms LeanFzn.Specification.UpstreamLink.pairList_toVal
+#print axioms LeanFzn.Specification.UpstreamLink.isInts_toVals_iff
+#print axioms LeanFzn.Specification.UpstreamLink.isBools_toVals_iff
+#print axioms LeanFzn.Specification.UpstreamLink.Pair.isInts
+#print axioms LeanFzn.Specification.UpstreamLink.Pair.isBools

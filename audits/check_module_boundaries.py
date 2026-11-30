@@ -82,6 +82,18 @@ rules = {
                                        'LeanFzn.Parser', 'LeanFzn.Integration',
                                        'LeanFzn.Cli', 'LeanFzn.Solver',
                                        'LeanFzn.Legacy'],
+    # The link layer proves the reference semantics equivalent to the
+    # implementation's, so it may import both -- and nothing else: the
+    # equivalence must not depend on parsing, checking, compiling, solving
+    # or any downstream layer.
+    'LeanFzn.Specification.UpstreamLink': ['LeanFzn.Checker',
+                                           'LeanFzn.Compiler',
+                                           'LeanFzn.Engine',
+                                           'LeanFzn.Parser',
+                                           'LeanFzn.Integration',
+                                           'LeanFzn.Cli',
+                                           'LeanFzn.Solver',
+                                           'LeanFzn.Legacy'],
 }
 errors = []
 for path in paths:
