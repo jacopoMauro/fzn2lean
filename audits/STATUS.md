@@ -99,6 +99,7 @@ change is **not** validated, and the tables above do not cover it.
 | `C3.1: the UpstreamLink Pair bridge` | `LeanFzn/Specification/UpstreamLink/Pair.lean` + the library root `UpstreamLink.lean`: the `Value`/`Val` correspondence and decode bridges (W4.1's first module); boundary rule for the link layer added to `check_module_boundaries.py`; theorems registered in `certified_axioms.lean`; `code-structure.md` section | V1 full gates on the final batch B2 revision; `#print axioms` verified locally (propext only or none) |
 | `C3.2: the Arith family equivalences` | `LeanFzn/Specification/UpstreamLink/Arith.lean`: sixteen W4.1 equivalences (`fullInterp n vs ↔ UpstreamHolds n (toVals vs)`) for the comparisons, arithmetic, extrema and linear families (the latter two for all-integer arrays, recorded in the inventory `preconditions`); the review checklist names the theorems; `maxValue`/`minValue` mixed-tail docstring mismatch recorded above | V1 full gates on the final batch B2 revision; `#print axioms` verified locally (propext/Classical.choice/Quot.sound only) |
 | `C3r: fail-closed maxValue/minValue` | maintainer Decision 1: `LeanFzn/Semantics/StdLib.lean`'s `maxValue`/`minValue` return `none` on any non-integer element (docstrings and the upstream decode already said so); `UpstreamLink/Arith.lean` gains `maxValue_some_iff`/`minValue_some_iff` and the two extrema equivalences become unconditional; `Compiler/Proofs/CompileAux2c.lean`'s audit theorem renamed to `array_int_minimum_rewrite_gap_closed` and negated (the badly-typed store satisfies neither reading now); three downstream docstrings updated; semantic-inventory rows re-reviewed (hash + line references + precondition text); maintainer Decision 2: `audits/run_gates.sh`'s executable row now also fails a test program that prints nothing or prints the `lean4export` stub | V1 full gates on the final batch B2 revision; the one-off full `lake build LeanFzn Tests leanfzn` was re-run here (739 jobs, no errors), `#print axioms` verified locally (propext/Quot.sound only), the inventory check is clean |
+| `C4: the Boolean/clause/reified equivalences (W4.2)` | `LeanFzn/Specification/UpstreamLink/Boolean.lean`: sixteen W4.2 equivalences (`fullInterp n vs ↔ UpstreamHolds n (toVals vs)`) — the six Boolean scalars and the four reified comparisons unconditionally, `array_bool_and`/`bool_clause`/`bool_clause_reif` for all-Boolean arrays, `int_lin_*_reif` for all-integer arrays of equal length; three kernel-checked divergence witnesses (`*_outside_shape`) for the excluded shapes; theorems registered in `certified_axioms.lean`; the review checklist names them; the inventory preconditions and `implementation.line` references refreshed | V1 full gates on the final batch B2 revision; `#print axioms` verified locally (propext/Classical.choice/Quot.sound only); the inventory check is clean |
 
 On the verification machine, from a clean checkout of the revision:
 
@@ -265,6 +266,36 @@ Consequences, all landed together:
 The full `lake build LeanFzn Tests leanfzn` was re-run once on the
 authoring machine after the repair (maintainer-authorised single rebuild):
 739 jobs, no errors.
+
+### Found while proving the W4.2 equivalences (C4)
+
+Two shape-dependent differences between the declared readings and the
+reference, both kernel-checked as witnesses in `Boolean.lean` and both
+outside the fragment the compiler admits (a well-typed `array [bool] of
+var bool` holds only Booleans; `int_lin_*` arrays share their index set):
+
+1. **Boolean folds ignore a non-Boolean element.**  `stdInterp` folds with
+   `Value.eqB`, which answers `false` for e.g. `.int 5`, so
+   `array_bool_and [.array [.int 5], .bool false]` is **true** (the array
+   is not "all true", so `r = false` matches) and
+   `bool_clause [.array [.int 5, .bool true], []]` is **true** (a `true`
+   literal is found), while the reference decode `IsBools` rejects both
+   lists, so the reference reading is **false**
+   (`Boolean.array_bool_and_outside_shape`,
+   `Boolean.bool_clause_outside_shape`).  A repair would make the folds
+   fail closed on non-Boolean elements (the `maxValue`/`minValue`
+   precedent), but the folds are used by the compiler's clause
+   generation, so the equivalences are stated for all-Boolean arrays and
+   the decision is the maintainer's.
+2. **A malformed dot product kills the `r = false` branch.**
+   `int_lin_eq_reif [.array [.int 1], .array [.int 2, .int 3], .int 0,
+   .bool false]` is **false** in the declared reading (`dotProduct` is
+   `none` on the length mismatch and the whole relation, including
+   `r = false`, is false), while the reference reifies the false sum and
+   is therefore **true** for `r = false`
+   (`Boolean.int_lin_eq_reif_outside_shape`).  The reified linear
+   equivalences are therefore stated for equal-length all-integer
+   arrays.
 
 ## Next steps
 

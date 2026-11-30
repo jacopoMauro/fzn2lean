@@ -11,6 +11,7 @@ import LeanFzn.Integration.Emit.RoundTrip
 import LeanFzn.Specification.Upstream.Upstream
 import LeanFzn.Specification.UpstreamLink.Pair
 import LeanFzn.Specification.UpstreamLink.Arith
+import LeanFzn.Specification.UpstreamLink.Boolean
 import LeanFzn.Integration.Public
 import LeanFzn.Solver.Propagation.FrameFilter
 import LeanFzn.Solver.Propagation.Propagate
@@ -2225,3 +2226,29 @@ fragment admits). -/
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_eq_iff
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_le_iff
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_ne_iff
+
+/- **W4.2 (Boolean, clause, reified).**  The Boolean scalars, the clause
+family and the reified comparisons and linear families;
+`fullInterp n vs ↔ UpstreamHolds n (toVals vs)` (the clause and array-Boolean
+families for all-Boolean arrays, the reified linear families for all-integer
+arrays of equal length), plus the kernel-checked witnesses showing why those
+restrictions are needed. -/
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_bool_eq_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_bool_not_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_bool_and_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_bool_or_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_bool_xor_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_bool2int_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_array_bool_and_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_bool_clause_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_bool_clause_reif_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_eq_reif_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_ne_reif_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_le_reif_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lt_reif_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_eq_reif_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_le_reif_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_ne_reif_iff
+#print axioms LeanFzn.Specification.UpstreamLink.array_bool_and_outside_shape
+#print axioms LeanFzn.Specification.UpstreamLink.bool_clause_outside_shape
+#print axioms LeanFzn.Specification.UpstreamLink.int_lin_eq_reif_outside_shape
