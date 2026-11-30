@@ -43,9 +43,9 @@ For every family in `upstreamNames`:
 
 | Family | Definition | Citation | Equivalence theorem | Reviewed |
 | --- | --- | --- | --- | --- |
-| integer relations (`int_eq`, `int_ne`, `int_le`, `int_lt`, `int_plus`, `int_times`, `int_min`, `int_max`, `int_div`, `int_mod`, `int_abs`) | present | pinned `lib-flatzinc-int.html` + decompositions | in progress (`Equivalence.lean`) | ☐ |
-| linear (`int_lin_*`) | present | decompositions | not started | ☐ |
-| array extrema/element | present | decompositions | not started | ☐ |
+| integer relations (`int_eq`, `int_ne`, `int_le`, `int_lt`, `int_plus`, `int_times`, `int_min`, `int_max`, `int_div`, `int_mod`, `int_abs`) | present | pinned `lib-flatzinc-int.html` + decompositions | proved, unconditional: `UpstreamLink.Arith.fullInterp_int_eq_iff`, `..._int_ne_iff`, `..._int_le_iff`, `..._int_lt_iff`, `..._int_plus_iff`, `..._int_times_iff`, `..._int_min_iff`, `..._int_max_iff`, `..._int_div_iff`, `..._int_mod_iff`, `..._int_abs_iff` | ☐ |
+| linear (`int_lin_*`) | present | decompositions | proved, all-integer-array premise: `UpstreamLink.Arith.fullInterp_int_lin_eq_iff`, `..._int_lin_le_iff`, `..._int_lin_ne_iff` (`dotProduct` fails closed on mixed arrays, so the premise is for the statement's shape only) | ☐ |
+| array extrema/element | present | decompositions | extrema proved, all-integer-array premise: `UpstreamLink.Arith.fullInterp_array_int_maximum_iff`, `..._array_int_minimum_iff` (the mixed-array divergence is recorded in `Arith.lean`'s docstring: `maxValue`/`minValue` answer through a non-integer tail although their docstrings promise `none`); the element families are not started | ☐ |
 | Boolean/clause/reified | present | decompositions | not started | ☐ |
 | `all_different`, `set_in(_reif)` | present | decompositions | not started | ☐ |
 | model-level (`UpstreamSatisfies`) | present (`Statements.lean`, uncommitted review) | — | **not proved**; `ConstraintLinks` is an obligation | ☐ |

@@ -332,11 +332,13 @@ after its self-test).
 two readings. `Pair` is the typed correspondence between the checker's
 `Value` and the reference `Val` (`toVal`/`toVals` the function view,
 `Pair.uniq` the uniqueness, `Pair.isInts`/`Pair.isBools` the decode
-bridges), and the W4 equivalence modules (`Arith.lean` and its successors)
-prove `fullInterp n vs ↔ UpstreamHolds n (toVals vs)` family by family over
-it. The boundary rule allows this library to import the semantics and the
-reference library, and nothing else. Both libraries' theorems are
-registered in `audits/certified_axioms.lean`.
+bridges), and `Arith` proves the first W4.1 family equivalences over it
+(`fullInterp n vs ↔ UpstreamHolds n (toVals vs)` for the comparisons,
+arithmetic, extrema and linear families; the extrema and linear ones for
+all-integer arrays, the shape the compiled fragment admits). The boundary
+rule allows this library to import the semantics and the reference
+library, and nothing else. Both libraries' theorems are registered in
+`audits/certified_axioms.lean`.
 
 ## Semantic conformance review
 

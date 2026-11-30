@@ -10,6 +10,7 @@ removed Legacy declarations are retired with their implementation.
 import LeanFzn.Integration.Emit.RoundTrip
 import LeanFzn.Specification.Upstream.Upstream
 import LeanFzn.Specification.UpstreamLink.Pair
+import LeanFzn.Specification.UpstreamLink.Arith
 import LeanFzn.Integration.Public
 import LeanFzn.Solver.Propagation.FrameFilter
 import LeanFzn.Solver.Propagation.Propagate
@@ -2194,3 +2195,30 @@ recursor applications pull in `propext` only). -/
 #print axioms LeanFzn.Specification.UpstreamLink.isBools_toVals_iff
 #print axioms LeanFzn.Specification.UpstreamLink.Pair.isInts
 #print axioms LeanFzn.Specification.UpstreamLink.Pair.isBools
+
+/-! ### Upstream link layer (`LeanFzn.Specification.UpstreamLink.Arith`)
+
+The first W4.1 family equivalences: comparisons, arithmetic, array extrema
+and linear, `fullInterp n vs ↔ UpstreamHolds n (toVals vs)` (the extrema
+and linear families for all-integer arrays, the shape the compiled
+fragment admits). -/
+#print axioms LeanFzn.Specification.UpstreamLink.maxValue_intVals
+#print axioms LeanFzn.Specification.UpstreamLink.minValue_intVals
+#print axioms LeanFzn.Specification.UpstreamLink.intVals_inj
+#print axioms LeanFzn.Specification.UpstreamLink.dotProduct_intVals
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_eq_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_ne_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_le_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lt_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_plus_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_times_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_min_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_max_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_div_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_mod_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_abs_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_array_int_maximum_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_array_int_minimum_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_eq_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_le_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_ne_iff

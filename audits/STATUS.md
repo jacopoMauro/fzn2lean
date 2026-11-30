@@ -4,12 +4,13 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: 29 November 2026, describing `main` with the C3.1 landing (the
-UpstreamLink `Pair` bridge) on top of the C2 landing. The latest landings
-are R1, R2, R3, C0 (timing claim withdrawn), C1 (test gaps closed,
-never-run `tests_upstream` exe repaired), C2 (documented-findings review
-findings closed) and C3.1 (`Pair`, the first W4.1 module). No upstream
-*equivalence* is claimed yet.
+Last updated: 29 November 2026, describing `main` with the C3 landing (the
+W4.1 equivalences: Pair bridge plus the Arith families) on top of C2.
+The latest landings are R1, R2, R3, C0 (timing claim withdrawn), C1 (test
+gaps closed, never-run `tests_upstream` exe repaired), C2
+(documented-findings review findings closed) and C3 (W4.1: the first
+sixteen family equivalences). No upstream equivalence is *reviewed*
+ yet: the checklist rows stay unticked.
 
 ## What is certified
 
@@ -96,6 +97,7 @@ change is **not** validated, and the tables above do not cover it.
 | `C1: reference-semantics test gaps` | `Tests/Specification/UpstreamTest.lean`: kernel-checked `upstreamNames_satisfiable` replaces the executed `evalHolds` transcription, boundary cases added, `main` moved to top level so `tests_upstream` actually runs (it never did, see the C1 repair below); `audits/check_upstream_citations.py` `--self-test` + gate stage `upstream-citations-self-test` in `audits/run_gates.sh` | V1 full gates on the final batch B1 revision (the exe row should re-pass with real output); hashes to be filled by the next documentation commit |
 | `C2: differential review findings` | `Tests/Upstream/Predicates/documented_findings.py`: rewrite-contract validation (`CONTRACTS`), total `machine`/`bound` class predicates, the length class renamed to `an array longer than start`, `classify`/`classify_all` unified with the JSON as the split source, the closed-GCC class renamed; `documented_findings.json` and SC-17 wording aligned; `Tests/Upstream/README.md` count enforced by a test (70 cases); six new unit tests | V1 full gates on the final batch B1 revision; the quick differential re-run reproduced the recorded counts exactly (411 agree, 0 disagree, 8 findings, 101 `upstream_shape`, 76 empty-edge, 13 uncovered), so no differential full run is owed beyond V2 |
 | `C3.1: the UpstreamLink Pair bridge` | `LeanFzn/Specification/UpstreamLink/Pair.lean` + the library root `UpstreamLink.lean`: the `Value`/`Val` correspondence and decode bridges (W4.1's first module); boundary rule for the link layer added to `check_module_boundaries.py`; theorems registered in `certified_axioms.lean`; `code-structure.md` section | V1 full gates on the final batch B2 revision; `#print axioms` verified locally (propext only or none) |
+| `C3.2: the Arith family equivalences` | `LeanFzn/Specification/UpstreamLink/Arith.lean`: sixteen W4.1 equivalences (`fullInterp n vs ↔ UpstreamHolds n (toVals vs)`) for the comparisons, arithmetic, extrema and linear families (the latter two for all-integer arrays, recorded in the inventory `preconditions`); the review checklist names the theorems; `maxValue`/`minValue` mixed-tail docstring mismatch recorded above | V1 full gates on the final batch B2 revision; `#print axioms` verified locally (propext/Classical.choice/Quot.sound only) |
 
 On the verification machine, from a clean checkout of the revision:
 
@@ -145,18 +147,24 @@ boundary rule enforced) dispatches all 38 names, reads the element relations
 only on `1..n` and has line citations checked against the pinned
 decompositions. Do not read it as an upstream-conformance claim.
 
-- **No equivalence theorem exists yet.** The link layer has begun:
-  `LeanFzn/Specification/UpstreamLink/Pair.lean` (W4.1) proves the
-  `Value`/`Val` correspondence (`Pair`/`PairList`, `toVal`/`toVals`,
-  `toVal_pair`, `Pair.uniq`/`PairList.uniq`, and the decode bridges
-  `Pair.isInts`/`Pair.isBools` with their `iff` workhorses; axioms:
-  `propext` only), and the library's boundary rule is enforced
-  (`check_module_boundaries.py`: the link layer may import the semantics
-  and the reference library, nothing else).  But no
-  `fullInterp ↔ UpstreamHolds` family theorem exists yet: the `Arith`
-  module is next, the model-level `ConstraintLinks` assumption is unproved,
-  and every family in
-  `specification/upstream_semantics_review.md` is unchecked.
+- **The first family equivalences are proved** (W4.1, C3):
+  `LeanFzn/Specification/UpstreamLink/` now has `Pair` (the
+  `Value`/`Val` correspondence, `toVal`/`toVals`, `Pair.uniq`, the decode
+  bridges) and `Arith`, which proves
+  `fullInterp n vs ↔ UpstreamHolds n (toVals vs)` for the four
+  comparisons, the seven arithmetic families, the two extrema and the
+  three linear families — the scalar ones unconditionally (both
+  dispatches are `False` on mis-shapen lists), the extrema and linear
+  ones for all-integer arrays (the shape the compiled fragment admits;
+  the premise is recorded in the inventory rows' `preconditions`).
+  Axioms: `propext`/`Classical.choice`/`Quot.sound` only; registered in
+  `audits/certified_axioms.lean`.  The boundary rule for the link layer
+  is enforced.  Still open: the Boolean/clause/reified families (W4.2),
+  the element/`all_different`/set families (W4.3), the model-level
+  theorems (W4.4; `ConstraintLinks` is an obligation, not a result), and
+  the human review of every checklist row in
+  `specification/upstream_semantics_review.md` (the rows name the
+  theorems and stay unticked).
 - `Tests/Specification/UpstreamTest.lean` now proves, kernel-checked, that
   every name in `upstreamNames` has a satisfied `UpstreamHolds` call
   (`upstreamNames_satisfiable`; axioms `propext`, `Classical.choice`,
@@ -214,6 +222,20 @@ documented decomposition and reported as a skip.
 
 Exportable certificates are out of scope by maintainer decision (29 November
 2026); `specification/certificates.md` is kept as a design record only.
+
+### Found while proving the W4.1 equivalences (C3)
+
+`StdLib.lean`'s `maxValue`/`minValue` answer `some x` when a non-integer
+value sits in the tail of an int-headed list (observed:
+`maxValue [.int 5, .bool true] = some 5`), although their docstrings
+promise `none` "if empty or any element is not an integer".  The reference
+decode is fail-closed there, so the extrema equivalences are stated for
+all-integer arrays (which the compiled fragment admits); `dotProduct`
+fails closed and the linear families needed no premise.  A maintainer
+decision is owed: fix the helpers to match their docstrings (a semantics
+change that invalidates the semantic-inventory review of those rows and
+the differential evidence) or fix the docstrings; the equivalence
+theorems hold either way on the admitted fragment.
 
 ## Next steps
 

@@ -4,3 +4,4 @@ semantics and the implementation's own semantics.  Imports the modules of
 (`audits/check_module_boundaries.py`) allows this library to import the
 semantics and the reference library, and nothing beyond them. -/
 import LeanFzn.Specification.UpstreamLink.Pair
+import LeanFzn.Specification.UpstreamLink.Arith

@@ -1592,6 +1592,7 @@
         "definition": "stdInterp"
       },
       "preconditions": [
+        "The upstream equivalence (UpstreamLink.Arith.fullInterp_array_int_maximum_iff) is stated for all-integer array arguments, which this row's well-typedness precondition already guarantees.",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem."
       ],
@@ -1630,6 +1631,7 @@
         "definition": "stdInterp"
       },
       "preconditions": [
+        "The upstream equivalence (UpstreamLink.Arith.fullInterp_array_int_minimum_iff) is stated for all-integer array arguments, which this row's well-typedness precondition already guarantees.",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem."
       ],
@@ -10697,6 +10699,7 @@
         "definition": "stdInterp"
       },
       "preconditions": [
+        "The upstream equivalence (UpstreamLink.Arith.fullInterp_int_lin_eq_iff) is stated for all-integer array arguments, which this row's well-typedness precondition already guarantees.",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem.",
         "Index sets are normalized to 1..n; offset or non-contiguous declared index sets are outside this row's fragment."
@@ -10785,6 +10788,7 @@
         "definition": "stdInterp"
       },
       "preconditions": [
+        "The upstream equivalence (UpstreamLink.Arith.fullInterp_int_lin_le_iff) is stated for all-integer array arguments, which this row's well-typedness precondition already guarantees.",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem.",
         "Index sets are normalized to 1..n; offset or non-contiguous declared index sets are outside this row's fragment."
@@ -10873,6 +10877,7 @@
         "definition": "stdInterp"
       },
       "preconditions": [
+        "The upstream equivalence (UpstreamLink.Arith.fullInterp_int_lin_ne_iff) is stated for all-integer array arguments, which this row's well-typedness precondition already guarantees.",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem.",
         "Index sets are normalized to 1..n; offset or non-contiguous declared index sets are outside this row's fragment."
