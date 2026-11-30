@@ -98,7 +98,7 @@
  "fzn_cumulatives": {
   "class": [],
   "class_only": [
-   "arrays shorter than start",
+   "an array longer than start",
    "machine outside the bound range",
    "resource above the machine bound"
   ],
@@ -111,12 +111,13 @@
   "witness_note": "a class-only boundary pin: LeanFzn rejects the resource above its machine bound, the documented decomposition posts no such relation; both backends answer the same on their own reading, so no separating instance exists",
   "args_order": ["start", "duration", "resource", "machine", "bound",
                  "is_upper_bound", "min_machine"],
-  "lean": "the five array arguments must have equal length and the machine bounds be consistent; a task whose resource exceeds its machine bound is rejected",
+  "lean": "the duration, resource and machine arrays must be at least as long as start, and each task's normalized machine number must lie in 1..len(bound); a task whose resource exceeds its machine bound is rejected",
   "minizinc": "the pinned decomposition only posts the per-machine cumulative condition, so a ground instance whose arrays disagree with the machine bounds can still be satisfiable",
   "why": [
    "`fzn_cumulatives.mzn` (MiniZinc 2.10.1) decomposes into one `fzn_cumulative`",
    "per machine and does not restate LeanFzn's admitted shape contract",
-   "(`cumulativesShapeB`: equal array lengths and `duration[i] > 0 -> 0 <=",
+   "(`cumulativesShapeB`: the duration, resource and machine arrays at least",
+   "as long as `start`, and `duration[i] > 0 -> 0 <=",
    "resource[i] <= bound[machine[i]]`).  LeanFzn rejects an instance that",
    "violates it; upstream can satisfy one.  The Lean side is the documented",
    "fail-closed reading of the admitted fragment, so the harness reports the",

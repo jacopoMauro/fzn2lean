@@ -10,6 +10,7 @@ and they also run the harness's own `--self-test`.
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -102,6 +103,29 @@ class HarnessSelfTest(unittest.TestCase):
                           "by the harness self-test on a missing tool")
         self.assertEqual(result.returncode, 1, msg=result.stdout + result.stderr)
         self.assertIn("missing tool", result.stderr)
+
+    def test_readme_self_test_count_matches_the_real_count(self):
+        """The README's self-test case count must equal the real one.
+
+        The README said 36 while the self-test already ran more checks; the
+        number now has a test that fails whenever the two drift apart, so a
+        stale count cannot survive a review round.
+        """
+        result = subprocess.run([sys.executable, str(HARNESS), "--self-test"],
+                                capture_output=True, text=True, cwd=str(ROOT))
+        self.assertEqual(result.returncode, 0,
+                         msg=result.stdout + result.stderr)
+        self.assertIn("SELF-TEST OK", result.stdout)
+        real = result.stdout.count("SELF-TEST OK:")
+        readme = (ROOT / "Tests/Upstream/README.md").read_text(encoding="utf-8")
+        m = re.search(r"`--self-test` exercises those paths \((\d+) cases\)",
+                      readme)
+        self.assertIsNotNone(
+            m, msg="Tests/Upstream/README.md must state the self-test count")
+        self.assertEqual(
+            int(m.group(1)), real,
+            msg="update Tests/Upstream/README.md: the self-test runs "
+                f"{real} checks, the README says {m.group(1)}")
 
 
 class DocumentedClassTests(unittest.TestCase):

@@ -1105,7 +1105,7 @@
       "title": "Cumulatives shape contract not restated upstream",
       "severity": "MINOR",
       "state": "fixed",
-      "problem": "The pinned fzn_cumulatives.mzn decomposes into one fzn_cumulative per machine and does not restate LeanFzn's admitted shape contract (equal array lengths; duration > 0 implies 0 <= resource <= bound[machine]). A ground instance that violates it can be satisfiable upstream and is rejected by LeanFzn.",
+      "problem": "The pinned fzn_cumulatives.mzn decomposes into one fzn_cumulative per machine and does not restate LeanFzn's admitted shape contract (the duration, resource and machine arrays at least as long as start; duration > 0 implies 0 <= resource <= bound[machine]). A ground instance that violates it can be satisfiable upstream and is rejected by LeanFzn.",
       "repair": "Recorded in documented_findings.json; the admitted-fragment restriction is unchanged. Marked fixed as a *documentation* repair: the pinned decomposition's behaviour is recorded in documented_findings.json (fzn_cumulative / fzn_cumulatives) and the row keeps its admitted-fragment restriction.",
       "predicates": [
         "fzn_cumulatives"

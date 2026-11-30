@@ -118,10 +118,7 @@ class ExtractorTests(unittest.TestCase):
                 # predicates, and the witness sits inside a *class-only* class.
                 only = entry.get("class_only")
                 only = [only] if isinstance(only, str) else list(only or [])
-                plain = classes.args_of(name, args)
-                inside = [cls for cls, pred
-                          in classes._class_only_preds(name).items()
-                          if pred(plain)]
+                _witnessed, inside = classes.classify_all(name, args)
                 self.assertTrue(inside, msg=name)
                 self.assertTrue(set(inside) <= set(only), msg=name)
                 checked += 1
@@ -129,6 +126,139 @@ class ExtractorTests(unittest.TestCase):
             listed, _rewrite, rewritten = hit
             self.assertTrue(set(listed) <= set(declared), msg=name)
             self.assertEqual(len(rewritten), len(args), msg=name)
+            checked += 1
+        self.assertGreater(checked, 0)
+
+    def test_a_surviving_negative_withholds_the_rewrite(self):
+        """A rewrite must land inside LeanFzn's admitted contract.
+
+        An `fzn_cumulative` instance with unequal lengths *and* a negative
+        resource at a read position (`i < start.length`) keeps the negative
+        through the trailing trim, so no inside-contract rewrite exists for
+        it: `classify` must withhold the rewrite instead of claiming one.  A
+        negative that sits only in the unread tail is trimmed away and the
+        rewrite stands.
+        """
+        classes = load_classes()
+
+        def instance(start, dur, res, cap):
+            return [val_of("ints", start), val_of("ints", dur),
+                    val_of("ints", res), val_of("int", cap)]
+
+        surviving = instance([0], [1, 1], [-1, 1], 5)
+        hit = classes.classify("fzn_cumulative", surviving)
+        self.assertIsNotNone(hit)
+        listed, how, rewritten = hit
+        self.assertIn("negative duration or resource", listed)
+        self.assertIn("unequal array lengths", listed)
+        self.assertIsNone(how, msg="no inside-contract rewrite exists")
+        self.assertEqual(rewritten, classes.args_of("fzn_cumulative", surviving))
+
+        tail_only = instance([0], [1, 1], [1, -1], 5)
+        hit = classes.classify("fzn_cumulative", tail_only)
+        self.assertIsNotNone(hit)
+        _listed, how, rewritten = hit
+        self.assertEqual(how, "trailing")
+        self.assertEqual(rewritten, ([0], [1], [1], 5))
+
+    def test_machine_shorter_than_start_is_not_the_machine_class(self):
+        """A `machine` array shorter than `start` is the length boundary.
+
+        The decomposition reads `machine[i]` only for `i in index_set(start)`
+        and LeanFzn's `cumulativesShapeB` requires
+        `start.length <= machine.length`, so a shorter `machine` never
+        reaches the machine-range class: the shape gate rejects the lengths
+        and upstream's read is out of bounds.  The predicate must answer
+        `False`, not raise.  A longer `machine` tail is unread on both sides
+        and is not part of the class either.
+        """
+        classes = load_classes()
+        shorter = [val_of("ints", [0, 1]), val_of("ints", [1, 1]),
+                   val_of("ints", [1, 1]), val_of("ints", [1]),
+                   val_of("ints", [5]), val_of("bool", True),
+                   val_of("int", 1)]
+        witnessed, extra = classes.classify_all("fzn_cumulatives", shorter)
+        self.assertNotIn("machine outside the bound range", witnessed + extra)
+        tail = [val_of("ints", [0]), val_of("ints", [1]), val_of("ints", [1]),
+                val_of("ints", [1, 99]), val_of("ints", [5]),
+                val_of("bool", True), val_of("int", 1)]
+        witnessed, extra = classes.classify_all("fzn_cumulatives", tail)
+        self.assertNotIn("machine outside the bound range", witnessed + extra)
+
+    def test_the_length_class_is_named_for_the_longer_direction(self):
+        """The cumulatives length class covers arrays longer than `start`.
+
+        LeanFzn's gate admits arrays at least as long as `start` and rejects
+        shorter ones; upstream decides the longer direction (it never reads
+        the tails) and errors on the shorter one, so the shorter direction
+        never reaches classification.  The recorded class is therefore the
+        longer direction, and the class name, the predicate and the JSON's
+        `class_only` list must agree on that.
+        """
+        classes = load_classes()
+        known = classes.known_classes("fzn_cumulatives")
+        self.assertIn("an array longer than start", known)
+        self.assertNotIn("arrays shorter than start", known)
+        longer = [val_of("ints", [0]), val_of("ints", [1, 2]),
+                  val_of("ints", [1]), val_of("ints", [1]),
+                  val_of("ints", [5]), val_of("bool", True),
+                  val_of("int", 1)]
+        witnessed, extra = classes.classify_all("fzn_cumulatives", longer)
+        self.assertIn("an array longer than start", witnessed + extra)
+        findings = json.loads(
+            (PREDICATES / "documented_findings.json").read_text())
+        self.assertIn("an array longer than start",
+                      findings["fzn_cumulatives"]["class_only"])
+
+    def test_the_closed_gcc_class_names_describe_the_condition(self):
+        """The closed-variant cover class is longer-than-low *or* up.
+
+        LeanFzn's `gccLowUpProp` requires `cover.length` to fit both bound
+        arrays, so the class is the cover longer than `lower_bound` or
+        `upper_bound`; the predicate, the class name and the helper's name
+        must all say that.
+        """
+        classes = load_classes()
+        known = classes.known_classes("fzn_global_cardinality_low_up_closed")
+        self.assertIn("cover longer than lower_bound or upper_bound", known)
+        self.assertNotIn("cover longer than a bound array", known)
+        # Longer than `lower_bound` only is inside the class.
+        low_only = [val_of("ints", [1]), val_of("ints", [1, 2]),
+                    val_of("ints", [0]), val_of("ints", [1, 1])]
+        witnessed, extra = classes.classify_all(
+            "fzn_global_cardinality_low_up_closed", low_only)
+        self.assertIn("cover longer than lower_bound or upper_bound",
+                      witnessed + extra)
+
+    def test_classify_and_classify_all_agree_on_every_witness(self):
+        """`classify` is the single source of hits; `classify_all` splits it.
+
+        For every recorded witness, the witnessed/class-only split must be a
+        partition of `classify`'s hits and must agree with the JSON's
+        `class`/`class_only` lists, which are the reviewed record.
+        """
+        findings = json.loads(
+            (PREDICATES / "documented_findings.json").read_text())
+        classes = load_classes()
+        checked = 0
+        for name, entry in findings.items():
+            if name.startswith("_") or entry.get("witness") is None:
+                continue
+            order = entry["args_order"]
+            witness = entry["witness"]
+            args = [val_of(kind, witness[key]) for kind, key
+                    in zip(classes.SHAPE[name], order)]
+            hit = classes.classify(name, args)
+            witnessed, extra = classes.classify_all(name, args)
+            hits = list(hit[0]) if hit is not None else []
+            self.assertEqual(set(witnessed) | set(extra), set(hits), msg=name)
+            self.assertEqual(set(witnessed) & set(extra), set(), msg=name)
+            listed = entry["class"]
+            listed = [listed] if isinstance(listed, str) else listed
+            only = entry.get("class_only")
+            only = [only] if isinstance(only, str) else list(only or [])
+            self.assertTrue(set(witnessed) <= set(listed), msg=name)
+            self.assertTrue(set(extra) <= set(only), msg=name)
             checked += 1
         self.assertGreater(checked, 0)
 

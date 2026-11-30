@@ -31,10 +31,20 @@ rewrite*: the instance must fall inside a recorded shape *and* its upstream
 answer must equal the answer on the rewritten instance, which the harness checks
 through the same oracle/MiniZinc comparison.  A witness whose rewrite disagrees
 is a disagreement, so an ill-formed input is never accepted silently.
+
+A rewrite is only *claimed* when it lands inside LeanFzn's admitted contract
+(the per-name `CONTRACTS` predicates below): the rewritten instance must be
+one LeanFzn itself decides without falling into a recorded class.  When no
+such instance exists -- an `fzn_cumulative` call whose negative resource sits
+at a read position survives every trim -- `classify` reports the classes and
+withholds the rewrite (`rewrite` is `None`, the rewritten arguments are the
+instance itself), because pretending to normalise it would be a false claim.
 """
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Callable
 
 
@@ -63,6 +73,54 @@ def _trailing(args: tuple) -> tuple:
 
 def _empty_tasks(args: tuple) -> tuple:
     return tuple([] if isinstance(a, list) else a for a in args)
+
+
+# ---------------------------------------------------- admitted contracts
+#
+# A rewrite is claimed only when the rewritten instance lands inside LeanFzn's
+# admitted contract for the name, so `classify` never pretends to normalise an
+# instance no admitted form exists for.  Each predicate below transcribes the
+# shape gates of the corresponding Lean definition:
+#
+# * `fzn_cumulative` -- `cumulativeProp` (`PackSched.lean`): equal lengths,
+#   nonnegative durations and resources, and (no selected task ->
+#   `start.length = 0` or `0 <= capacity`).
+# * `fzn_cumulatives` -- `cumulativesShapeB` (`Sched2.lean`): the other arrays
+#   at least as long as `start`, and every task's normalised machine number in
+#   `1..len(bound)`.
+# * `fzn_sum_set` -- `sumSetProp` (`SetMath.lean`):
+#   `values.length <= weights.length`.
+
+
+def _cumulative_admitted(args: tuple) -> bool:
+    start, dur, res, cap = args
+    if len(start) != len(dur) or len(start) != len(res):
+        return False
+    if any(d < 0 for d in dur) or any(r < 0 for r in res):
+        return False
+    if not any(dur[i] > 0 and res[i] > 0 for i in range(len(start))):
+        return not start or cap >= 0
+    return True
+
+
+def _cumulatives_admitted(args: tuple) -> bool:
+    start, dur, res, machine, bound, _is_upper, min_machine = args
+    if min(len(dur), len(res), len(machine)) < len(start):
+        return False
+    return all(1 <= machine[i] - min_machine + 1 <= len(bound)
+               for i in range(len(start)))
+
+
+def _sum_set_admitted(args: tuple) -> bool:
+    values, weights, _selected, _total = args
+    return len(values) <= len(weights)
+
+
+CONTRACTS: dict[str, Callable[[tuple], bool]] = {
+    "fzn_cumulative": _cumulative_admitted,
+    "fzn_cumulatives": _cumulatives_admitted,
+    "fzn_sum_set": _sum_set_admitted,
+}
 
 
 # ------------------------------------------------------------ class checks
@@ -94,8 +152,12 @@ def _cumulatives_tail(args: tuple) -> bool:
     """A `duration`/`resource`/`machine` array longer than `start`.
 
     Upstream iterates only over `index_set(start)`, so the tail cannot change
-    its answer; LeanFzn's `cumulativesShapeB` requires the other arrays to be
-    at least as long as `start` and rejects the call.
+    its answer, and LeanFzn's `cumulativesShapeB` admits arrays at least as
+    long as `start` (`start.length <= duration.length` etc.), so it decides
+    the same prefix.  The *shorter* direction never reaches classification:
+    LeanFzn's gate rejects the lengths and upstream's read is out of bounds
+    (the run reports an `upstream_shape` skip), so the recorded class is the
+    longer direction -- the boundary the harness reports on.
     """
     return len(args[0]) < max(len(args[1]), len(args[2]), len(args[3]))
 
@@ -106,11 +168,19 @@ def _cumulatives_machine(args: tuple) -> bool:
     LeanFzn normalises `machine[i]` to `machine[i] - min_machine + 1` and gates
     on `1 <= machine[i] <= bound.length` (`cumulativesShapeB`); upstream's
     documented decomposition has no such gate, so a machine past the bound
-    array is decided from whatever the decomposition reads.  Every `machine`
-    entry is tested: an out-of-range number in the array's tail is just as
-    much a shape violation as one at `i < start.length`.
+    array is decided from whatever the decomposition reads.  Both sides read
+    `machine[i]` only for `i < start.length` -- the decomposition iterates
+    over `Tasks = index_set(start)` (`fzn_cumulatives_decomp.mzn`) and the
+    Lean gate scans the same range -- so only those positions are tested: an
+    out-of-range number in a longer `machine` tail is unread on both sides
+    and is not part of this class.  A `machine` shorter than `start` never
+    reaches this class either: LeanFzn's shape gate rejects the lengths and
+    upstream's read is out of bounds, so the instance belongs to the
+    array-length boundary instead.
     """
     start, machine, bound, min_machine = args[0], args[3], args[4], args[6]
+    if len(machine) < len(start):
+        return False
     return any(not 1 <= int(machine[i]) - int(min_machine) + 1 <= len(bound)
                for i in range(len(start)))
 
@@ -127,12 +197,16 @@ def _cumulatives_resource_over_bound(args: tuple) -> bool:
     and never indexes this pair.  (Probed against `sched2InterpB`:
     `resource = [3], bound = [2, 3]` is rejected, `resource = [4], bound =
     [9, 3]` is accepted, and `resource = [10], bound = [2, 9]` is rejected.)
+    A `bound` shorter than the task range has no positional entry for the
+    tasks past its end, so those tasks are not part of this class (the
+    `resource[i]`/`bound[i]` pair does not exist); the instance belongs to
+    the machine or length boundary instead.
     """
     start, duration, resource = args[0], args[1], args[2]
     machine, bound = args[3], args[4]
     if not bound:
         return False
-    for i in range(min(len(start), len(resource))):
+    for i in range(min(len(start), len(resource), len(bound))):
         if resource[i] > bound[i]:
             return True
     return False
@@ -159,7 +233,14 @@ def _gcc_low_up_cover_longer(args: tuple) -> bool:
     return len(cover) > len(up) and bool(up)
 
 
-def _gcc_cover_longer_or_low(args: tuple) -> bool:
+def _gcc_cover_longer_than_low_or_up(args: tuple) -> bool:
+    """`cover` is longer than `lower_bound` or longer than `upper_bound`.
+
+    LeanFzn's `gccLowUpProp` requires `cover.length <= low.length` and
+    `cover.length <= up.length`, so a cover past *either* bound array is
+    rejected; the class is exactly that condition, and its name (and this
+    helper's) state it.
+    """
     _xs, cover, low, up = args
     return len(cover) > len(up) or len(cover) > len(low)
 
@@ -174,51 +255,9 @@ def _gcc_short_cover(args: tuple) -> bool:
 # separated from the pinned solver's own rewrite (or is an instance *shape*
 # exclusion, not a semantic difference).  They stay decidable and reported; the
 # JSON names them in `class_only` instead of in `class`, and `why` says why.
-CLASS_ONLY: dict[str, dict[str, str]] = {
-    "fzn_cumulatives": {
-        "arrays shorter than start":
-            "the std decomposition never reads the array tails (it iterates "
-            "over `index_set(start)`), and the documented formula agrees with "
-            "LeanFzn on every instance it decides: the pair is an "
-            "argument-shape exclusion on LeanFzn's side, not a difference in "
-            "meaning",
-        "machine outside the bound range":
-            "the std decomposition reads `bound[machine[j]]`, whose undefined "
-            "result becomes vacuously true, and the pinned Gecode build shifts "
-            "`machine` by `min_machine` itself and answers sat: the "
-            "decomposition's undefined read is a shape exclusion, not a "
-            "difference in meaning",
-        "resource above the machine bound":
-            "LeanFzn requires `resource[i] <= bound[machine[i]]` for each task "
-            "(G26), while the documented `fzn_cumulatives.mzn` posts only the "
-            "per-machine capacity sum and never relates a task's resource to "
-            "its own machine's bound; the instance is decidable on both sides, "
-            "so this is class-only (a restriction on LeanFzn's side), not a "
-            "semantic difference in the upstream meaning",
-    },
-    "fzn_cumulative": {
-        "unequal array lengths":
-            "every model that reaches the `std` decomposition raises the "
-            "wrapper's compile-time `assert(index_set(s) == index_set(d) == "
-            "index_set(r))` (the result is an `assert` whose false branch is "
-            "used as a Boolean term, so the documented formula itself is "
-            "never decided); the pinned Gecode build answers sat and LeanFzn "
-            "rejects the call, so the pair is a *shape exclusion*, not a "
-            "recorded semantic difference",
-        "empty task set with negative capacity":
-            "the pinned Gecode build's `gecode_cumulatives` accepts the empty "
-            "task set with a negative capacity (sat), and LeanFzn accepts it "
-            "too (its capacity conjunct only fires when `start` is nonempty), "
-            "so the instance *agrees*; the std formula reads "
-            "`0 == card(index_set(start)) \\/ capacity >= 0`, which is where "
-            "the recorded contract difference comes from",
-        "negative duration or resource":
-            "the std formula answers unsat and LeanFzn answers false, so they "
-            "agree and there is no witness; the pinned Gecode build's "
-            "`gecode_cumulatives` ignores the sign (sat), so only its rewrite "
-            "would make the instance look like a difference",
-    },
-}
+# Which classes those are is the JSON's call (the reviewed record):
+# `class_only(name)` below reads the JSON's `class_only` lists, so the module
+# and the table cannot drift apart.
 
 
 CLASSES: dict[str, dict[str, tuple[Callable[[tuple], bool], str]]] = {
@@ -226,7 +265,8 @@ CLASSES: dict[str, dict[str, tuple[Callable[[tuple], bool], str]]] = {
         # LeanFzn: an empty task set with a negative capacity is rejected;
         # upstream accepts any array shape once `index_set(start)` is empty.
         # Class-only: the pinned solver accepts it too, so no witness can show
-        # the *documented* decomposition differing (see `CLASS_ONLY`).
+        # the *documented* decomposition differing (see the JSON's
+        # `class_only` list and its `why`).
         "empty task set with negative capacity": (_cumulative_empty_neg,
                                                   "empty_tasks"),
         # LeanFzn: `0 <= d` and `0 <= r` for every entry (SC-16).
@@ -237,13 +277,13 @@ CLASSES: dict[str, dict[str, tuple[Callable[[tuple], bool], str]]] = {
         "unequal array lengths": (_cumulative_tail, "trailing"),
     },
     "fzn_cumulatives": {
-        # All three classes are *class-only* (`CLASS_ONLY` below records why):
+        # All three classes are *class-only* (the JSON's `class_only` lists
+        # them and its `why` records why there is no separating witness):
         # probed against the pinned backends, the documented decomposition
-        # answers the same way as LeanFzn on every instance that decides, so
-        # there is no recorded semantic difference to witness.  The predicates
-        # stay here because `_class_only_table` resolves them from this table;
-        # `known_classes` (the witnessed view) subtracts `class_only` instead.
-        "arrays shorter than start": (_cumulatives_tail, "trailing"),
+        # answers the same way as LeanFzn on every instance that decides.  The
+        # predicates stay because `classify` evaluates every class of the
+        # name and the harness reports the badge from the JSON's lists.
+        "an array longer than start": (_cumulatives_tail, "trailing"),
         "machine outside the bound range": (_cumulatives_machine, "trailing"),
         "resource above the machine bound": (_cumulatives_resource_over_bound,
                                              "trailing"),
@@ -269,8 +309,8 @@ CLASSES: dict[str, dict[str, tuple[Callable[[tuple], bool], str]]] = {
         # low/up and the closed cardinality conjuncts), and upstream's
         # `fzn_global_cardinality_low_up` conjunct reads `ub[i]` only for
         # `i < cover.length`.
-        "cover longer than a bound array": (_gcc_cover_longer_or_low,
-                                           "immutable"),
+        "cover longer than lower_bound or upper_bound":
+            (_gcc_cover_longer_than_low_or_up, "immutable"),
         # A *short* cover: upstream reads `lb[i]` for `i < cover.length` only,
         # so a `lower_bound` position past the cover is unconstrained, while
         # the plain `global_cardinality` over `values` still decides the model.
@@ -279,18 +319,12 @@ CLASSES: dict[str, dict[str, tuple[Callable[[tuple], bool], str]]] = {
 }
 
 
-# The class-only predicates, extracted from `CLASSES` so the two registries
-# cannot drift: `CLASS_ONLY` only lists names, `_class_only_table` resolves them.
-# Defined after `CLASSES` (at the end of the class table) so the names exist.
+# The class-only split comes from the reviewed table (`class_only` below reads
+# `documented_findings.json`), so there is no second registry to drift: the
+# predicates live in `CLASSES`, the witnessed/class-only badge in the JSON.
 
 
 # ------------------------------------------ bridge from the instance dialect
-
-_class_only_table: dict[str, dict[str, Callable[[tuple], bool]]] = {
-    name: {cls: CLASSES[name][cls][0] for cls in classes}
-    for name, classes in CLASS_ONLY.items()
-}
-
 
 SHAPE: dict[str, list[str]] = {
     "fzn_cumulative": ["ints", "ints", "ints", "int"],
@@ -335,11 +369,15 @@ def args_of(name: str, args) -> tuple:
     return tuple(_plain(a) for a in args)
 
 
-def classify(name: str, args) -> tuple[tuple, str, tuple] | None:
+def classify(name: str, args) -> tuple[tuple, str | None, tuple] | None:
     """`(class_keys, rewrite, rewritten plain args)` when `args` is in a class.
 
     `class_keys` is every class of `name` the instance falls in (a negative
     duration *and* a shorter array is both classes, and reports both).
+    `rewrite` is `None` when no inside-contract rewrite exists for the
+    instance: the rewritten arguments are then the instance itself, because
+    claiming a normalisation that does not land inside LeanFzn's admitted
+    contract (`CONTRACTS`) would be false.
     """
     table = CLASSES.get(name)
     if table is None:
@@ -363,6 +401,15 @@ def classify(name: str, args) -> tuple[tuple, str, tuple] | None:
         rewritten = _empty_tasks(plain)
     else:  # pragma: no cover - `CLASSES` names the only rewrites
         raise ClassError(f"{name}: unknown rewrite {how!r}")
+    contract = CONTRACTS.get(name)
+    if contract is not None and how != "immutable" \
+            and not contract(rewritten):
+        # The rewrite does not land inside LeanFzn's admitted contract (a
+        # negative duration or resource survives the trailing trim, or a
+        # machine number stays past the bound array): the instance is in its
+        # classes but not rewritable, and pretending otherwise would be a
+        # false claim.  Report the classes, withhold the rewrite.
+        return tuple(cls for cls, _ in hits), None, plain
     return tuple(cls for cls, _ in hits), how, rewritten
 
 
@@ -377,32 +424,37 @@ def known_classes(name: str) -> set[str]:
 
 
 def class_only(name: str) -> set[str]:
-    """Classes of `name` that are reported but carry no checked witness."""
-    return set(CLASS_ONLY.get(name, {}))
+    """Classes of `name` that are reported but carry no checked witness.
+
+    The reviewed record is `documented_findings.json` (its `class_only`
+    lists); this reads it so the module's split and the table cannot drift
+    apart.  A name with no entry, or an unreadable table, has none.
+    """
+    path = Path(__file__).with_name("documented_findings.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    entry = data.get(name)
+    if not isinstance(entry, dict):
+        return set()
+    only = entry.get("class_only")
+    return {only} if isinstance(only, str) else set(only or [])
 
 
 def classify_all(name: str, args) -> tuple[list[str], list[str]]:
     """`(witnessed classes, class-only classes)` of `name` for `args`.
 
-    `classify` stays the *witnessed* view (the JSON's `class` list); this one
-    also covers the class-only names (`CLASS_ONLY`), so the harness reports an
-    instance in either kind and a reviewer can see which badge it carries.
+    `classify` is the single source of hits: it evaluates every class of the
+    name (witnessed or class-only), and this function only splits its hits
+    by the class-only registry (`class_only`, the JSON's reviewed lists), so
+    the two views cannot disagree about which classes an instance hits.  A
+    class in both lists is an error the harness's `check_findings` reports,
+    never a silent badge.
     """
-    plain = args_of(name, args)
-    only = class_only(name)
     hit = classify(name, args)
-    # `classify` walks every decidable class so `CLASSES` stays the single
-    # source of predicates; the *witnessed* view keeps only the classes the
-    # JSON records with a checked witness (everything outside `CLASS_ONLY`).
-    witnessed = [cls for cls in (hit[0] if hit is not None else ())
-                 if cls not in only]
-    extra = [cls for cls, pred in _class_only_preds(name).items() if pred(plain)]
-    # Classes with a checked witness are the JSON's `class` list; the module's
-    # `CLASS_ONLY` names the rest.  A class in both is an error the self-test
-    # reports (`a witnessed class is not class-only`), never a silent badge.
+    hits = list(hit[0]) if hit is not None else []
+    only = class_only(name)
+    witnessed = [cls for cls in hits if cls not in only]
+    extra = [cls for cls in hits if cls in only]
     return witnessed, extra
-
-
-def _class_only_preds(name: str) -> dict[str, Callable[[tuple], bool]]:
-    """The class-only predicates of `name` (name -> predicate)."""
-    return _class_only_table.get(name, {})

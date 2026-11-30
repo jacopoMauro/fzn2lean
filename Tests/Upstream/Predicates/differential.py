@@ -537,12 +537,10 @@ def documented_class(name: str, args: list[Val],
     only_listed = [only] if isinstance(only, str) else list(only or [])
     # The entry, not the module, decides which class a hit is reported as: a
     # class in `class` is a witnessed finding, a class in `class_only` carries
-    # the badge.  Both are decided by the module's predicates.
+    # the badge.  `classify` is the single source of hits: it evaluates every
+    # class of the name (witnessed and class-only alike).
     hit = dfindings.classify(name, args)
     hits = list(hit[0]) if hit is not None else []
-    plain = dfindings.args_of(name, args)
-    hits += [cls for cls, pred in dfindings._class_only_preds(name).items()
-             if pred(plain) and cls not in hits]
     return ([cls for cls in hits if cls in listed]
             + [f"{cls} [class-only]" for cls in hits
                if cls in only_listed and cls not in listed])
@@ -1080,6 +1078,38 @@ def self_test() -> int:
     status, _ = decide({"compared": 1, "disagree": 1}, allow_documented=True)
     check("the outside-class disagreement fails with --allow-documented",
           status == 1)
+
+    # 6b. A rewrite must land inside LeanFzn's admitted contract or be
+    #     withheld.  An `fzn_cumulative` instance with unequal lengths *and* a
+    #     negative resource at a read position (`i < start.length`) keeps the
+    #     negative through the trailing trim, so no inside-contract rewrite
+    #     exists; a negative only in the unread tail is trimmed away and the
+    #     rewrite stands.  A `machine` shorter than `start` is the array-length
+    #     boundary (both sides read `machine[i]` only for `i < start.length`),
+    #     never the machine-range class, and an out-of-range machine in a
+    #     longer tail is unread on both sides.
+    surviving = [arr(0), arr(1, 1), arr(-1, 1), Val("int", 5)]
+    hit = dfindings.classify("fzn_cumulative", surviving)
+    check("a surviving negative withholds the rewrite",
+          hit is not None and hit[1] is None)
+    tail_only = [arr(0), arr(1, 1), arr(1, -1), Val("int", 5)]
+    hit = dfindings.classify("fzn_cumulative", tail_only)
+    check("a negative only in the unread tail stays rewritable",
+          hit is not None and hit[1] == "trailing"
+          and hit[2] == ([0], [1], [1], 5))
+    shorter_machine = [arr(0, 1), arr(1, 1), arr(1, 1), arr(1), arr(5),
+                       Val("bool", True), Val("int", 1)]
+    witnessed, extra = dfindings.classify_all("fzn_cumulatives",
+                                              shorter_machine)
+    check("a machine shorter than start is not the machine class",
+          "machine outside the bound range" not in witnessed + extra)
+    longer_machine = [arr(0), arr(1), arr(1), arr(1, 99), arr(5),
+                      Val("bool", True), Val("int", 1)]
+    witnessed, extra = dfindings.classify_all("fzn_cumulatives",
+                                               longer_machine)
+    check("an out-of-range machine in the unread tail is not the machine "
+          "class",
+          "machine outside the bound range" not in witnessed + extra)
 
     # 7. An unknown class (or the retired "any") is a harness error, not a
     #    match: `main` must exit non-zero.  The failure is raised before the

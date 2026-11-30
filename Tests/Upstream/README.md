@@ -27,7 +27,7 @@ A run **fails** on any of: a missing tool, an unreadable table, an empty
 comparison set, a disagreement, a MiniZinc error/timeout/crash, a Lean-side
 answer missing for a generated instance, a documented finding without
 `--allow-documented`, or a recorded finding whose class the harness cannot
-decide.  `--self-test` exercises those paths (36 cases) without needing Lean or
+decide.  `--self-test` exercises those paths (70 cases) without needing Lean or
 MiniZinc; `Tests/Audits/test_differential_policy.py` pins the policy,
 `Tests/Audits/test_differential_fixtures.py` pins the extractor, and both pin
 the class rules below.

@@ -4,12 +4,13 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: 29 November 2026, describing `main` with the C1 landing
-(reference-semantics test gaps) on top of `fd83d6c`. The latest landings are
-R1 (upstream reference semantics repaired), R2 (differential exemptions
-narrowed to decidable classes), R3 (strict native-seam shape), C0 (unsupported
-timing claim withdrawn) and C1 (test gaps closed, never-run `tests_upstream`
-exe repaired). No upstream *equivalence* is claimed.
+Last updated: 29 November 2026, describing `main` with the C2 landing
+(the differential review findings) on top of the C1 landing. The latest
+landings are R1 (upstream reference semantics repaired), R2 (differential
+exemptions narrowed to decidable classes), R3 (strict native-seam shape), C0
+(unsupported timing claim withdrawn), C1 (test gaps closed, never-run
+`tests_upstream` exe repaired) and C2 (documented-findings review findings
+closed). No upstream *equivalence* is claimed.
 
 ## What is certified
 
@@ -94,6 +95,7 @@ change is **not** validated, and the tables above do not cover it.
 | --- | --- | --- |
 | `431b908` (`C0 docs: land the 29 November status update`) | maintainer's documentation-only update: `audits/STATUS.md` rewrite (per-revision evidence, pending table, open gaps), `README.md`/`audits/README.md` wording, `specification/certificates.md` shelving note; no source, script or test changed | V1 full gates on the final batch B1 revision; no code-level check is owed beyond the static checks recorded above |
 | `C1: reference-semantics test gaps` | `Tests/Specification/UpstreamTest.lean`: kernel-checked `upstreamNames_satisfiable` replaces the executed `evalHolds` transcription, boundary cases added, `main` moved to top level so `tests_upstream` actually runs (it never did, see the C1 repair below); `audits/check_upstream_citations.py` `--self-test` + gate stage `upstream-citations-self-test` in `audits/run_gates.sh` | V1 full gates on the final batch B1 revision (the exe row should re-pass with real output); hashes to be filled by the next documentation commit |
+| `C2: differential review findings` | `Tests/Upstream/Predicates/documented_findings.py`: rewrite-contract validation (`CONTRACTS`), total `machine`/`bound` class predicates, the length class renamed to `an array longer than start`, `classify`/`classify_all` unified with the JSON as the split source, the closed-GCC class renamed; `documented_findings.json` and SC-17 wording aligned; `Tests/Upstream/README.md` count enforced by a test (70 cases); six new unit tests | V1 full gates on the final batch B1 revision; the quick differential re-run reproduced the recorded counts exactly (411 agree, 0 disagree, 8 findings, 101 `upstream_shape`, 76 empty-edge, 13 uncovered), so no differential full run is owed beyond V2 |
 
 On the verification machine, from a clean checkout of the revision:
 
@@ -168,21 +170,21 @@ documented decomposition and reported as a skip.
 - 13 names are never compared, and 101 instances are `upstream_shape` skips.
 - Solver verdicts are not cross-checked against the checker and MiniZinc on
   these instances.
-- Review findings still open in
-  `Tests/Upstream/Predicates/documented_findings.py`:
-  - an instance with both unequal lengths and a negative resource is rewritten
-    by trimming only, so the rewritten instance can keep the negative value;
-  - `_cumulatives_machine` scans only `range(len(start))`, although its
-    docstring says every entry is tested, and raises `IndexError` when
-    `machine` is shorter than `start`;
-  - the class "arrays shorter than start" is decided by a predicate that tests
-    for *longer* arrays;
-  - `classify` returns every hit while `classify_all` separates witnessed from
-    class-only hits;
-  - `_gcc_cover_longer_or_low` and its class name "cover longer than a bound
-    array" do not match.
-- `Tests/Upstream/README.md` states 36 self-test cases; the self-test now
-  prints more.
+- The C2 review findings in `Tests/Upstream/Predicates/documented_findings.py`
+  are closed: a rewrite is claimed only when it lands inside LeanFzn's
+  admitted contract (per-name `CONTRACTS` predicates; an `fzn_cumulative`
+  call whose negative resource survives the trim is reported in its classes
+  with the rewrite withheld), `_cumulatives_machine` and
+  `_cumulatives_resource_over_bound` are total (a shorter `machine`/`bound`
+  is the length or machine boundary, and a longer `machine` tail is unread
+  on both sides), the length class is renamed to what it covers (`an array
+  longer than start`, matching the decomposition's reads and
+  `cumulativesShapeB`), `classify` is the single source of hits and
+  `classify_all` only splits them by the JSON's reviewed `class_only`
+  lists (a test pins their agreement on every witness), and the closed-GCC
+  class and helper are renamed to `cover longer than lower_bound or
+  upper_bound`/`_gcc_cover_longer_than_low_or_up`. The README's self-test
+  count is enforced by a test (70 cases).
 
 ### Other
 
