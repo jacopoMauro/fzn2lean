@@ -129,13 +129,15 @@ def main : IO UInt32 := do
      constraint set_card(b, 1);
      solve satisfy;"
   let (solveCode, solvedText) ← runCli ["solve", arrayModelPath]
-  st ← st.check "solver emits non-final multi-element set in an array"
+  st ← st.check "solver emits selected non-final multi-element set in an array"
     (solveCode == 0 && (solvedText.splitOn "\n").contains
-      "ss = array1d ( 1 .. 2 , [ { 1 , 2 } , { 1 } ] ) ; ")
-  IO.FS.writeFile arraySolPath solvedText
+      "ss = array1d ( 1 .. 2 , [ { 1 , 2 } , { 1 } ] ) ; " &&
+     !(solvedText.splitOn "\n").any (fun ln => ln.startsWith "a =" || ln.startsWith "b ="))
+  let (allCode, allText) ← runCli ["solve", "--all-vars", arrayModelPath]
+  IO.FS.writeFile arraySolPath allText
   let (checkCode, _) ← runCli ["check", arrayModelPath, arraySolPath]
-  st ← st.check "check accepts solve's actual multi-element-set array output"
-    (checkCode == 0)
+  st ← st.check "check accepts solve --all-vars's multi-element-set array output"
+    (allCode == 0 && checkCode == 0)
   if st.failed == 0 then
     IO.println s!"set emission: {st.passed}/{st.passed + st.failed} checks passed"
     return 0

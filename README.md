@@ -426,8 +426,9 @@ optimization and restarts.
 | Option | What it does |
 | --- | --- |
 | `--engine=core` | Use the array-based Core solver, which is already the default. |
-| `--report=text` | Default output: the FlatZinc text format documented above, byte for byte. |
-| `--report=jsonl-v1` | Opt-in frozen JSONL v1 stream on stdout (see [solver_protocol.md](specification/solver_protocol.md)); it is a reporting/transport mode and selects the same Core solver and search. |
+| `--report=text` | Default output: FlatZinc text format (`----------`, `==========`, `=====UNSATISFIABLE=====`) projecting declared variables annotated with `output_var` or `output_array` in declaration order (proved projection `emitSelectedSolution_projection`). |
+| `--all-vars` | Emit every declared variable in text mode (full input accepted by `leanfzn check`). |
+| `--report=jsonl-v1` | Opt-in frozen JSONL v1 stream on stdout (see [solver_protocol.md](specification/solver_protocol.md)); keeps full `entries` alongside `model.outputs` and selects the same Core solver and search. |
 | `--var=minc` | Choose an unfixed variable with the fewest remaining allowed values. |
 | `--var=annot` | Prioritize variables using the model's search annotation groups; break equal priorities by smallest remaining domain. |
 | `--var=act` | Prioritize variables involved in learned conflicts, using scores that decay over time. Break equal scores by smallest remaining domain. |

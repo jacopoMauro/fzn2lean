@@ -281,11 +281,9 @@ yourself:
 
 ```bash
 minizinc -c --solver leanfzn model.mzn data.dzn --fzn model.fzn --ozn model.ozn
-.lake/build/bin/leanfzn solve model.fzn > model.sol
-.lake/build/bin/leanfzn check model.fzn model.sol
-minizinc --ozn-file model.ozn < model.sol    # only if the model has no
-                                             # non-output variables; otherwise
-                                             # use the wrapper, which filters them
+.lake/build/bin/leanfzn solve --all-vars model.fzn > model.all.sol
+.lake/build/bin/leanfzn check model.fzn model.all.sol
+.lake/build/bin/leanfzn solve model.fzn | minizinc --ozn-file model.ozn
 ```
 
 ## Challenge test

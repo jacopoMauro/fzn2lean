@@ -87,6 +87,10 @@ def parseReportMode (args : List String) : Except String (ReportMode × List Str
             else go rest mode (arg :: kept)
   go args .text []
 
+/-- Extract `--all-vars` from solver arguments without altering other flags. -/
+def parseAllVars (args : List String) : Bool × List String :=
+  (args.elem "--all-vars", args.filter (· != "--all-vars"))
+
 /-! ## The `check` subcommand
 
 The CLI front door runs `LeanFzn.Checker.checkModelSolutionFast`, which
@@ -216,7 +220,8 @@ private def runSolve (args : List String) : IO UInt32 := do
       IO.eprintln s!"leanfzn: {e}"
       return 2
   | .ok (mode, args) =>
-      let sink ← ReportSink.new mode
+      let (allVars, args) := parseAllVars args
+      let sink ← ReportSink.new mode allVars
       -- In JSONL mode the handshake is the first stdout line, even when a
       -- later argument, source read or model parse fails.
       sink.start

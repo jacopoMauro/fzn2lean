@@ -69,7 +69,7 @@ def runModel (dir : System.FilePath) (name text : String) :
     IO (System.FilePath × UInt32 × String) := do
   let path := dir / s!"{name}.fzn"
   IO.FS.writeFile path text
-  let (code, out) ← runCli ["solve", path.toString]
+  let (code, out) ← runCli ["solve", "--all-vars", path.toString]
   return (path, code, out)
 
 def main : IO UInt32 := do

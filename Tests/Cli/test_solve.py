@@ -210,6 +210,101 @@ class CoreOnlyCLI(unittest.TestCase):
                 self.assertEqual(result.stdout, '')
                 self.assertNotIn('cannot read', result.stderr)
 
+    def test_default_text_projects_output_annotations(self):
+        source = (
+            'var 1..3: h;\n'
+            'var 1..3: x :: output_var;\n'
+            'array [1..2] of var int: arr :: output_array([1..2]) = [x, h];\n'
+            'constraint int_eq(x, 2);\n'
+            'constraint int_eq(h, 3);\n'
+            'solve satisfy;\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / 'proj.fzn'
+            model.write_text(source)
+            default_res = subprocess.run(
+                [str(BIN), 'solve', str(model)],
+                text=True, capture_output=True, timeout=20)
+            self.assertEqual(default_res.returncode, 0, default_res.stderr)
+            self.assertTrue(default_res.stdout.rstrip().endswith('----------'),
+                            default_res.stdout)
+            self.assert_assignment(default_res, 'x', 2)
+            self.assertRegex(default_res.stdout,
+                             r'(?m)^arr\s*=\s*array1d\s*\(\s*1\s*\.\.\s*2\s*,\s*\[\s*2\s*,\s*3\s*\]\s*\)\s*;[ \t]*$')
+            self.assertNotRegex(default_res.stdout, r'(?m)^h\s*=')
+            # Projected output omits `h`, so `leanfzn check` rejects it unless `--all-vars` is passed.
+            proj_sol = Path(tmp) / 'proj.sol'
+            proj_sol.write_text(default_res.stdout)
+            proj_chk = subprocess.run(
+                [str(BIN), 'check', str(model), str(proj_sol)],
+                text=True, capture_output=True, timeout=20)
+            self.assertEqual(proj_chk.returncode, 1, proj_chk.stdout + proj_chk.stderr)
+
+            all_res = self.solve(source, '--all-vars')
+            self.assertEqual(all_res.returncode, 0, all_res.stderr)
+            self.assert_assignment(all_res, 'h', 3)
+            self.assert_assignment(all_res, 'x', 2)
+
+    def test_default_text_without_output_annotations_emits_separator_only(self):
+        source = 'var 1..3: x;\nconstraint int_eq(x, 2);\nsolve satisfy;\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / 'bare.fzn'
+            model.write_text(source)
+            res = subprocess.run(
+                [str(BIN), 'solve', str(model)],
+                text=True, capture_output=True, timeout=20)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout, '----------\n')
+        all_res = self.solve(source, '--all-vars')
+        self.assertEqual(all_res.returncode, 0, all_res.stderr)
+        self.assert_assignment(all_res, 'x', 2)
+
+    def test_all_vars_works_across_routes(self):
+        source = (
+            'var 0..2: h;\n'
+            'var 0..2: obj :: output_var;\n'
+            'constraint int_eq(h, obj);\n'
+            'solve minimize obj;\n'
+        )
+        for flags in [(), ('--opt=seeded',), ('--primal=lns',), ('--threads=2',), ('--phase-stats',)]:
+            with self.subTest(flags=flags):
+                res = self.solve(source, '--all-vars', *flags)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertTrue(res.stdout.rstrip().endswith('=========='), res.stdout)
+                self.assert_assignment(res, 'h', 0)
+                self.assert_assignment(res, 'obj', 0)
+
+    def test_all_vars_with_jsonl_preserves_full_entries_and_outputs(self):
+        import json
+        source = (
+            'var 1..3: h;\n'
+            'var 1..3: x :: output_var;\n'
+            'constraint int_eq(x, 2);\n'
+            'constraint int_eq(h, 3);\n'
+            'solve satisfy;\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / 'jsonl.fzn'
+            model.write_text(source)
+            res = subprocess.run(
+                [str(BIN), 'solve', '--report=jsonl-v1', '--all-vars', str(model)],
+                text=True, capture_output=True, timeout=20)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            events = [json.loads(line) for line in res.stdout.splitlines()]
+            self.assertEqual(events[1]['event'], 'model')
+            self.assertEqual(events[1]['outputs'], ['x'])
+            self.assertEqual(events[2]['event'], 'solution')
+            self.assertEqual([e['name'] for e in events[2]['entries']], ['h', 'x'])
+            self.assertEqual(events[3], {'event': 'terminal', 'kind': 'sat', 'exit': 0})
+
+    def test_all_vars_value_is_rejected(self):
+        res = subprocess.run(
+            [str(BIN), 'solve', '--all-vars=1', '/nonexistent/core-only-test.fzn'],
+            text=True, capture_output=True, timeout=10)
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertEqual(res.stdout, '')
+        self.assertIn("unknown option '--all-vars=1'", res.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

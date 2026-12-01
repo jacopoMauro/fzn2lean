@@ -602,7 +602,7 @@ def safe_name(text: str) -> str:
 def evaluate(ctx: dict, model_path: Path, case_id: str,
              check_witness: bool = True) -> dict:
     kind = sm.model_info(model_path)[1]
-    core = run_capped([str(ctx["binary"]), "solve", str(model_path)],
+    core = run_capped([str(ctx["binary"]), "solve", "--all-vars", str(model_path)],
                       ctx["cap"])
     # fzn-gecode mmaps its input; some workspace filesystems (virtiofs) do not
     # support mmap, so feed it a byte-identical copy on the local temp dir.

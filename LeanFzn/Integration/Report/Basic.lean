@@ -18,7 +18,7 @@ DAG:
 -/
 import LeanFzn.Integration.Public.Solve
 import LeanFzn.Integration.Optimization.Basic
-import LeanFzn.Integration.Emit.Basic
+import LeanFzn.Integration.Emit.Model
 
 namespace LeanFzn.Integration.Report
 open LeanFzn LeanFzn.Semantics LeanFzn.Compiler
@@ -209,20 +209,11 @@ structure ModelInfo where
   outputs : List String
   deriving Repr
 
-/-- The annotation list of a variable declaration. -/
-private def varDeclAnns : VarDeclItem → List Annotation
-  | .basic _ _ anns _ | .array _ _ anns _ => anns
-
-/-- An annotation marks a declared variable for output when its name is
-    `output_var` or `output_array`, in identifier or call form.  Annotation
-    arguments are never inspected. -/
-private def isOutputAnnotation : Annotation → Bool
-  | .ident x => x.name == "output_var" || x.name == "output_array"
-  | .call x _ => x.name == "output_var" || x.name == "output_array"
-
 /-- Build the protocol metadata from the parsed AST: the solve mode, the bare
     identifier objective (if any), and the `output_var`/`output_array`
-    annotated variable names in declaration order without duplicates. -/
+    annotated variable names in declaration order without duplicates.
+    Uses `outputVariables` from `Integration.Emit.Model` so JSONL metadata
+    and FlatZinc text selection share one definition. -/
 def modelInfo (m : Model) : ModelInfo :=
   let mode : SolveMode :=
     match m.solve with
@@ -239,8 +230,7 @@ def modelInfo (m : Model) : ModelInfo :=
         | .ident x => some x.name
         | .lit _ => none
   let outputs : List String :=
-    (m.variables.filterMap fun d =>
-      if (varDeclAnns d).any isOutputAnnotation then some d.name.name else none).eraseDups
+    ((outputVariables m).map fun d => d.name.name).eraseDups
   ⟨mode, objective, outputs⟩
 
 /-! ## Error kinds -/
@@ -293,5 +283,22 @@ def outputNamesPrintableB (m : Model) : Bool :=
 def renderSolutionText (m : Model) (store : Store) : String :=
   let entries := (certifiedEntryPairs m store).map Prod.snd
   "\n".intercalate entries ++ (if entries.isEmpty then "" else "\n") ++ solutionSeparator
+
+/-- One solution entry per `output_var` / `output_array` declared variable,
+    in declaration order. -/
+def selectedEntryPairs (m : Model) (store : Store) : List (String × String) :=
+  (outputVariables m).filterMap fun d =>
+    (store d.name).map fun v => (d.name.name, emitDeclEntry d v)
+
+/-- The canonical FlatZinc text of one projected solution (`output_var` /
+    `output_array` declarations only, then `----------`). -/
+def renderSelectedSolutionText (m : Model) (store : Store) : String :=
+  let entries := (selectedEntryPairs m store).map Prod.snd
+  "\n".intercalate entries ++ (if entries.isEmpty then "" else "\n") ++ solutionSeparator
+
+/-- Text-mode solution renderer controlled by `--all-vars`: all declarations
+    when `allVars = true`, `output_var`/`output_array` projection otherwise. -/
+def renderSolutionTextFor (allVars : Bool) (m : Model) (store : Store) : String :=
+  if allVars then renderSolutionText m store else renderSelectedSolutionText m store
 
 end LeanFzn.Integration.Report

@@ -870,7 +870,7 @@ def run_leanfzn_solve(fzn_path: Path, leanfzn: Path, timeout: int) -> SolverResu
     """Run `leanfzn solve` on one `.fzn` model and classify the verdict."""
     try:
         p = subprocess.run(
-            [str(leanfzn), "solve", str(fzn_path)],
+            [str(leanfzn), "solve", "--all-vars", str(fzn_path)],
             cwd=fzn_path.parent, text=True, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return SolverResult("unknown", detail="timeout")

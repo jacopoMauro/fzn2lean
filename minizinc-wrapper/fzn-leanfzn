@@ -64,7 +64,7 @@ VALUE_OPTIONS = {
     "--primal-time", "--prop", "--presolve", "--conflict-limit", "--strategy",
     "--engine",
 }
-BOOL_OPTIONS = {"--heur-obj-prio", "--heur-obj-bias", "--heur-act", "--phase-stats"}
+BOOL_OPTIONS = {"--all-vars", "--heur-obj-prio", "--heur-obj-bias", "--heur-act", "--phase-stats"}
 
 STATS_PREFIX = "leanfzn: stats: "
 TIMING_PREFIX = "leanfzn: timing: "

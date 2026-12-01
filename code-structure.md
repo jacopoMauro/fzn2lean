@@ -192,7 +192,7 @@ namespaces; the retired solver and its exclusive historical proofs are removed.
 | `Public/PhaseStats` | Adds stderr observations to compile and search stages. The gated satisfaction route carries an erased proof relating the returned value to the unphased solver, with its existing array-rejection message preserved. |
 | `Public/PhaseStats` | Dev-only `--phase-stats` observation layer: it re-runs the same compiler composition and the same `initState`/`coreSolveFrom` calls as the certified entries, separated by stderr timestamps and `/proc/self/status` reads. It changes no verdict, solution or counter and is not on the ordinary path. |
 | `Config/Parse` | `parseCoreSolveFlags` validates Core options and rejects the retired kernel engine. Compatibility parsing helpers remain for a separate shared-code cleanup. |
-| `Emit/Model` | Source-store rendering extracted from old source solving, with no backend dependency. |
+| `Emit/Model`, `Emit/TokenRoundTrip`, `Emit/RoundTrip` | Source-store rendering (`emitCertifiedSolution` for all declarations, `outputVariables`/`emitSelectedSolution` for `output_var`/`output_array` projection) with proved round-trip and projection theorems (`emitSelectedSolution_projection`, `emitSelectedSolution_filter_projection`) and no backend dependency. |
 
 `Solver/Core` still defines the shared compact `Dom`; Engine defines its own
 array-oriented `DomC`. List-based mathematical enumeration and front-end lists

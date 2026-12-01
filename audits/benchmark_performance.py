@@ -361,7 +361,7 @@ def main():
             row = {'id':case['id'], 'rep':rep, 'family':case['family'],
                    'expected':case['expected'], 'input_sha256':digest(path),
                    'objective_var':objective_var}
-            row['solve'] = run([str(binary),'solve',str(path)], min(TIERS[args.tier], remaining),
+            row['solve'] = run([str(binary),'solve','--all-vars',str(path)], min(TIERS[args.tier], remaining),
                                output/(label+'.stdout'), output/(label+'.stderr'),
                                objective_var=objective_var, poll_s=args.poll_interval)
             text = Path(row['solve']['stdout']).read_text(errors='replace')

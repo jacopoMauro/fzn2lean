@@ -61,7 +61,7 @@ def main() -> int:
     comparisons: collections.Counter[str] = collections.Counter()
     with (args.out / "instances.jsonl").open("w", encoding="utf-8") as out:
         for i, path in enumerate(files, 1):
-            rc, stdout, stderr = run([str(binary), "solve", str(path)], args.cap)
+            rc, stdout, stderr = run([str(binary), "solve", "--all-vars", str(path)], args.cap)
             (args.out / f"{i:06}.stdout").write_text(stdout, encoding="utf-8")
             (args.out / f"{i:06}.stderr").write_text(stderr, encoding="utf-8")
             blocks = []

@@ -49,7 +49,7 @@ run packing  '%%%mzn-stat: failures=' -s
 # emitted solution with the verified checker.
 for name in queens packing; do
   if "$MZN" -c --solver "$MSC" "$DIR/examples/$name.mzn" --fzn "$TMP/$name.fzn" --ozn "$TMP/$name.ozn" >/dev/null 2>&1 \
-     && "$LEANFZN" solve "$TMP/$name.fzn" > "$TMP/$name.sol" 2>/dev/null \
+     && "$LEANFZN" solve --all-vars "$TMP/$name.fzn" > "$TMP/$name.sol" 2>/dev/null \
      && grep -qx -- '----------' "$TMP/$name.sol" \
      && "$LEANFZN" check "$TMP/$name.fzn" "$TMP/$name.sol" >/dev/null 2>&1; then
     echo "PASS  check $name"

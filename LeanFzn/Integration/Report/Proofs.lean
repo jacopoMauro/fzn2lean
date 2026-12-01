@@ -599,4 +599,97 @@ theorem solutionEntriesComplete_of_satisfies {m : Model} {store : Store}
     solutionEntriesComplete m (certifiedEntryPairs m store) = true := by
   simp [solutionEntriesComplete, certifiedEntryPairs_length_eq_of_satisfies hs]
 
+/-! ## W8 — output selection and `modelInfo.outputs` correspondence -/
+
+/-- The snd projection of the selected-output pairs matches `selectedEntries`. -/
+theorem selectedEntryPairs_snd (m : Model) (store : Store) :
+    (selectedEntryPairs m store).map Prod.snd = selectedEntries m store := by
+  rw [selectedEntries_eq_render]
+  simp only [selectedEntryPairs, emittedStoreTokenLines, emitDeclEntry, List.map_filterMap]
+  congr 1
+  funext d
+  cases store d.name <;> rfl
+
+/-- With every selected output variable present in the store, the fst projection
+    of `selectedEntryPairs` is the selected declaration name list in order. -/
+theorem selectedEntryPairs_fst {m : Model} {store : Store}
+    (h : ∀ d ∈ outputVariables m, ∃ v, store d.name = some v) :
+    (selectedEntryPairs m store).map Prod.fst =
+      (outputVariables m).map (fun d => d.name.name) := by
+  simpa only [selectedEntryPairs] using
+    certifiedEntryPairs_fst_aux (outputVariables m) store h
+
+/-- The pure selected-output text renderer equals `emitSelectedSolution`. -/
+theorem renderSelectedSolutionText_eq_emitSelectedSolution (m : Model) (store : Store) :
+    renderSelectedSolutionText m store = emitSelectedSolution m store := by
+  simp [renderSelectedSolutionText, emitSelectedSolution, formatEntriesWithSeparator,
+    selectedEntryPairs_snd]
+
+/-- `--all-vars` text rendering emits the full certified solution text. -/
+theorem renderSolutionTextFor_true (m : Model) (store : Store) :
+    renderSolutionTextFor true m store = emitCertifiedSolution m store := by
+  simp [renderSolutionTextFor, renderSolutionText_eq_emitCertifiedSolution]
+
+/-- Default text rendering emits the `output_var`/`output_array` projection. -/
+theorem renderSolutionTextFor_false (m : Model) (store : Store) :
+    renderSolutionTextFor false m store = emitSelectedSolution m store := by
+  simp [renderSolutionTextFor, renderSelectedSolutionText_eq_emitSelectedSolution]
+
+/-- Every parsed projected entry binds to an output-annotated declaration in
+    order, forms a sublist of the full certified output, and preserves its
+    store value under the driver's printable-name gate. -/
+theorem selected_entries_bind_of_gate {m : Model} {store : Store}
+    (hs : Satisfies fullSig fullInterp m store)
+    (hg : outputNamesPrintableB m = true) :
+    ∃ es full,
+      parseSolution (stripSeparators (emitSelectedSolution m store)) = .ok es ∧
+      parseSolution (stripSeparators (emitCertifiedSolution m store)) = .ok full ∧
+      List.Sublist es full ∧
+      es.map Entry.name = (selectedEntryPairs m store).map Prod.fst ∧
+      (∀ e ∈ es, ∃ d ∈ m.variables, ∃ v,
+        isOutputDecl d = true ∧ e.name = d.name.name ∧
+        store d.name = some v ∧ SolValueMatches e.value v) := by
+  obtain ⟨es, full, hparse, hfull, hsub, hnames, hdenote, -⟩ :=
+    emitSelectedSolution_projection (sig := fullSig) (pred := fullInterp) hs
+      (outputNamesPrintableB_sound hg)
+  refine ⟨es, full, hparse, hfull, hsub, ?_, hdenote⟩
+  rw [hnames]
+  have hlook : ∀ d ∈ outputVariables m, ∃ v, store d.name = some v := by
+    intro d hd
+    obtain ⟨v, hv, -⟩ := declValueFits_of_satisfiesDyn hs.2 (List.mem_filter.mp hd).1
+    exact ⟨v, hv⟩
+  rw [selectedEntryPairs_fst hlook]
+
+/-- JSONL `model.outputs` contains the exact same variable names selected for
+    projected text output. -/
+theorem modelInfo_outputs_mem_iff (m : Model) (x : String) :
+    x ∈ (modelInfo m).outputs ↔ x ∈ (outputVariables m).map (fun d => d.name.name) := by
+  simp [modelInfo, List.mem_eraseDups]
+
+private theorem eraseDups_eq_self_aux :
+    ∀ (n : Nat) (l : List String), l.length ≤ n → l.Nodup → l.eraseDups = l
+  | _, [], _, _ => rfl
+  | 0, _ :: _, hlen, _ => by simp at hlen
+  | n + 1, a :: as, hlen, hnd => by
+      simp only [List.nodup_cons] at hnd
+      rw [List.eraseDups_cons]
+      have hfilt : as.filter (fun b => !b == a) = as :=
+        List.filter_eq_self.mpr (fun b hb => by
+          have hne : b ≠ a := fun h => hnd.1 (h ▸ hb)
+          simp [hne])
+      rw [hfilt, eraseDups_eq_self_aux n as (by simp at hlen; omega) hnd.2]
+
+/-- Under unique declaration names, `modelInfo.outputs` equals the selected
+    output declaration names in exact declaration order. -/
+theorem modelInfo_outputs_eq_of_nodup {m : Model}
+    (hnd : (m.variables.map (fun d => d.name.name)).Nodup) :
+    (modelInfo m).outputs = (outputVariables m).map (fun d => d.name.name) := by
+  have hsub : List.Sublist ((outputVariables m).map (fun d => d.name.name))
+      (m.variables.map (fun d => d.name.name)) :=
+    List.Sublist.map _ List.filter_sublist
+  have hnd_sel : ((outputVariables m).map (fun d => d.name.name)).Nodup :=
+    hnd.sublist hsub
+  simp only [modelInfo]
+  exact eraseDups_eq_self_aux _ _ (Nat.le_refl _) hnd_sel
+
 end LeanFzn.Integration.Report

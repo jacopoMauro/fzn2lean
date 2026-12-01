@@ -75,13 +75,14 @@ theorem ReportSinkState.recordSolutions_last {α : Type} (st : ReportSinkState)
 /-- The driver's report sink.  One sink is shared by all workers of a route. -/
 structure ReportSink where
   mode : ReportMode
+  allVars : Bool := false
   state : IO.Ref ReportSinkState
 
 namespace ReportSink
 
-/-- Create an empty sink for the selected mode. -/
-def new (mode : ReportMode) : IO ReportSink := do
-  return { mode := mode, state := ← IO.mkRef ({} : ReportSinkState) }
+/-- Create an empty sink for the selected mode and variable-selection policy. -/
+def new (mode : ReportMode) (allVars : Bool := false) : IO ReportSink := do
+  return { mode := mode, allVars := allVars, state := ← IO.mkRef ({} : ReportSinkState) }
 
 /-- Record a sink failure without changing the mode or the last id. -/
 def markFailed (s : ReportSink) : IO Unit :=
@@ -132,7 +133,7 @@ def solution (s : ReportSink) (m : Model) (store : Store) : IO Bool := do
         let id := st.nextId
         match s.mode with
         | .text =>
-            IO.println (renderSolutionText m store)
+            IO.println (renderSolutionTextFor s.allVars m store)
             (← IO.getStdout).flush
         | .jsonlV1 =>
             writeEvent (.solution id pairs objective)

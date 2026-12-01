@@ -358,7 +358,7 @@ def main() -> int:
                     stdout_path = outdir / (label + ".stdout")
                     stderr_path = outdir / (label + ".stderr")
                     rc, wall, first, timed_out = run_pinned(
-                        [str(binary), "solve", *flags, model],
+                        [str(binary), "solve", "--all-vars", *flags, model],
                         stdout_path, stderr_path, args.cap, cores)
                     stdout = stdout_path.read_text(errors="replace")
                     n_solutions = sum(1 for line in stdout.splitlines()

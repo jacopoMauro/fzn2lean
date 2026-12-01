@@ -519,7 +519,7 @@ def run_one(binary: str, model: str, limit: int, cap: int,
     cmd = ["timeout", "--signal=KILL", str(cap)]
     if not no_taskset:
         cmd += ["taskset", "-c", str(core)]
-    cmd += [binary, "solve", model, "--stats",
+    cmd += [binary, "solve", model, "--all-vars", "--stats",
             f"--conflict-limit={limit}"] + flags
     start = time.perf_counter()
     timed_out = False

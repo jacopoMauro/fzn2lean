@@ -257,4 +257,109 @@ theorem emittedStoreEntries_names (ds : List VarDeclItem) (store : Store)
         List.map_cons, emittedDeclEntry]
       exact congrArg (d.name.name :: ·) (ih (fun e he => h e (by simp [he])))
 
+/-- The selected-output executable entries equal the rendered output-selected
+    token chunks. -/
+theorem selectedEntries_eq_render (m : Model) (store : Store) :
+    selectedEntries m store =
+      (emittedStoreTokenLines (outputVariables m) store).map renderSolutionTokens := by
+  simp only [selectedEntries, certifiedEntriesFor, emittedStoreTokenLines, emitDeclEntry,
+    List.map_filterMap]
+  congr 1
+  funext d
+  cases store d.name <;> rfl
+
+/-- `filterMap` over a filtered list is a sublist of `filterMap` over the whole list. -/
+theorem filterMap_filter_sublist {α β : Type} (l : List α) (p : α → Bool)
+    (f : α → Option β) :
+    List.Sublist ((l.filter p).filterMap f) (l.filterMap f) := by
+  induction l with
+  | nil => simp
+  | cons a as ih =>
+      simp only [List.filter_cons]
+      cases hp : p a
+      · simp only [Bool.false_eq_true, ↓reduceIte, List.filterMap_cons]
+        cases hfa : f a
+        · exact ih
+        · exact List.Sublist.cons _ ih
+      · simp only [↓reduceIte, List.filterMap_cons]
+        cases hfa : f a
+        · exact ih
+        · exact List.Sublist.cons_cons _ ih
+
+/-- The decoded selected-output entries are an order-preserving sublist of all
+    emitted entries. -/
+theorem emittedStoreEntries_outputVariables_sublist (m : Model) (store : Store) :
+    List.Sublist (emittedStoreEntries (outputVariables m) store)
+      (emittedStoreEntries m.variables store) :=
+  filterMap_filter_sublist m.variables isOutputDecl
+    (fun d => (store d.name).map (emittedDeclEntry d))
+
+/-- Every decoded declaration entry carries that declaration's name. -/
+theorem emittedDeclEntry_name (d : VarDeclItem) (v : Value) :
+    (emittedDeclEntry d v).name = d.name.name := by
+  cases d <;> rfl
+
+/-- Filtering declarations by a name-determined predicate commutes with `emittedStoreEntries`. -/
+theorem emittedStoreEntries_filter_eq_of_pred (ds : List VarDeclItem)
+    (p : VarDeclItem → Bool) (q : String → Bool) (store : Store)
+    (hagree : ∀ d ∈ ds, p d = q d.name.name) :
+    emittedStoreEntries (ds.filter p) store =
+      (emittedStoreEntries ds store).filter (fun e => q e.name) := by
+  induction ds with
+  | nil => simp [emittedStoreEntries]
+  | cons d ds ih =>
+      have hd : p d = q d.name.name := hagree d (by simp)
+      have htail : ∀ d' ∈ ds, p d' = q d'.name.name := fun d' hd' => hagree d' (by simp [hd'])
+      simp only [emittedStoreEntries, List.filter_cons]
+      cases hq : q d.name.name
+      · have hp : p d = false := hd.trans hq
+        simp only [hp, Bool.false_eq_true, ↓reduceIte, List.filterMap_cons]
+        cases hstore : store d.name
+        · exact ih htail
+        · simp only [Option.map_some, List.filter_cons, emittedDeclEntry_name, hq,
+            Bool.false_eq_true, ↓reduceIte]
+          exact ih htail
+      · have hp : p d = true := hd.trans hq
+        simp only [hp, ↓reduceIte, List.filterMap_cons]
+        cases hstore : store d.name
+        · exact ih htail
+        · simp only [Option.map_some, List.filter_cons, emittedDeclEntry_name, hq, ↓reduceIte]
+          exact congrArg (emittedDeclEntry d _ :: ·) (ih htail)
+
+private theorem mem_eq_of_map_nodup {α β : Type} (f : α → β) :
+    ∀ {l : List α}, (l.map f).Nodup → ∀ {x y}, x ∈ l → y ∈ l → f x = f y → x = y
+  | [], _, _, _, hx, _, _ => by simp at hx
+  | a :: as, hnd, x, y, hx, hy, heq => by
+      simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
+      simp only [List.mem_cons] at hx hy
+      rcases hx with rfl | hx
+      · rcases hy with rfl | hy
+        · rfl
+        · exact absurd ⟨y, hy, heq.symm⟩ hnd.1
+      · rcases hy with rfl | hy
+        · exact absurd ⟨x, hx, heq⟩ hnd.1
+        · exact mem_eq_of_map_nodup f hnd.2 hx hy heq
+
+/-- Under unique declaration names (supplied by `WellFormed`), the selected-output
+    decoded entries are literally the full decoded entries filtered by `outputVariables`. -/
+theorem emittedStoreEntries_outputVariables_eq_filter (m : Model) (store : Store)
+    (hnd : (m.variables.map (fun d => d.name.name)).Nodup) :
+    emittedStoreEntries (outputVariables m) store =
+      (emittedStoreEntries m.variables store).filter
+        (fun e => ((outputVariables m).map (fun d => d.name.name)).contains e.name) := by
+  unfold outputVariables
+  apply emittedStoreEntries_filter_eq_of_pred
+  intro d hd
+  cases hcon : ((m.variables.filter isOutputDecl).map (fun d => d.name.name)).contains d.name.name
+  · simp only [List.contains_eq_mem, decide_eq_false_iff_not, List.mem_map,
+      List.mem_filter, not_exists, not_and] at hcon
+    cases hdec : isOutputDecl d
+    · rfl
+    · exact absurd rfl (hcon d ⟨hd, hdec⟩)
+  · simp only [List.contains_eq_mem, decide_eq_true_eq, List.mem_map, List.mem_filter] at hcon
+    obtain ⟨d', ⟨hd', hdec'⟩, heq⟩ := hcon
+    have heqd : d' = d := mem_eq_of_map_nodup (fun x : VarDeclItem => x.name.name) hnd hd' hd heq
+    subst heqd
+    exact hdec'
+
 end LeanFzn.Integration

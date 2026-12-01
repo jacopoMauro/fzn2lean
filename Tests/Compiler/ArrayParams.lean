@@ -411,8 +411,8 @@ def main : IO UInt32 := do
   let solPath := (dir / "sat.sol").toString
   IO.FS.writeFile satPath satSrc
   IO.FS.writeFile unsatPath unsatSrc
-  let (c1, out1) ← runCli ["solve", satPath]
-  IO.println s!"CLI solve (SAT) exit {c1}:\n{out1}"
+  let (c1, out1) ← runCli ["solve", "--all-vars", satPath]
+  IO.println s!"CLI solve (SAT --all-vars) exit {c1}:\n{out1}"
   st ← st.check "CLI solve: array model SAT exit 0" (c1 == 0)
   -- The emitter uses canonical whitespace between tokens (PLAN section 3);
   -- compare with all ASCII spaces removed so the test checks shape, not
@@ -425,7 +425,15 @@ def main : IO UInt32 := do
      (out1s.splitOn "<unemittable").length == 1)
   IO.FS.writeFile solPath out1
   let (c2, _) ← runCli ["check", satPath, solPath]
-  st ← st.check "CLI check accepts the CLI solve output (arrays)" (c2 == 0)
+  st ← st.check "CLI check accepts the CLI solve --all-vars output (arrays)" (c2 == 0)
+  let (c1sel, out1sel) ← runCli ["solve", satPath]
+  let out1sels := squash out1sel
+  st ← st.check "CLI solve default projects output annotations and omits helpers"
+    (c1sel == 0 &&
+     (out1sels.splitOn "xs=array1d(1..3,[").length == 2 &&
+     (out1sels.splitOn "bs=array1d(1..2,[").length == 2 &&
+     (out1sels.splitOn "b1=").length == 1 &&
+     (out1sels.splitOn "b2=").length == 1)
   let (c3, out3) ← runCli ["solve", unsatPath]
   IO.println s!"CLI solve (UNSAT) exit {c3}:\n{out3}"
   st ← st.check "CLI solve: array model UNSAT prints =====UNSATISFIABLE====="
@@ -465,9 +473,12 @@ def main : IO UInt32 := do
   -- scalar CLI output is unchanged (no array1d, plain `name = v;` lines)
   let scalarPath := (dir / "scalar.fzn").toString
   IO.FS.writeFile scalarPath scalarSrc
-  let (c4, out4) ← runCli ["solve", scalarPath]
-  st ← st.check "CLI solve: scalar model output shape unchanged"
+  let (c4, out4) ← runCli ["solve", "--all-vars", scalarPath]
+  st ← st.check "CLI solve --all-vars: scalar model output shape unchanged"
     (c4 == 0 && squash out4 == "x=2;\ny=3;\n----------\n")
+  let (c4sel, out4sel) ← runCli ["solve", scalarPath]
+  st ← st.check "CLI solve default: unannotated scalar model emits separator only"
+    (c4sel == 0 && squash out4sel == "----------\n")
   -- unrestricted-domain gate: restricted array element type is rejected
   st ← st.check "restricted var-array element domain is rejected"
     (match compileModelFull (parseOrPanic restrictedSrc) with

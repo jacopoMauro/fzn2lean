@@ -2335,3 +2335,26 @@ the reified linear families are stated for all-integer arrays. -/
 #print axioms LeanFzn.Core.gatedOptimizeCore_solution_upstream
 #print axioms LeanFzn.Core.gatedOptimizeCore_optimal_upstream
 #print axioms LeanFzn.Core.gatedOptimizeCore_unsat_upstream
+
+/-! ### W8 output_var/output_array projection -/
+#print axioms LeanFzn.Integration.certifiedEntriesFor_variables
+#print axioms LeanFzn.Integration.selectedEntries_eq_render
+#print axioms LeanFzn.Integration.filterMap_filter_sublist
+#print axioms LeanFzn.Integration.emittedStoreEntries_outputVariables_sublist
+#print axioms LeanFzn.Integration.emittedDeclEntry_name
+#print axioms LeanFzn.Integration.emittedStoreEntries_filter_eq_of_pred
+#print axioms LeanFzn.Integration.emittedStoreEntries_outputVariables_eq_filter
+#print axioms LeanFzn.Integration.strip_emitSelectedSolution
+#print axioms LeanFzn.Integration.emitSelectedSolution_grammar
+#print axioms LeanFzn.Integration.parse_emitSelectedSolution
+#print axioms LeanFzn.Integration.parse_emitSelectedSolution_of_satisfies
+#print axioms LeanFzn.Integration.emitSelectedSolution_projection
+#print axioms LeanFzn.Integration.emitSelectedSolution_filter_projection
+#print axioms LeanFzn.Integration.Report.selectedEntryPairs_snd
+#print axioms LeanFzn.Integration.Report.selectedEntryPairs_fst
+#print axioms LeanFzn.Integration.Report.renderSelectedSolutionText_eq_emitSelectedSolution
+#print axioms LeanFzn.Integration.Report.renderSolutionTextFor_true
+#print axioms LeanFzn.Integration.Report.renderSolutionTextFor_false
+#print axioms LeanFzn.Integration.Report.selected_entries_bind_of_gate
+#print axioms LeanFzn.Integration.Report.modelInfo_outputs_mem_iff
+#print axioms LeanFzn.Integration.Report.modelInfo_outputs_eq_of_nodup
