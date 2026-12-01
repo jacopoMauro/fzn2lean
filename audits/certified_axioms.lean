@@ -2109,6 +2109,14 @@ open LeanFzn LeanFzn.Compiler LeanFzn.Integration LeanFzn.Solver.Reference LeanF
 #print axioms LeanFzn.Core.phasedSatisfaction_sat_correct
 #print axioms LeanFzn.Core.phasedSatisfaction_unsat_correct
 #print axioms LeanFzn.Core.coreSolveFullWithPreparedPhasedChecked
+#print axioms LeanFzn.Core.coreSolveRoundPhasedChecked
+#print axioms LeanFzn.Core.coreSolveRoundPreparedPhasedChecked
+#print axioms LeanFzn.Core.optLoopPhasedChecked
+#print axioms LeanFzn.Core.compileModelOptPhasedChecked
+#print axioms LeanFzn.Core.compileModelOptPhaseValue_ok
+#print axioms LeanFzn.Core.optimizeStreamCoreStatsPhasedChecked
+#print axioms LeanFzn.Core.phasedOptimization_result_eq
+#print axioms LeanFzn.Core.optimizeStreamGatedCoreStatsPhasedChecked
 
 -- T2: admitted source premises and public entry gates.
 #print axioms LeanFzn.Semantics.Admission.admittedB_iff

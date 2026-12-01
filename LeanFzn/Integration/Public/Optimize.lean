@@ -218,21 +218,21 @@ decreasing_by
   rw [curP_domains] at hsat
   exact meas_decr hsat.1 hsat.2 hv
 
-private theorem optLoopCoreStatsWith_unsat_eq {o : SearchConfig} {fuel : Nat}
+theorem optLoopCoreStatsWith_unsat_eq {o : SearchConfig} {fuel : Nat}
     {p0 : CompiledProblem DomConstraint} {spec : ObjectiveSpec} {bo : Option Int}
     {prev : Option (List Value)} {st : EngineStats}
     (hs : coreSolveStatsWith prev (curP p0 spec bo) o fuel = (.unsat, st)) :
     optLoopCoreStatsWith o fuel p0 spec prev bo = (⟨[], true, bo⟩, st) := by
   rw [optLoopCoreStatsWith, hs]
 
-private theorem optLoopCoreStatsWith_fail_eq {o : SearchConfig} {fuel : Nat}
+theorem optLoopCoreStatsWith_fail_eq {o : SearchConfig} {fuel : Nat}
     {p0 : CompiledProblem DomConstraint} {spec : ObjectiveSpec} {bo : Option Int}
     {prev : Option (List Value)} {st : EngineStats}
     (hs : coreSolveStatsWith prev (curP p0 spec bo) o fuel = (.fail, st)) :
     optLoopCoreStatsWith o fuel p0 spec prev bo = (⟨[], false, bo⟩, st) := by
   rw [optLoopCoreStatsWith, hs]
 
-private theorem optLoopCoreStatsWith_sat_int_eq {o : SearchConfig} {fuel : Nat}
+theorem optLoopCoreStatsWith_sat_int_eq {o : SearchConfig} {fuel : Nat}
     {p0 : CompiledProblem DomConstraint} {spec : ObjectiveSpec} {bo : Option Int}
     {prev : Option (List Value)} {a : List Value} {v : Int} {st : EngineStats}
     (hs : coreSolveStatsWith prev (curP p0 spec bo) o fuel = (.sat a, st))
@@ -247,7 +247,7 @@ private theorem optLoopCoreStatsWith_sat_int_eq {o : SearchConfig} {fuel : Nat}
   simp only []
   rw [hv]
 
-private theorem optLoopCoreStatsWith_sat_none_eq {o : SearchConfig} {fuel : Nat}
+theorem optLoopCoreStatsWith_sat_none_eq {o : SearchConfig} {fuel : Nat}
     {p0 : CompiledProblem DomConstraint} {spec : ObjectiveSpec} {bo : Option Int}
     {prev : Option (List Value)} {a : List Value} {st : EngineStats}
     (hs : coreSolveStatsWith prev (curP p0 spec bo) o fuel = (.sat a, st))

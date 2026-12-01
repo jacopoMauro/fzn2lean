@@ -57,7 +57,7 @@
     "LeanFzn/Checker/Proofs/Check.lean": "75e39e5e0a3ccc64e937a922f068d7d0192c25e11a1aa301fe080164f6d10d9a",
     "LeanFzn/Compiler/Normalize.lean": "a14bf69a3d31f83780880a3c3a2a3fcccfba3741b10ad2310f39b546d46a4b09",
     "LeanFzn/Integration/Public/Driver.lean": "625712d83d573d1026c6469c4bb2f8a7c922dbd290bc792d32328491c28a0e40",
-    "LeanFzn/Integration/Public/PhaseStats.lean": "3d4c4a58647733f4d0764bd2eb617b8822bacf965eab7604d6326d4af255341a",
+    "LeanFzn/Integration/Public/PhaseStats.lean": "b73454245f7f406ba79ac2ab9482852ac077fc92d1614238d8994a620709fa74",
     "LeanFzn/Semantics/Admission.lean": "93435c40e41eaf373e8e0109d471adc84d200abf511ce6c347a356997ccd51e4",
     "Tests/Cli/test_admission.py": "beb80cb57224697150e1874bb86ec08370d62c2732e93e89af4767bd9e89429b",
     "Tests/Semantics/Admission.lean": "fac3db2192dd53e37b310c0f00cf780d17e2fce5d546de489695de14341e28fb",

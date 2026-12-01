@@ -103,7 +103,8 @@ change is **not** validated, and the tables above do not cover it.
 | `db0bd3b` (`C7: extend predicate differential coverage`) | added correlated inputs for the 13 historically uncovered predicates and two additional packing variants; coverage enforcement reports only table-classified exclusions | V1 and V2; 15 targeted runs yielded 52 agreements and zero disagreements; a quick run (seed 20261120, four random instances per predicate) yielded 477 agreements, zero disagreements, 8 documented findings, 79 upstream-shape skips, 86 empty-edge skips, and zero uncovered names; see the separate base-packing findings below |
 | `d15e33e` (`C9: prepare the challenge corpus audit`) | `audits/corpus_audit.py` and `audits/solver_coverage.md` record solver outcomes, witness re-checks, official CSV comparisons and the first unsupported reason per instance | V1 and V3; three-instance spot-check passed (one SAT, one proved optimum, one timeout, both witnesses accepted) |
 | `b0d60f7` (`C10: prove CLI report decisions and optimization loop trace`) | single-worker satisfaction report plan, checked solution payload decisions, pure optimization terminal used by the driver, and the linear stats-loop trace | V1 and release gates; targeted CLI/proof build, 58 CLI tests, and six before/after stdout comparisons passed; phased and portfolio correspondence remain open |
-| `C10: connect streamed outcomes and phased satisfaction to certified results` | proved that the streamed seeded stores occur in the pure run order and the seeded entry returns that run; seeded/LNS terminal soundness and the successful sink transition that associates the last ID with its witness. Phased satisfaction returns the certified result with the existing array-rejection diagnostic. The timed prepared search also carries equality to its pure Core result | V1 and release gates; incremental CLI/T8 build, targeted axiom queries, 58 CLI tests, and six route comparisons passed |
+| `ceab4e0` (`C10: connect streamed outcomes and phased satisfaction to certified results`) | proved that the streamed seeded stores occur in the pure run order and the seeded entry returns that run; seeded/LNS terminal soundness and the successful sink transition that associates the last ID with its witness. Phased satisfaction returns the certified result with the existing array-rejection diagnostic. The timed prepared search also carries equality to its pure Core result | V1 and release gates; incremental CLI/T8 build, targeted axiom queries, 58 CLI tests, and six route comparisons passed |
+| `C10: prove phased optimization correspondence to gatedOptimizeCore` | `LeanFzn/Integration/Public/PhaseStats.lean` (`compileModelOptPhaseValue`, `compileModelOptPhasedChecked`, `compileModelOptPhaseValue_ok`, `PhaseOptProperty`, `optimizeStreamCoreStatsPhasedChecked`, `phasedOptimization_result_eq`, `optimizeStreamGatedCoreStatsPhasedChecked`, `optLoopPhasedChecked`, `coreSolveRoundPhasedChecked`, `coreSolveRoundPreparedPhasedChecked`) and un-privatized `Optimize.lean` loop-unfolding lemmas: connects timed phased optimization in both prepared and fallback branches to `gatedOptimizeCore`; `audits/certified_axioms.lean` and `semantic_conformance.json` updated | V1 and release gates; locally: incremental `Optimize`/`PhaseStats`/`Driver`/`Main` (341 jobs), `Report.T8`/`Report.Proofs` (353 jobs), and `leanfzn` (515 jobs) builds, `#print axioms` on all 8 declarations (`propext`, `Classical.choice`, `Quot.sound` only), 58 CLI tests, `--phase-stats` vs normal `sat`/`opt` spot-checks, and all 6 static audits passed |
 
 On the verification machine, from a clean checkout of the revision:
 
@@ -221,14 +222,16 @@ documented decomposition and reported as a skip.
 
 - **Challenge corpus**: the [audit procedure](solver_coverage.md) is ready.
   V3 still owes the full run and the ranking of unsupported reasons.
-- **W6** is in progress. The single-worker satisfaction plan and the linear
-  optimization loop trace have soundness proofs. The seeded stream has a
-  correspondence theorem to its pure run. The driver uses a pure
-  optimization terminal decision. Connecting every streamed witness and
-  terminal to its source result remains open for phased optimization and
-  portfolio merging. Phased satisfaction has checked result correspondence
-  that preserves its existing array-rejection diagnostic. The IO sink and
-  byte serialization remain outside the pure transition proofs.
+- **W6** is in progress (C10 local proofs landed, pending verification). The
+  single-worker satisfaction plan, the linear optimization loop trace, the
+  seeded stream correspondence, the LNS/seeded terminal soundness, the pure
+  optimization terminal decision, phased satisfaction correspondence (preserving
+  its existing array-rejection diagnostic), and phased optimization
+  correspondence (`phasedOptimization_result_eq` connecting both prepared and
+  fallback timed loops to `gatedOptimizeCore`) are proved. Portfolio merging and
+  the actual IO/ref-to-fold correspondence for `ReportSink` remain explicitly
+  open/unproved; `Lean.Data.Json` byte serialization also remains outside the
+  pure transition proofs.
 - **W8** `output_var`/`output_array` selection in the proved emitter: not
   started.
 - **Fragment coverage**: solver compilation supports fewer shapes than the

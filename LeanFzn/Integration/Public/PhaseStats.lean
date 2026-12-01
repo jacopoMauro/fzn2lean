@@ -6,10 +6,11 @@ Purpose: Dev-only `--phase-stats` wall-clock and VmRSS/VmHWM diagnostics
 Dependencies: the public solve/optimize entries and the compiler pipeline
   stages (Normalize/SetShape/SetExpand/Bounds/Compile/Objective).
 DAG: compiler + engine -> this observation-only wrapper -> Driver/Cli.
-The satisfaction entry carries erased proofs connecting its timed stages to
-the pure certified solver. Its existing array-rejection diagnostic differs
-from the pure route; all other satisfaction results and counters agree.
-Optimization correspondence remains a separate proof obligation.
+The satisfaction and optimization entries carry erased proofs connecting their
+timed stages to the gated certified solver (`phasedSatisfaction_*_correct`,
+`phasedOptimization_result_eq`). The phased satisfaction route preserves its
+existing array-rejection diagnostic; all other satisfaction results and
+counters agree. IO sink/portfolio correspondence remains outside this module.
 -/
 import LeanFzn.Integration.Public.Solve
 import LeanFzn.Integration.Public.Optimize
@@ -118,21 +119,84 @@ def compileModelFullPhased (ps : PhaseCtx) (m : Model) :
     IO (Except String (CompiledProblem DomConstraint)) := do
   return (← compileModelFullPhasedChecked ps m).val
 
-/-- `compileModelOpt` with the same compile-phase lines; the objective
-    index lookup is part of `compile`. -/
+/-- The phased optimization compiler's deterministic value. -/
+def compileModelOptPhaseValue (m : Model) :
+    Except String (CompiledProblem DomConstraint × ObjectiveSpec) :=
+  match objectiveOf m.solve with
+  | none => .error "not an optimization model with a variable objective"
+  | some (dir, x) =>
+    if objVarOkB m x then
+      match compileModelFullPhaseValue (satisfyPart m) with
+      | .error e => .error e
+      | .ok p =>
+        match nameIndex p.names x.name with
+        | none => .error "objective variable has no search slot"
+        | some i => .ok ({ p with source := m }, ⟨i, dir, x⟩)
+    else .error "objective is not a declared var int"
+
+/-- The measured objective compiler returns its deterministic value. -/
+def compileModelOptPhasedChecked (ps : PhaseCtx) (m : Model) :
+    IO {v // v = compileModelOptPhaseValue m} := do
+  match ho : objectiveOf m.solve with
+  | none => return ⟨.error "not an optimization model with a variable objective", by
+      simp [compileModelOptPhaseValue, ho]⟩
+  | some (dir, x) =>
+    if hx : objVarOkB m x then
+      let ⟨compiled, hc⟩ ← compileModelFullPhasedChecked ps (satisfyPart m)
+      match he : compiled with
+      | .error e => return ⟨.error e, by simp [compileModelOptPhaseValue, ho, hx, ← hc, he]⟩
+      | .ok p =>
+        match hi : nameIndex p.names x.name with
+        | none => return ⟨.error "objective variable has no search slot", by
+            simp [compileModelOptPhaseValue, ho, hx, ← hc, he, hi]⟩
+        | some i => return ⟨.ok ({ p with source := m }, ⟨i, dir, x⟩), by
+            simp [compileModelOptPhaseValue, ho, hx, ← hc, he, hi]⟩
+    else return ⟨.error "objective is not a declared var int", by
+      simp [compileModelOptPhaseValue, ho, hx]⟩
+
+/-- Objective compilation with the original phase reports. -/
 def compileModelOptPhased (ps : PhaseCtx) (m : Model) :
     IO (Except String (CompiledProblem DomConstraint × ObjectiveSpec)) := do
-  match objectiveOf m.solve with
-  | none => return .error "not an optimization model with a variable objective"
-  | some (dir, x) =>
-      if objVarOkB m x then
-        match ← compileModelFullPhased ps (satisfyPart m) with
-        | .error e => return .error e
-        | .ok p =>
-            match nameIndex p.names x.name with
-            | none => return .error "objective variable has no search slot"
-            | some i => return .ok ({ p with source := m }, ⟨i, dir, x⟩)
-      else return .error "objective is not a declared var int"
+  return (← compileModelOptPhasedChecked ps m).val
+
+/-- The measured and certified compilers agree after admission and array checks. -/
+private theorem compileModelFullPhaseValue_eq (m : Model)
+    (had : LeanFzn.Semantics.Admission.admittedB m = true) (ha : arraysOkB m = true) :
+    compileModelFullPhaseValue m = compileModelFull m := by
+  simp [compileModelFullPhaseValue, compileModelFull, ha, had]
+  cases hs : shapeExpandModel (normalizeFull m) with
+  | none => simp
+  | some sh =>
+    cases he : setExpandModel sh.model with
+    | none => simp [he]
+    | some se =>
+      cases hb : boundsModel se.model with
+      | none => simp [he, hb]
+      | some mb => cases hc : compileModel mb <;> simp [he, hb, hc]
+
+/-- A successful phased compilation agrees with the certified compiler. -/
+theorem compileModelOptPhaseValue_ok (g : GatedModel)
+    {p : CompiledProblem DomConstraint} {spec : ObjectiveSpec}
+    (h : compileModelOptPhaseValue g.model = .ok (p, spec)) :
+    compileModelOpt g.model = .ok (p, spec) := by
+  have had : LeanFzn.Semantics.Admission.Admitted (satisfyPart g.model) := by
+    exact g.admitted
+  have hadb := (LeanFzn.Semantics.Admission.admittedB_iff (satisfyPart g.model)).mpr had
+  unfold compileModelOptPhaseValue at h
+  unfold compileModelOpt
+  cases ho : objectiveOf g.model.solve with
+  | none => simp [ho] at h
+  | some obj =>
+    rcases obj with ⟨dir, x⟩
+    simp only [ho] at h ⊢
+    by_cases hx : objVarOkB g.model x = true
+    · simp only [hx, ite_true] at h ⊢
+      cases ha : arraysOkB (satisfyPart g.model) with
+      | false => simp [compileModelFullPhaseValue, ha] at h
+      | true =>
+        rw [compileModelFullPhaseValue_eq _ hadb ha] at h
+        exact h
+    · simp [hx] at h
 
 /-- A cheap upper bound on `(Dom.enum d).length`: the small bitset holds at
     most 64 values, a hole interval at most its span, and the general case
@@ -143,6 +207,43 @@ private def domCardBound (d : Dom) : Nat :=
   | .small _ _ _ => 64
   | .holes lo hi _ => if hi < lo then 0 else (hi - lo + 1).toNat
   | .general vs => vs.length
+
+/-- The compact budget bounds the number of enumerated objective values. -/
+private theorem domCardBound_ge_enum (d : Dom) :
+    (Dom.enum d).length ≤ domCardBound d := by
+  rw [← Dom.card_eq_length_enum, Dom.card_eq_cardScan]
+  cases d with
+  | mk rep =>
+    cases rep with
+    | small isBool off bits =>
+      cases isBool with
+      | false =>
+        simpa [Dom.cardScan, domCardBound] using
+          (List.countP_le_length (p := fun k => bits.toNat.testBit k) (l := List.range 64))
+      | true =>
+        have h := List.countP_le_length (p := fun k => bits.toNat.testBit k) (l := List.range 2)
+        simp only [List.length_range] at h
+        simp only [Dom.cardScan, domCardBound]
+        omega
+    | holes lo hi hs =>
+      have h := List.countP_le_length
+        (p := fun (k : Nat) => !(Dom.memHoles hs (lo + (k : Int))))
+        (l := List.range (hi - lo + 1).toNat)
+      simp only [List.length_range] at h
+      simp only [Dom.cardScan, domCardBound]
+      split
+      · have : (hi - lo + 1).toNat = 0 := by omega
+        simp [this]
+      · exact h
+    | general vs => simp [Dom.cardScan, domCardBound]
+
+/-- The initial measured optimization budget exceeds its termination measure. -/
+private theorem initialBudget_gt_meas (p : CompiledProblem DomConstraint) (spec : ObjectiveSpec) :
+    meas p spec none < domCardBound (p.domainsArray.getD spec.slot Dom.empty) + 2 := by
+  rw [domainsArray_getD_eq]
+  have h := domCardBound_ge_enum (p.domains.getD spec.slot Dom.empty)
+  simp only [meas]
+  omega
 
 /-- The measured search returns the certified preprocessed search result;
     equality witnesses are erased and never allocated in the search loop. -/
@@ -211,26 +312,19 @@ theorem solveModelPhaseValue_eq (g : GatedModel) (o : SearchConfig) (fuel : Nat)
     solveCompiledPhaseValue (compileModelFullPhaseValue g.model) o fuel =
       if arraysOkB g.model then gatedSolveModelWithStats g o fuel
       else (.unsupported "unsupported array declaration or array argument", {}) := by
-  have ha := (LeanFzn.Semantics.Admission.admittedB_iff g.model).mpr g.admitted
-  unfold solveCompiledPhaseValue gatedSolveModelWithStats solveModelWithStats
-  cases h : arraysOkB g.model <;>
-    simp [compileModelFullPhaseValue, compileModelFull, ha, h]
-  cases hs : shapeExpandModel (normalizeFull g.model) with
-  | none => simp
-  | some sh =>
-    cases he : setExpandModel sh.model with
-    | none => simp [he]
-    | some se =>
-      cases hb : boundsModel se.model with
-      | none => simp [he, hb]
-      | some mb =>
-        cases hc : compileModel mb with
-        | error e => simp [he, hb, hc]
-        | ok p =>
-          simp only [he, hb, hc]
-          cases hg : gateOkFast (propagationProblem (relabel g.model se p)) <;> simp
-          cases hr : coreSolveFullPre (relabel g.model se p) o none fuel with
-          | mk r st => cases r <;> rfl
+  have had := (LeanFzn.Semantics.Admission.admittedB_iff g.model).mpr g.admitted
+  cases ha : arraysOkB g.model with
+  | false => simp [solveCompiledPhaseValue, compileModelFullPhaseValue, ha]
+  | true =>
+    rw [compileModelFullPhaseValue_eq _ had ha]
+    unfold solveCompiledPhaseValue gatedSolveModelWithStats solveModelWithStats
+    simp only [ite_true]
+    cases hc : compileModelFull g.model with
+    | error e => rfl
+    | ok p =>
+      cases hg : gateOkFast (propagationProblem p) <;> simp [hg]
+      cases hr : coreSolveFullPre p o none fuel with
+      | mk r st => cases r <;> rfl
 
 /-- The measured satisfaction calculation returns its deterministic result. -/
 def solveModelWithPhaseStatsChecked (ps : PhaseCtx) (m : Model)
@@ -258,18 +352,21 @@ def solveModelWithPhaseStats (ps : PhaseCtx) (m : Model)
     IO (Result × EngineStats) := do
   return (← solveModelWithPhaseStatsChecked ps m o fuel).val
 
-/-- One optimization round with the per-round `initState`/search split.
-    `coreSolveStatsWith prev p o fuel` is `coreSolveFullPre` on
-    `roundConfig o prev`; `coreSolveFullWithPhased` replicates exactly that
-    call, so the verdict and counters are the pure loop's. -/
+/-- The measured unprepared round returns the certified round's verdict and counters. -/
+def coreSolveRoundPhasedChecked (ps : PhaseCtx) (tag : String)
+    (prev : Option (List Value)) (p : CompiledProblem DomConstraint)
+    (o : SearchConfig) (fuel : Nat) : IO {v // v = coreSolveStatsWith prev p o fuel} := do
+  let ⟨result, hr⟩ ← coreSolveFullWithPhasedChecked ps tag p (roundConfig o prev) prev fuel
+  match he : result with
+  | (.sat a, st) => return ⟨(.sat a, st), by simp [coreSolveStatsWith, ← hr, he]⟩
+  | (.unsat, st) => return ⟨(.unsat, st), by simp [coreSolveStatsWith, ← hr, he]⟩
+  | (.gaveUp, st) => return ⟨(.fail, st), by simp [coreSolveStatsWith, ← hr, he]⟩
+
+/-- The unprepared optimization round keeps its existing phase lines. -/
 def coreSolveRoundPhased (ps : PhaseCtx) (tag : String)
     (prev : Option (List Value)) (p : CompiledProblem DomConstraint)
     (o : SearchConfig) (fuel : Nat) : IO (CertVerdict × EngineStats) := do
-  let (r, st) ← coreSolveFullWithPhased ps tag p (roundConfig o prev) prev fuel
-  match r with
-  | .sat a => return (.sat a, st)
-  | .unsat => return (.unsat, st)
-  | .gaveUp => return (.fail, st)
+  return (← coreSolveRoundPhasedChecked ps tag prev p o fuel).val
 
 /-- The streaming branch-and-bound recursion of `optimizeStreamCoreStatsLoop`
     with a `round-k-setup` (bound problem), `round-k-initState`,
@@ -306,6 +403,81 @@ def optLoopPhased {α : Type} (ps : PhaseCtx) (o : SearchConfig) (fuel : Nat)
                   pure (⟨(a, v) :: r.1.sols, r.1.complete, r.1.lastBound⟩,
                     f a :: r.2.1, st.add r.2.2)
           | _ => pure (⟨[], false, bo⟩, [], st)
+
+/-- A sufficiently budgeted measured loop returns the pure loop's run and
+    counters, together with the mapped incumbents it emitted. -/
+def optLoopPhasedChecked {α : Type} (ps : PhaseCtx) (o : SearchConfig) (fuel : Nat)
+    (p0 : CompiledProblem DomConstraint) (spec : ObjectiveSpec)
+    (f : List Value → α) (emit : α → IO Unit)
+    (solveRound : (tag : String) → (prev : Option (List Value)) → (bo : Option Int) →
+      IO {v // v = coreSolveStatsWith prev (curP p0 spec bo) o fuel}) :
+    (n : Nat) → Nat → (prev : Option (List Value)) → (bo : Option Int) →
+    meas p0 spec bo < n → IO {r : OptRun × List α × EngineStats //
+      r.1 = (optLoopCoreStatsWith o fuel p0 spec prev bo).1 ∧
+      r.2.2 = (optLoopCoreStatsWith o fuel p0 spec prev bo).2 ∧
+      r.2.1 = r.1.sols.map (fun x => f x.1)}
+  | 0, _, _, _, h => by omega
+  | n + 1, k, prev, bo, hn => do
+      let t0 ← IO.monoMsNow
+      let cp := curP p0 spec bo
+      let _ ← pure (cp.domains.length + cp.constraints.length)
+      ps.report s!"round-{k}-setup" t0
+      let ⟨round, hr⟩ ← solveRound s!"round-{k}-" prev bo
+      match hround : round with
+      | (.unsat, st) => return ⟨(⟨[], true, bo⟩, [], st), by
+          have hs : coreSolveStatsWith prev (curP p0 spec bo) o fuel = (.unsat, st) := by
+            rw [← hr]; exact hround
+          rw [optLoopCoreStatsWith_unsat_eq hs]
+          simp⟩
+      | (.fail, st) => return ⟨(⟨[], false, bo⟩, [], st), by
+          have hs : coreSolveStatsWith prev (curP p0 spec bo) o fuel = (.fail, st) := by
+            rw [← hr]; exact hround
+          rw [optLoopCoreStatsWith_fail_eq hs]
+          simp⟩
+      | (.sat a, st) =>
+        have hs : coreSolveStatsWith prev (curP p0 spec bo) o fuel = (.sat a, st) := by
+          rw [← hr]; exact hround
+        match hv : a[spec.slot]? with
+        | some (.int v) =>
+          have hdec : meas p0 spec (some v) < meas p0 spec bo := by
+            have hsat := coreSolveStatsWith_sat hs
+            rw [curP_domains] at hsat
+            exact meas_decr hsat.1 hsat.2 hv
+          have hnext : meas p0 spec (some v) < n := by omega
+          emit (f a)
+          let ⟨r, hr'⟩ ← optLoopPhasedChecked ps o fuel p0 spec f emit solveRound n (k + 1) (some a) (some v) hnext
+          return ⟨(⟨(a, v) :: r.1.sols, r.1.complete, r.1.lastBound⟩,
+            f a :: r.2.1, st.add r.2.2), by
+              rw [optLoopCoreStatsWith_sat_int_eq hs hv]
+              simp [hr'.1, hr'.2.1, hr'.2.2]⟩
+        | none => return ⟨(⟨[], false, bo⟩, [], st), by
+            have hn : ∀ i : Int, a[spec.slot]? ≠ some (.int i) := by
+              intro i hi
+              rw [hi] at hv
+              cases hv
+            rw [optLoopCoreStatsWith_sat_none_eq hs hn]
+            simp⟩
+        | some (.bool _) => return ⟨(⟨[], false, bo⟩, [], st), by
+            have hn : ∀ i : Int, a[spec.slot]? ≠ some (.int i) := by
+              intro i hi
+              rw [hi] at hv
+              cases hv
+            rw [optLoopCoreStatsWith_sat_none_eq hs hn]
+            simp⟩
+        | some (.setOfInt _) => return ⟨(⟨[], false, bo⟩, [], st), by
+            have hn : ∀ i : Int, a[spec.slot]? ≠ some (.int i) := by
+              intro i hi
+              rw [hi] at hv
+              cases hv
+            rw [optLoopCoreStatsWith_sat_none_eq hs hn]
+            simp⟩
+        | some (.array _) => return ⟨(⟨[], false, bo⟩, [], st), by
+            have hn : ∀ i : Int, a[spec.slot]? ≠ some (.int i) := by
+              intro i hi
+              rw [hi] at hv
+              cases hv
+            rw [optLoopCoreStatsWith_sat_none_eq hs hn]
+            simp⟩
 
 /-- Prepared entry with the same phase split as `coreSolveFullWithPhased`. -/
 def coreSolveFullWithPreparedPhasedChecked (ps : PhaseCtx) (tag : String)
@@ -374,6 +546,19 @@ def coreSolveRoundPreparedPhased (ps : PhaseCtx) (tag : String)
   | .unsat => return (.unsat, st)
   | .gaveUp => return (.fail, st)
 
+/-- A measured prepared round returns the same verdict and counters as the
+    certified ordinary round. -/
+def coreSolveRoundPreparedPhasedChecked (ps : PhaseCtx) (tag : String)
+    (prev : Option (List Value)) (p : CompiledProblem DomConstraint)
+    (o : SearchConfig) (fuel : Nat) (doms : Array DomC)
+    (hconv : convertDomains (presolveProblem (roundConfig o prev) p).domains = some doms) :
+    IO {v // v = coreSolveStatsWith prev p o fuel} := do
+  let ⟨result, hr⟩ ← coreSolveFullWithPreparedPhasedChecked ps tag p (roundConfig o prev) prev fuel doms hconv
+  match he : result with
+  | (.sat a, st) => return ⟨(.sat a, st), by simp [coreSolveStatsWith, ← hr, he]⟩
+  | (.unsat, st) => return ⟨(.unsat, st), by simp [coreSolveStatsWith, ← hr, he]⟩
+  | (.gaveUp, st) => return ⟨(.fail, st), by simp [coreSolveStatsWith, ← hr, he]⟩
+
 /-- The streaming branch-and-bound recursion with the prepared domain array
     shared by every round.  Its counts, emissions and counters are those of
     `optLoopPhased`; only the per-round domain conversion moves out. -/
@@ -410,37 +595,68 @@ def optLoopPreparedPhased {α : Type} (ps : PhaseCtx) (o : SearchConfig) (fuel :
                     f a :: r.2.1, st.add r.2.2)
           | _ => pure (⟨[], false, bo⟩, [], st)
 
+/-- A successful phased result carries the pure run, counters and stores. -/
+def PhaseOptProperty (o : SearchConfig) (m : Model)
+    (result : Except String (OptSummary × EngineStats)) : Prop :=
+  match result with
+  | .error _ => True
+  | .ok (summary, stats) => ∃ spec,
+      compileModelOptPhaseValue m = .ok (summary.p, spec) ∧
+      summary.run = (optLoopCoreStatsWith o coreFuel summary.p spec none none).1 ∧
+      stats = (optLoopCoreStatsWith o coreFuel summary.p spec none none).2 ∧
+      summary.emitted = summary.run.sols.map (fun x => summary.p.toStore x.1)
+
 /-- `optimizeStreamCoreStats` with compile and per-round phase lines.  The
     ordinary `timing:` line is reproduced so `--stats` output keeps its
     shape (its numbers are wall-clock measurements and always vary). -/
-def optimizeStreamCoreStatsPhased (ps : PhaseCtx) (o : SearchConfig) (m : Model)
-    (emit : Store → IO Unit) : IO (Except String (OptSummary × EngineStats)) := do
+def optimizeStreamCoreStatsPhasedChecked (ps : PhaseCtx) (o : SearchConfig) (m : Model)
+    (emit : Store → IO Unit) : IO {v // PhaseOptProperty o m v} := do
   let t0 ← IO.monoMsNow
-  match ← compileModelOptPhased ps m with
-  | .error e => pure (.error e)
+  let ⟨compiled, hc⟩ ← compileModelOptPhasedChecked ps m
+  match he : compiled with
+  | .error e => return ⟨.error e, trivial⟩
   | .ok (p, spec) =>
       let t1 ← IO.monoMsNow
-      let r ←
+      let ⟨r, hr⟩ ←
         match hdoms : convertDomains (presolveProblem o p).domains with
-        | some doms =>
-            optLoopPreparedPhased ps o coreFuel p spec doms hdoms
+        | some doms => do
+            let result ← optLoopPhasedChecked ps o coreFuel p spec
               (fun a => p.toStore a) emit
+              (fun tag prev bo => coreSolveRoundPreparedPhasedChecked ps tag prev
+                (curP p spec bo) o coreFuel doms
+                (convertDomains_presolve_round o p spec bo prev doms hdoms))
               (domCardBound (p.domainsArray.getD spec.slot Dom.empty) + 2) 1 none none
-        | none =>
-            optLoopPhased ps o coreFuel p spec (fun a => p.toStore a) emit
+              (initialBudget_gt_meas p spec)
+            pure result
+        | none => do
+            let result ← optLoopPhasedChecked ps o coreFuel p spec
+              (fun a => p.toStore a) emit
+              (fun tag prev bo => coreSolveRoundPhasedChecked ps tag prev
+                (curP p spec bo) o coreFuel)
               (domCardBound (p.domainsArray.getD spec.slot Dom.empty) + 2) 1 none none
+              (initialBudget_gt_meas p spec)
+            pure result
       ps.report "search-end" t1
       let t2 ← IO.monoMsNow
       if o.stats then
         IO.eprintln s!"leanfzn: timing: compile_ms={t1 - t0} search_ms={t2 - t1}"
-      return .ok (⟨p, r.1, r.2.1⟩, r.2.2)
+      return ⟨.ok (⟨p, r.1, r.2.1⟩, r.2.2), by
+        refine ⟨spec, ?_, hr.1, hr.2.1, hr.2.2⟩
+        rw [← hc]
+        exact he⟩
+
+/-- The measured optimization entry projected from its proof-carrying result. -/
+def optimizeStreamCoreStatsPhased (ps : PhaseCtx) (o : SearchConfig) (m : Model)
+    (emit : Store → IO Unit) : IO (Except String (OptSummary × EngineStats)) := do
+  return (← optimizeStreamCoreStatsPhasedChecked ps o m emit).val
 
 /-! ## Gate-carrying phased entries
 
 The phased routes exist only for `--phase-stats`.  They take the `GatedModel`
 so the admission and well-formedness facts come from `gate`, never from a
-second check. Satisfaction returns an erased proof of the computed result;
-optimization correspondence remains an open obligation. -/
+second check. Both satisfaction (`phasedSatisfaction_*_correct`) and
+optimization (`phasedOptimization_result_eq`) carry erased proofs connecting
+their results to the gated certified solver. -/
 
 /-- The gated timed calculation returns the pure solver's exact result,
     except for the pre-existing phased array diagnostic. -/
@@ -495,10 +711,31 @@ def solveGatedModelWithPhaseStats (ps : PhaseCtx) (g : GatedModel)
     IO (Result × EngineStats) :=
   (solveGatedModelWithPhaseStatsChecked ps g o fuel).map Subtype.val
 
+/-- A successful proof-carrying phased optimization result is the gated
+    certified optimizer's result. -/
+theorem phasedOptimization_result_eq {g : GatedModel} {o : SearchConfig}
+    {summary : OptSummary} {stats : EngineStats}
+    (h : PhaseOptProperty o g.model (.ok (summary, stats))) :
+    gatedOptimizeCore g o coreFuel = .ok (summary.p, summary.run) := by
+  obtain ⟨spec, hc, hr, _, _⟩ := h
+  have hc' := compileModelOptPhaseValue_ok g hc
+  unfold gatedOptimizeCore optimizeCore optimizeCertified
+  rw [hc']
+  simp only [Except.ok.injEq, Prod.mk.injEq, true_and]
+  rw [hr, optLoopCoreStatsWith_fst o coreFuel summary.p spec _ none none rfl]
+  rfl
+
+/-- The gate-carrying phased optimization entry retains the proof returned by
+    its actual measured calculation. -/
+def optimizeStreamGatedCoreStatsPhasedChecked (ps : PhaseCtx) (o : SearchConfig)
+    (g : GatedModel) (emit : Store → IO Unit) :
+    IO {v // PhaseOptProperty o g.model v} :=
+  optimizeStreamCoreStatsPhasedChecked ps o g.model emit
+
 /-- The gated phase-instrumented optimization route. -/
 def optimizeStreamGatedCoreStatsPhased (ps : PhaseCtx) (o : SearchConfig)
     (g : GatedModel) (emit : Store → IO Unit) :
     IO (Except String (OptSummary × EngineStats)) :=
-  optimizeStreamCoreStatsPhased ps o g.model emit
+  (optimizeStreamGatedCoreStatsPhasedChecked ps o g emit).map Subtype.val
 
 end LeanFzn.Core
