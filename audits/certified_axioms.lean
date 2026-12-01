@@ -2083,6 +2083,17 @@ open LeanFzn LeanFzn.Compiler LeanFzn.Integration LeanFzn.Solver.Reference LeanF
 #print axioms LeanFzn.Integration.Report.optimizeStreamCoreStats_emitted_eq
 #print axioms LeanFzn.Integration.Report.optimizeStreamCoreLns_emitted_eq
 #print axioms LeanFzn.Integration.Report.certifiedEntryPairs_length_eq_of_satisfies
+#print axioms LeanFzn.Integration.Report.satisfactionCore_truthful
+#print axioms LeanFzn.Integration.Report.solutionEntriesComplete_of_satisfies
+#print axioms LeanFzn.Integration.Report.optimization_stats_event_trace
+#print axioms LeanFzn.Integration.Report.seed_report_truthful
+#print axioms LeanFzn.Integration.Report.lns_report_truthful
+#print axioms LeanFzn.Integration.Report.optimizationTerminal_unsat_class
+#print axioms LeanFzn.Integration.Report.optimizationTerminal_optimal_class
+#print axioms LeanFzn.Integration.Report.optimizationTerminal_unsat_sound
+#print axioms LeanFzn.Integration.Report.optimizationTerminal_optimal_sound
+#print axioms LeanFzn.Integration.Report.seedTerminal_unsat_sound
+#print axioms LeanFzn.Integration.Report.lnsTerminal_unsat_sound
 
 -- T2: admitted source premises and public entry gates.
 #print axioms LeanFzn.Semantics.Admission.admittedB_iff

@@ -91,6 +91,19 @@ def classifySatisfaction : LeanFzn.Core.Result → SatisfactionClass
   | .unsupported reason => .unsupported reason
   | .unknown reason => .unknown reason
 
+/-- Pure satisfaction report plan.  The SAT constructor carries the one
+    solution event and its terminal; the other constructors carry a terminal.
+    Reusing the classifier avoids allocating an event list per solution. -/
+def satisfactionEvents (r : LeanFzn.Core.Result) : SatisfactionClass :=
+  classifySatisfaction r
+
+/-- Run the single-worker solver and construct its report plan together with
+    the existing counters. -/
+def satisfactionCore (m : Model) (o : SearchConfig) (fuel : Nat) :
+    SatisfactionClass × LeanFzn.Engine.EngineStats :=
+  let (r, stats) := LeanFzn.Core.solveModelWithStats m o fuel
+  (satisfactionEvents r, stats)
+
 /-- The terminal kind of a satisfaction classification. -/
 def SatisfactionClass.kind : SatisfactionClass → TerminalKind
   | .sat _ => .sat
@@ -129,6 +142,33 @@ def OptimizationClass.kind : OptimizationClass → TerminalKind
 /-- The CLI exit code of an optimization classification. -/
 def OptimizationClass.exitCode : OptimizationClass → UInt32
   | c => c.kind.exitCode
+
+/-- Terminal action after the sink has processed an optimization run. -/
+inductive OptimizationTerminal where
+  | incomplete
+  | unsat
+  | optimal (id : Nat)
+  | failure (message : String)
+
+/-- Decide the terminal action from the run and existing sink counters.  This
+    decision runs once per search, with no additional per-solution allocation. -/
+def optimizationTerminal (run : OptRun) (failed : Bool) (emitted : Nat)
+    (last : Option Nat) : OptimizationTerminal :=
+  match classifyOptimization run with
+  | .incomplete =>
+      if failed then .failure "the report sink failed during an incomplete optimization run"
+      else .incomplete
+  | .unsat =>
+      if failed || emitted != 0 then
+        .failure "inconsistent report state for an UNSAT optimization run"
+      else .unsat
+  | .optimal _ =>
+      if failed then .failure "the report sink failed during optimization"
+      else if emitted != run.sols.length then
+        .failure s!"the report sink emitted {emitted} solutions for a run with {run.sols.length}"
+      else match last with
+        | none => .failure "an optimal run has no emitted solution id"
+        | some id => .optimal id
 
 /-! ## Truth predicates -/
 
@@ -228,6 +268,18 @@ def ErrorKind.exitCode : ErrorKind → UInt32
 def certifiedEntryPairs (m : Model) (store : Store) : List (String × String) :=
   m.variables.filterMap fun d =>
     (store d.name).map fun v => (d.name.name, emitDeclEntry d v)
+
+/-- The sink emits a solution only if every declaration has an entry. -/
+def solutionEntriesComplete (m : Model) (entries : List (String × String)) : Bool :=
+  entries.length == m.variables.length
+
+/-- Objective payload accepted by the sink: satisfaction has no objective;
+    optimization requires one.  This uses the existing optional payload and
+    does not construct an additional per-solution event list. -/
+def solutionObjective? (m : Model) (store : Store) : Option (Option Int) :=
+  match m.solve with
+  | .satisfy _ => some none
+  | .minimize _ _ | .maximize _ _ => (m.solve.objective store).map some
 
 /-- Run-time gate for the emitter round trip: every declared variable has a
     name printable as one solution identifier token.  The driver refuses a

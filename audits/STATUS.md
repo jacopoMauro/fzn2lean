@@ -102,6 +102,7 @@ change is **not** validated, and the tables above do not cover it.
 | `d5382dc` (`C5: link collection predicates to upstream semantics`) | six W4.3 equivalences for typed array element with indices in `1..length`, integer `all_different`, and deployed constant-set membership and reification | V1; targeted elaboration and axiom checks passed, with only `propext`, `Classical.choice`, and `Quot.sound` |
 | `db0bd3b` (`C7: extend predicate differential coverage`) | added correlated inputs for the 13 historically uncovered predicates and two additional packing variants; coverage enforcement reports only table-classified exclusions | V1 and V2; 15 targeted runs yielded 52 agreements and zero disagreements; a quick run (seed 20261120, four random instances per predicate) yielded 477 agreements, zero disagreements, 8 documented findings, 79 upstream-shape skips, 86 empty-edge skips, and zero uncovered names; see the separate base-packing findings below |
 | `d15e33e` (`C9: prepare the challenge corpus audit`) | `audits/corpus_audit.py` and `audits/solver_coverage.md` record solver outcomes, witness re-checks, official CSV comparisons and the first unsupported reason per instance | V1 and V3; three-instance spot-check passed (one SAT, one proved optimum, one timeout, both witnesses accepted) |
+| `C10: prove CLI report decisions and optimization loop trace` | single-worker satisfaction report plan, checked solution payload decisions, pure optimization terminal used by the driver, and the linear stats-loop trace | V1 and release gates; targeted CLI/proof build, 58 CLI tests, and six before/after stdout comparisons passed; phased and portfolio correspondence remain open |
 
 On the verification machine, from a clean checkout of the revision:
 
@@ -219,8 +220,11 @@ documented decomposition and reported as a skip.
 
 - **Challenge corpus**: the [audit procedure](solver_coverage.md) is ready.
   V3 still owes the full run and the ranking of unsupported reasons.
-- **W6** one theorem for what the CLI prints (event core + `IO` shell): not
-  started.
+- **W6** is in progress. The single-worker satisfaction plan and the linear
+  optimization loop trace have soundness proofs. The driver uses a pure
+  optimization terminal decision. Connecting every streamed witness and
+  terminal to its source result, including phased and portfolio paths,
+  remains open.
 - **W8** `output_var`/`output_array` selection in the proved emitter: not
   started.
 - **Fragment coverage**: solver compilation supports fewer shapes than the

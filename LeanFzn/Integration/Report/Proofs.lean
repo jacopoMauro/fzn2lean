@@ -383,6 +383,14 @@ theorem satisfaction_report_truthful {m : Model} {o : SearchConfig} {fuel : Nat}
   | unsupported _ => trivial
   | unknown _ => trivial
 
+/-- The report plan used by the single-worker driver is truthful for the
+    source model; its SAT payload is a satisfying store and its UNSAT terminal
+    excludes parameter-honest satisfying stores. -/
+theorem satisfactionCore_truthful {m : Model} {o : SearchConfig} {fuel : Nat}
+    (hwf : WellFormed fullSig m) :
+    (satisfactionCore m o fuel).1.Truthful m := by
+  exact satisfaction_report_truthful hwf
+
 theorem optimization_report_truthful {m : Model} {o : SearchConfig} {fuel : Nat}
     {p : CompiledProblem DomConstraint} {run : OptRun}
     (h : LeanFzn.Core.optimizeCore m o fuel = .ok (p, run))
@@ -407,6 +415,110 @@ theorem optimization_report_truthful {m : Model} {o : SearchConfig} {fuel : Nat}
             classifyOptimization_eq_optimal hcomp hlast
           rw [hclass]
           exact optimization_optimal_sound h hwf hclass
+
+/-- A terminal UNSAT action can only come from the UNSAT class. -/
+theorem optimizationTerminal_unsat_class {run : OptRun} {failed : Bool}
+    {emitted : Nat} {last : Option Nat}
+    (h : optimizationTerminal run failed emitted last = .unsat) :
+    classifyOptimization run = .unsat := by
+  cases hc : classifyOptimization run with
+  | optimal s =>
+      cases failed <;> cases last <;> simp_all [optimizationTerminal] <;> split at h <;> simp_all
+  | unsat => rfl
+  | incomplete => cases failed <;> simp_all [optimizationTerminal]
+
+/-- An optimal terminal action can only come from the optimal class. -/
+theorem optimizationTerminal_optimal_class {run : OptRun} {failed : Bool}
+    {emitted : Nat} {last : Option Nat} {id : Nat}
+    (h : optimizationTerminal run failed emitted last = .optimal id) :
+    ∃ s, classifyOptimization run = .optimal s := by
+  cases hc : classifyOptimization run with
+  | optimal s => exact ⟨s, rfl⟩
+  | unsat => cases failed <;> simp_all [optimizationTerminal] <;> split at h <;> simp_all
+  | incomplete => cases failed <;> simp_all [optimizationTerminal]
+
+/-- An ordinary optimizer terminal UNSAT action is semantically sound. -/
+theorem optimizationTerminal_unsat_sound {m : Model} {o : SearchConfig} {fuel : Nat}
+    {p : CompiledProblem DomConstraint} {run : OptRun} {failed : Bool}
+    {emitted : Nat} {last : Option Nat}
+    (h : LeanFzn.Core.optimizeCore m o fuel = .ok (p, run))
+    (hwf : WellFormed fullSig m)
+    (ht : optimizationTerminal run failed emitted last = .unsat) :
+    ¬ ∃ store, Satisfies fullSig fullInterp m store ∧
+      LeanFzn.Semantics.ParamHonest m store :=
+  optimization_unsat_sound h hwf (optimizationTerminal_unsat_class ht)
+
+/-- An ordinary optimizer optimal action has a source-level optimal witness. -/
+theorem optimizationTerminal_optimal_sound {m : Model} {o : SearchConfig} {fuel : Nat}
+    {p : CompiledProblem DomConstraint} {run : OptRun} {failed : Bool}
+    {emitted : Nat} {last : Option Nat} {id : Nat}
+    (h : LeanFzn.Core.optimizeCore m o fuel = .ok (p, run))
+    (hwf : WellFormed fullSig m)
+    (ht : optimizationTerminal run failed emitted last = .optimal id) :
+    ∃ s, classifyOptimization run = .optimal s ∧
+      IsSolution fullSig fullInterp m (p.toStore s.1) := by
+  obtain ⟨s, hs⟩ := optimizationTerminal_optimal_class ht
+  exact ⟨s, hs, optimization_optimal_sound h hwf hs⟩
+
+/-- A seeded run's UNSAT terminal is sound. -/
+theorem seedTerminal_unsat_sound {o : SearchConfig} {m : Model}
+    {p : CompiledProblem DomConstraint} {run : OptRun} {seeds : List Nat}
+    {failed : Bool} {emitted : Nat} {last : Option Nat}
+    (h : LeanFzn.Core.optimizeCoreSeed o m = .ok ⟨p, run, seeds⟩)
+    (hwf : WellFormed fullSig m)
+    (ht : optimizationTerminal run failed emitted last = .unsat) :
+    ¬ ∃ store, Satisfies fullSig fullInterp m store ∧
+      LeanFzn.Semantics.ParamHonest m store :=
+  seed_unsat_sound h hwf (optimizationTerminal_unsat_class ht)
+
+/-- An LNS run's UNSAT terminal is sound. -/
+theorem lnsTerminal_unsat_sound {o : SearchConfig} {m : Model}
+    {p : CompiledProblem DomConstraint} {run : OptRun}
+    {failed : Bool} {emitted : Nat} {last : Option Nat}
+    (h : LeanFzn.Core.optimizeCoreLns o m = .ok (p, run))
+    (hwf : WellFormed fullSig m)
+    (ht : optimizationTerminal run failed emitted last = .unsat) :
+    ¬ ∃ store, Satisfies fullSig fullInterp m store ∧
+      LeanFzn.Semantics.ParamHonest m store :=
+  lns_unsat_sound h hwf (optimizationTerminal_unsat_class ht)
+
+/-- The seeded optimizer's terminal plan is truthful for its pure run. -/
+theorem seed_report_truthful {o : SearchConfig} {m : Model}
+    {p : CompiledProblem DomConstraint} {run : OptRun} {seeds : List Nat}
+    (h : LeanFzn.Core.optimizeCoreSeed o m = .ok ⟨p, run, seeds⟩)
+    (hwf : WellFormed fullSig m) :
+    (classifyOptimization run).Truthful m p := by
+  cases hc : classifyOptimization run with
+  | optimal s => exact seed_optimal_sound h hwf hc
+  | unsat => exact seed_unsat_sound h hwf hc
+  | incomplete => trivial
+
+/-- The LNS optimizer's terminal plan is truthful for its pure run. -/
+theorem lns_report_truthful {o : SearchConfig} {m : Model}
+    {p : CompiledProblem DomConstraint} {run : OptRun}
+    (h : LeanFzn.Core.optimizeCoreLns o m = .ok (p, run))
+    (hwf : WellFormed fullSig m) :
+    (classifyOptimization run).Truthful m p := by
+  cases hc : classifyOptimization run with
+  | optimal s => exact lns_optimal_sound h hwf hc
+  | unsat => exact lns_unsat_sound h hwf hc
+  | incomplete => trivial
+
+/-- The ordinary stats-aware optimizer streams exactly the pure run's
+    witnesses in order, and returns that run with its existing counters. -/
+theorem optimization_stats_event_trace (o : SearchConfig) (fuel : Nat)
+    (p : CompiledProblem DomConstraint) (spec : ObjectiveSpec)
+    {α : Type} (f : List Value → α) (emit : α → IO Unit)
+    (prev : Option (List Value)) (bound : Option Int) :
+    LeanFzn.Core.optimizeStreamCoreStatsLoop o fuel p spec f emit prev bound =
+      (streamSpec emit
+        (optLoopWith (LeanFzn.Core.coreSolver o fuel) p spec prev bound,
+          (optLoopWith (LeanFzn.Core.coreSolver o fuel) p spec prev bound).sols.map
+            (fun s => f s.1)) >>= fun r =>
+        pure (r.1, r.2, (LeanFzn.Core.optLoopCoreStatsWith o fuel p spec prev bound).2)) := by
+  rw [LeanFzn.Core.optimizeStreamCoreStatsLoop_eq,
+    optimizeStreamLoopWith_emit,
+    optLoopEmitWith_eq _ _ _ _ _ _ _ rfl]
 
 /-! ## A3.5 — checked emission completeness -/
 
@@ -434,5 +546,11 @@ theorem certifiedEntryPairs_length_eq_of_satisfies {m : Model} {store : Store}
   intro d hd
   obtain ⟨v, hv, -⟩ := declValueFits_of_satisfiesDyn hs.2 hd
   simp [hv]
+
+/-- A satisfying witness passes the sink's pure completeness decision. -/
+theorem solutionEntriesComplete_of_satisfies {m : Model} {store : Store}
+    (hs : Satisfies fullSig fullInterp m store) :
+    solutionEntriesComplete m (certifiedEntryPairs m store) = true := by
+  simp [solutionEntriesComplete, certifiedEntryPairs_length_eq_of_satisfies hs]
 
 end LeanFzn.Integration.Report

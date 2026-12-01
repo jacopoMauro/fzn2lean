@@ -93,13 +93,10 @@ def solution (s : ReportSink) (m : Model) (store : Store) : IO Bool := do
     if prior.failed then
       return false
     let pairs := certifiedEntryPairs m store
-    if pairs.length != m.variables.length then
+    if !solutionEntriesComplete m pairs then
       s.markFailed
       return false
-    let objective? : Option (Option Int) :=
-      match m.solve with
-      | .satisfy _ => some none
-      | .minimize _ _ | .maximize _ _ => (m.solve.objective store).map some
+    let objective? := solutionObjective? m store
     match objective? with
     | none =>
         s.markFailed

@@ -62,32 +62,18 @@ private def finishOptimization (sink : ReportSink) (o : SearchConfig) (run : Opt
   let failed ← sink.failed
   let emitted ← sink.emitted
   let last ← sink.lastId
-  match classifyOptimization run with
+  match optimizationTerminal run failed emitted last with
+  | .failure message => return (← reportInternal sink message)
   | .incomplete =>
-      if failed then
-        return (← reportInternal sink "the report sink failed during an incomplete optimization run")
       IO.eprintln "leanfzn: Core optimization incomplete (gaveUp); incumbents retained"
       return (← sink.finishTerminal .incomplete none none)
-  | .unsat =>
-      if failed || emitted != 0 then
-        return (← reportInternal sink "inconsistent report state for an UNSAT optimization run")
-      return (← sink.finishTerminal .unsat none none)
-  | .optimal _ =>
-      if failed then
-        return (← reportInternal sink "the report sink failed during optimization")
-      if emitted != run.sols.length then
-        return (← reportInternal sink
-          s!"the report sink emitted {emitted} solutions for a run with {run.sols.length}")
-      match last with
-      | none =>
-          return (← reportInternal sink "an optimal run has no emitted solution id")
-      | some id =>
-          return (← sink.finishTerminal .optimal (some id) none)
+  | .unsat => return (← sink.finishTerminal .unsat none none)
+  | .optimal id => return (← sink.finishTerminal .optimal (some id) none)
 
 private def runSatisfactionWith (sink : ReportSink) (o : SearchConfig) (model : Model)
-    (run : IO (Result × EngineStats)) : IO UInt32 := do
-  let (r, st) ← run
-  match classifySatisfaction r with
+    (run : IO (SatisfactionClass × EngineStats)) : IO UInt32 := do
+  let (events, st) ← run
+  match events with
   | .sat store =>
       let ok ← sink.solution model store
       emitStats o true 0 0 (some st)
@@ -108,7 +94,7 @@ private def runSatisfactionWith (sink : ReportSink) (o : SearchConfig) (model : 
 
 private def runSatisfaction (sink : ReportSink) (o : SearchConfig)
     (g : GatedModel) : IO UInt32 :=
-  runSatisfactionWith sink o g.model (pure (solveModelWithStats g.model o coreFuel))
+  runSatisfactionWith sink o g.model (pure (satisfactionCore g.model o coreFuel))
 
 /-! ## Parallel portfolio (`--threads=N`)
 
@@ -640,7 +626,9 @@ def runModelPhasedWithSink (sink : ReportSink) (ps : PhaseCtx) (o : SearchConfig
               "leanfzn: phase stats: the satisfaction portfolio is not instrumented; running the ordinary driver"
             runPortfolioSatisfaction sink o g
           else
-            runSatisfactionWith sink o g.model (solveGatedModelWithPhaseStats ps g o coreFuel)
+            runSatisfactionWith sink o g.model (do
+              let (r, st) ← solveGatedModelWithPhaseStats ps g o coreFuel
+              pure (satisfactionEvents r, st))
       | .minimize _ _ | .maximize _ _ => runOptimizationPhased sink ps o g
 
 /-- `runModelPhased` with the default text sink. -/
