@@ -4,9 +4,8 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: 1 December 2026. C0–C5 are landed locally, along with C7
-predicate coverage and the C9 corpus audit procedure. The verification ledger
-below records the checks owed for each landing. Upstream review checklist rows
+Last updated: 1 December 2026. C0–C7, C9, and C10 are landed locally. The verification
+ledger below records the checks owed for each landing. Upstream review checklist rows
 remain unticked pending human review.
 
 ## What is certified
@@ -104,7 +103,8 @@ change is **not** validated, and the tables above do not cover it.
 | `d15e33e` (`C9: prepare the challenge corpus audit`) | `audits/corpus_audit.py` and `audits/solver_coverage.md` record solver outcomes, witness re-checks, official CSV comparisons and the first unsupported reason per instance | V1 and V3; three-instance spot-check passed (one SAT, one proved optimum, one timeout, both witnesses accepted) |
 | `b0d60f7` (`C10: prove CLI report decisions and optimization loop trace`) | single-worker satisfaction report plan, checked solution payload decisions, pure optimization terminal used by the driver, and the linear stats-loop trace | V1 and release gates; targeted CLI/proof build, 58 CLI tests, and six before/after stdout comparisons passed; phased and portfolio correspondence remain open |
 | `ceab4e0` (`C10: connect streamed outcomes and phased satisfaction to certified results`) | proved that the streamed seeded stores occur in the pure run order and the seeded entry returns that run; seeded/LNS terminal soundness and the successful sink transition that associates the last ID with its witness. Phased satisfaction returns the certified result with the existing array-rejection diagnostic. The timed prepared search also carries equality to its pure Core result | V1 and release gates; incremental CLI/T8 build, targeted axiom queries, 58 CLI tests, and six route comparisons passed |
-| `C10: prove phased optimization correspondence to gatedOptimizeCore` | `LeanFzn/Integration/Public/PhaseStats.lean` (`compileModelOptPhaseValue`, `compileModelOptPhasedChecked`, `compileModelOptPhaseValue_ok`, `PhaseOptProperty`, `optimizeStreamCoreStatsPhasedChecked`, `phasedOptimization_result_eq`, `optimizeStreamGatedCoreStatsPhasedChecked`, `optLoopPhasedChecked`, `coreSolveRoundPhasedChecked`, `coreSolveRoundPreparedPhasedChecked`) and un-privatized `Optimize.lean` loop-unfolding lemmas: connects timed phased optimization in both prepared and fallback branches to `gatedOptimizeCore`; `audits/certified_axioms.lean` and `semantic_conformance.json` updated | V1 and release gates; locally: incremental `Optimize`/`PhaseStats`/`Driver`/`Main` (341 jobs), `Report.T8`/`Report.Proofs` (353 jobs), and `leanfzn` (515 jobs) builds, `#print axioms` on all 8 declarations (`propext`, `Classical.choice`, `Quot.sound` only), 58 CLI tests, `--phase-stats` vs normal `sat`/`opt` spot-checks, and all 6 static audits passed |
+| `a4d690b` (`C10: prove phased optimization correspondence to gatedOptimizeCore`) | `LeanFzn/Integration/Public/PhaseStats.lean` (`compileModelOptPhaseValue`, `compileModelOptPhasedChecked`, `compileModelOptPhaseValue_ok`, `PhaseOptProperty`, `optimizeStreamCoreStatsPhasedChecked`, `phasedOptimization_result_eq`, `optimizeStreamGatedCoreStatsPhasedChecked`, `optLoopPhasedChecked`, `coreSolveRoundPhasedChecked`, `coreSolveRoundPreparedPhasedChecked`) and un-privatized `Optimize.lean` loop-unfolding lemmas: connects timed phased optimization in both prepared and fallback branches to `gatedOptimizeCore`; `audits/certified_axioms.lean` and `semantic_conformance.json` updated | V1 and release gates; locally: incremental `Optimize`/`PhaseStats`/`Driver`/`Main` (341 jobs), `Report.T8`/`Report.Proofs` (353 jobs), and `leanfzn` (515 jobs) builds, `#print axioms` on all 8 declarations (`propext`, `Classical.choice`, `Quot.sound` only), 58 CLI tests, `--phase-stats` vs normal `sat`/`opt` spot-checks, and all 6 static audits passed |
+| `C6: prove model-level upstream equivalence and ConstraintLinks (W4.4)` | `Upstream/Model.lean` (AST-only model semantics); `Pair.lean` (`fromVal`/`fromVals`, `toVal_inj`); `Collections.lean` (total-index typed element lemmas `fullInterp_array_*_element_typed_iff`); `UpstreamLink/Model.lean` (`constraintLinks_of_upstreamFragment`, `satisfies_iff_upstreamSatisfies`, `satisfies_paramHonest_iff_upstream`, `exists_satisfies_iff_upstream`, `isSolution_iff_upstreamIsSolution`); `Integration/Public/Upstream.lean` (`gatedSolveModel_{sat,unsat}_upstream`, `gatedOptimizeCore_{solution,optimal,unsat}_upstream`); `certified_axioms.lean`, `upstream_semantics_review.md`, `semantic_conformance.json`, `code-structure.md`, and `STATUS.md` updated | V1 full gates on this revision (completes batch B2); locally: targeted builds of `Upstream`, `UpstreamLink`, and `Integration.Public.Upstream`, `#print axioms` on all 40 new declarations (`propext`, `Classical.choice`, `Quot.sound` only), and all 6 static audits passed |
 
 On the verification machine, from a clean checkout of the revision:
 
@@ -163,16 +163,34 @@ decompositions. Do not read it as an upstream-conformance claim.
     `bool_clause_reif` and the reified comparisons.
   - For all-integer arrays: the three linear and the three reified linear
     families (a statement choice, recorded in the inventory `preconditions`).
-  - Collections: typed element arrays with indices in `1..length`, integer
+  - Collections: typed element arrays with indices in `1..length` (plus total-index
+    typed element lemmas `fullInterp_array_*_element_typed_iff`), integer
     `all_different`, and membership and reified membership over deployed
     constant sets.
+  - Model-level and public gated solver links (W4.4, C6):
+    `LeanFzn/Specification/Upstream/Model.lean` defines AST-only
+    `UpstreamSatisfies`, `UpstreamParamHonest`, `UpstreamVarsRespect`,
+    `UpstreamInitHolds`, `UpstreamObjective`, and `UpstreamIsSolution`;
+    `LeanFzn/Specification/UpstreamLink/Model.lean` discharges
+    `ConstraintLinks` (`constraintLinks_of_upstreamFragment`) and proves
+    `satisfies_iff_upstreamSatisfies`, `satisfies_paramHonest_iff_upstream`,
+    `exists_satisfies_iff_upstream`, and `isSolution_iff_upstreamIsSolution`
+    for well-formed models in the 38-name `upstreamNames` fragment;
+    `LeanFzn/Integration/Public/Upstream.lean` derives
+    `gatedSolveModel_{sat,unsat}_upstream` and
+    `gatedOptimizeCore_{solution,optimal,unsat}_upstream`.
 
   Axioms: `propext`/`Classical.choice`/`Quot.sound` only; registered in
-  `audits/certified_axioms.lean`. The boundary rule for the link layer is
-  enforced. Still open: the model-level theorems (W4.4; `ConstraintLinks` is an obligation, not a
-  result), and the human review of every checklist row in
-  `specification/upstream_semantics_review.md` (the rows name the theorems and
-  stay unticked).
+  `audits/certified_axioms.lean`. The boundary rule for both `Upstream` and
+  `UpstreamLink` is enforced. Still open: upstream reference definitions and
+  equivalences for compiled/admitted families outside the 38 `upstreamNames`
+  (`int_ge`, `int_gt`, `int_ge_reif`, `int_gt_reif`, `bool_le`, `bool_lt`,
+  `bool_eq_reif`, `bool_le_reif`, `bool_lt_reif`, `array_bool_or`,
+  `array_bool_xor`, `array_bool_element`, `int_minus`, `int_pow(_fixed)`,
+  `bool_lin_*`, set predicates/elements, and the 138 `fzn_*` globals — reason:
+  `UpstreamHolds` currently covers the 38 `upstreamNames` only), and human
+  review of every checklist row in `specification/upstream_semantics_review.md`
+  (all rows stay unticked).
 - `Tests/Specification/UpstreamTest.lean` now proves, kernel-checked, that
   every name in `upstreamNames` has a satisfied `UpstreamHolds` call
   (`upstreamNames_satisfiable`; axioms `propext`, `Classical.choice`,

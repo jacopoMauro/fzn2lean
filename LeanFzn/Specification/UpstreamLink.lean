@@ -7,3 +7,4 @@ import LeanFzn.Specification.UpstreamLink.Pair
 import LeanFzn.Specification.UpstreamLink.Arith
 import LeanFzn.Specification.UpstreamLink.Boolean
 import LeanFzn.Specification.UpstreamLink.Collections
+import LeanFzn.Specification.UpstreamLink.Model

@@ -4,3 +4,4 @@ import LeanFzn.Integration.Public
 -- Runtime entry points import Report.Runtime directly and do not depend on them.
 import LeanFzn.Integration.Report.Proofs
 import LeanFzn.Integration.Report.T8
+import LeanFzn.Integration.Public.Upstream

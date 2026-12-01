@@ -325,14 +325,16 @@ manifests, regression fixtures and audit programs remain in the repository.
 `LeanFzn/Specification/Upstream/` is the independent reading of the compiled
 FlatZinc families from the pinned MiniZinc 2.10.1 library: it imports the
 AST only, and `audits/check_module_boundaries.py` rejects any import of the
-implementation layers. `UpstreamHolds` is its dispatch; the line citations
-in its docstrings are checked against the pinned bundle by
-`audits/check_upstream_citations.py` (gate stage `upstream-citations`,
-after its self-test).
+implementation layers. `UpstreamHolds` (`Upstream.lean`) is its constraint
+dispatch, and `Upstream/Model.lean` adds the AST-only model semantics
+(`UpstreamParamHonest`, `UpstreamVarsRespect`, `UpstreamSatisfies`,
+`UpstreamIsSolution`); the line citations in `Upstream.lean` docstrings are
+checked against the pinned bundle by `audits/check_upstream_citations.py`
+(gate stage `upstream-citations`, after its self-test).
 
 `LeanFzn/Specification/UpstreamLink/` is the link layer that relates the
 two readings. `Pair` is the typed correspondence between the checker's
-`Value` and the reference `Val` (`toVal`/`toVals` the function view,
+`Value` and the reference `Val` (`toVal`/`toVals` and `fromVal`/`fromVals`,
 `Pair.uniq` the uniqueness, `Pair.isInts`/`Pair.isBools` the decode
 bridges), and `Arith` proves the first W4.1 family equivalences over it
 (`fullInterp n vs ↔ UpstreamHolds n (toVals vs)` for the comparisons,
@@ -342,11 +344,18 @@ all-integer-array premise, a statement choice recorded in the inventory).
 clause and `array_bool_and` families and the reified comparisons
 unconditionally, and the reified linear families for all-integer arrays.
 `Collections` depends on `Arith` for the integer-array bridge and proves
-element on typed arrays with in-range indices, integer `all_different`, and
-membership for deployed constant sets.
-The boundary rule allows this library to import the semantics and the
-reference library, and nothing else. Both libraries' theorems are
-registered in `audits/certified_axioms.lean`.
+element on typed arrays (both for `1..length` and over all integer indices),
+integer `all_different`, and membership for deployed constant sets.
+`Model` discharges `ConstraintLinks` and proves model-level satisfaction,
+satisfiability, and optimality equivalences (`satisfies_iff_upstreamSatisfies`,
+`exists_satisfies_iff_upstream`, `isSolution_iff_upstreamIsSolution`) for the
+38-name `upstreamNames` fragment. `LeanFzn/Integration/Public/Upstream.lean`
+derives the upstream-stated gated Core solver theorems
+(`gatedSolveModel_sat_upstream`, `gatedSolveModel_unsat_upstream`,
+`gatedOptimizeCore_*_upstream`).
+The boundary rule allows `UpstreamLink` to import the semantics and the
+reference library, and nothing else. All three layers' theorems are registered
+in `audits/certified_axioms.lean`.
 
 ## Semantic conformance review
 

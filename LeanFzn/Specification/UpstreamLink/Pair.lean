@@ -271,4 +271,85 @@ theorem Pair.isBools {vs : List Value} {xs : List Val} (hp : PairList vs xs)
   rw [hxs] at hb
   exact isBools_toVals_iff.mp hb
 
+/-! ## Inverse map from reference `Val` back to `Value`
+
+Every `Val` is the image under `toVal` of a unique `Value` obtained by
+converting set literals via `fromSetLiteral`. -/
+
+/-- Inverse of `deploySet`: convert a syntactic `SetLiteral` into an `IntSetValue`. -/
+def fromSetLiteral : SetLiteral → IntSetValue
+  | .intSet is => .enumeration is
+  | .intRange lo hi => .interval lo hi
+
+/-- Deploying an inverse-converted set literal yields the original set literal. -/
+theorem deploySet_fromSetLiteral (s : SetLiteral) :
+    deploySet (fromSetLiteral s) = s := by
+  cases s <;> rfl
+
+/-- Converting a deployed `IntSetValue` yields the original `IntSetValue`. -/
+theorem fromSetLiteral_deploySet (s : IntSetValue) :
+    fromSetLiteral (deploySet s) = s := by
+  cases s <;> rfl
+
+mutual
+/-- Inverse of `toVal`: convert a reference `Val` back to the checker's `Value`. -/
+def fromVal : Val → Value
+  | .int i => .int i
+  | .bool b => .bool b
+  | .setOfInt s => .setOfInt (fromSetLiteral s)
+  | .array xs => .array (fromVals xs)
+
+/-- List counterpart of `fromVal`, inverse to `toVals`. -/
+def fromVals : List Val → List Value
+  | [] => []
+  | x :: xs => fromVal x :: fromVals xs
+end
+
+mutual
+/-- Converting from `Val` to `Value` and back is the identity. -/
+theorem toVal_fromVal : (x : Val) → toVal (fromVal x) = x
+  | .int _ => rfl
+  | .bool _ => rfl
+  | .setOfInt s => by simp [fromVal, toVal, deploySet_fromSetLiteral]
+  | .array xs => by simp [fromVal, toVal, toVals_fromVals xs]
+
+/-- List counterpart of `toVal_fromVal`. -/
+theorem toVals_fromVals : (xs : List Val) → toVals (fromVals xs) = xs
+  | [] => rfl
+  | x :: xs => by simp [fromVals, toVals, toVal_fromVal x, toVals_fromVals xs]
+end
+
+mutual
+/-- Converting from `Value` to `Val` and back is the identity. -/
+theorem fromVal_toVal : (v : Value) → fromVal (toVal v) = v
+  | .int _ => rfl
+  | .bool _ => rfl
+  | .setOfInt s => by simp [toVal, fromVal, fromSetLiteral_deploySet]
+  | .array vs => by simp [toVal, fromVal, fromVals_toVals vs]
+
+/-- List counterpart of `fromVal_toVal`. -/
+theorem fromVals_toVals : (vs : List Value) → fromVals (toVals vs) = vs
+  | [] => rfl
+  | v :: vs => by simp [toVals, fromVals, fromVal_toVal v, fromVals_toVals vs]
+end
+
+/-- `toVal` is injective. -/
+theorem toVal_inj {v w : Value} (h : toVal v = toVal w) : v = w := by
+  have h' := congrArg fromVal h
+  rwa [fromVal_toVal, fromVal_toVal] at h'
+
+/-- `toVals` is injective. -/
+theorem toVals_inj {vs ws : List Value} (h : toVals vs = toVals ws) : vs = ws := by
+  have h' := congrArg fromVals h
+  rwa [fromVals_toVals, fromVals_toVals] at h'
+
+/-- `toVals` preserves list length. -/
+theorem toVals_length (vs : List Value) : (toVals vs).length = vs.length := by
+  rw [← map_toVal, List.length_map]
+
+/-- Membership in `toVals vs` holds iff an element of `vs` converts to `x`. -/
+theorem mem_toVals_iff {x : Val} {vs : List Value} :
+    x ∈ toVals vs ↔ ∃ v ∈ vs, toVal v = x := by
+  rw [← map_toVal, List.mem_map]
+
 end LeanFzn.Specification.UpstreamLink

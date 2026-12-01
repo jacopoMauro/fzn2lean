@@ -9,11 +9,14 @@ removed Legacy declarations are retired with their implementation.
 -/
 import LeanFzn.Integration.Emit.RoundTrip
 import LeanFzn.Specification.Upstream.Upstream
+import LeanFzn.Specification.Upstream.Model
 import LeanFzn.Specification.UpstreamLink.Pair
 import LeanFzn.Specification.UpstreamLink.Arith
 import LeanFzn.Specification.UpstreamLink.Boolean
 import LeanFzn.Specification.UpstreamLink.Collections
+import LeanFzn.Specification.UpstreamLink.Model
 import LeanFzn.Integration.Public
+import LeanFzn.Integration.Public.Upstream
 import LeanFzn.Solver.Propagation.FrameFilter
 import LeanFzn.Solver.Propagation.Propagate
 import LeanFzn.Solver.Propagation.Proofs.Fam.Lin
@@ -2287,6 +2290,48 @@ the reified linear families are stated for all-integer arrays. -/
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_array_int_element_iff
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_array_var_int_element_iff
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_array_var_bool_element_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_array_int_element_typed_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_array_var_int_element_typed_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_array_var_bool_element_typed_iff
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_all_different_iff
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_set_in_iff
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_set_in_reif_iff
+
+/-! ### W4.4 Pair inverses, model-level correspondence, and upstream solver theorems -/
+#print axioms LeanFzn.Specification.UpstreamLink.deploySet_fromSetLiteral
+#print axioms LeanFzn.Specification.UpstreamLink.fromSetLiteral_deploySet
+#print axioms LeanFzn.Specification.UpstreamLink.toVal_fromVal
+#print axioms LeanFzn.Specification.UpstreamLink.toVals_fromVals
+#print axioms LeanFzn.Specification.UpstreamLink.fromVal_toVal
+#print axioms LeanFzn.Specification.UpstreamLink.fromVals_toVals
+#print axioms LeanFzn.Specification.UpstreamLink.toVal_inj
+#print axioms LeanFzn.Specification.UpstreamLink.toVals_inj
+#print axioms LeanFzn.Specification.UpstreamLink.toVals_length
+#print axioms LeanFzn.Specification.UpstreamLink.mem_toVals_iff
+#print axioms LeanFzn.Specification.UpstreamLink.toUpstreamStore_fromUpstreamStore
+#print axioms LeanFzn.Specification.UpstreamLink.fromUpstreamStore_toUpstreamStore
+#print axioms LeanFzn.Specification.UpstreamLink.toVal_basicLiteral_denote
+#print axioms LeanFzn.Specification.UpstreamLink.evalBasic_toUpstreamStore
+#print axioms LeanFzn.Specification.UpstreamLink.mapM_evalBasic_toUpstreamStore
+#print axioms LeanFzn.Specification.UpstreamLink.evalExpr_toUpstreamStore
+#print axioms LeanFzn.Specification.UpstreamLink.mapM_evalExpr_toUpstreamStore
+#print axioms LeanFzn.Specification.UpstreamLink.upstreamDomain_toVal_iff
+#print axioms LeanFzn.Specification.UpstreamLink.toVal_parDeclItem_value
+#print axioms LeanFzn.Specification.UpstreamLink.upstreamParamHonest_iff
+#print axioms LeanFzn.Specification.UpstreamLink.upstreamVarsRespect_iff
+#print axioms LeanFzn.Specification.UpstreamLink.upstreamSemEq_toVal_iff
+#print axioms LeanFzn.Specification.UpstreamLink.upstreamForall2_toVals_iff
+#print axioms LeanFzn.Specification.UpstreamLink.upstreamInitHolds_iff
+#print axioms LeanFzn.Specification.UpstreamLink.upstreamObjective_toUpstreamStore
+#print axioms LeanFzn.Specification.UpstreamLink.upstreamObjectiveAttained_iff
+#print axioms LeanFzn.Specification.UpstreamLink.upstreamFragment_of_predicates_nil
+#print axioms LeanFzn.Specification.UpstreamLink.constraintLinks_of_upstreamFragment
+#print axioms LeanFzn.Specification.UpstreamLink.satisfies_iff_upstreamSatisfies
+#print axioms LeanFzn.Specification.UpstreamLink.satisfies_paramHonest_iff_upstream
+#print axioms LeanFzn.Specification.UpstreamLink.exists_satisfies_iff_upstream
+#print axioms LeanFzn.Specification.UpstreamLink.isSolution_iff_upstreamIsSolution
+#print axioms LeanFzn.Core.gatedSolveModel_sat_upstream
+#print axioms LeanFzn.Core.gatedSolveModel_unsat_upstream
+#print axioms LeanFzn.Core.gatedOptimizeCore_solution_upstream
+#print axioms LeanFzn.Core.gatedOptimizeCore_optimal_upstream
+#print axioms LeanFzn.Core.gatedOptimizeCore_unsat_upstream

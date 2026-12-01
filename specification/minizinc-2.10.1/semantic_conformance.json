@@ -1558,7 +1558,7 @@
         "definition": "stdInterp"
       },
       "preconditions": [
-        "The upstream equivalence (UpstreamLink.fullInterp_array_int_element_iff) is stated for an integer array and an index in 1..length.",
+        "The upstream equivalences (UpstreamLink.fullInterp_array_int_element_iff for 1..length and UpstreamLink.fullInterp_array_int_element_typed_iff for all integer indices) are stated for an integer array.",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem."
       ],
@@ -1717,7 +1717,7 @@
         "definition": "stdInterp"
       },
       "preconditions": [
-        "The upstream equivalence (UpstreamLink.fullInterp_array_var_bool_element_iff) is stated for a Boolean array and an index in 1..length.",
+        "The upstream equivalences (UpstreamLink.fullInterp_array_var_bool_element_iff for 1..length and UpstreamLink.fullInterp_array_var_bool_element_typed_iff for all integer indices) are stated for a Boolean array.",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem."
       ],
@@ -1890,7 +1890,7 @@
         "definition": "stdInterp"
       },
       "preconditions": [
-        "The upstream equivalence (UpstreamLink.fullInterp_array_var_int_element_iff) is stated for an integer array and an index in 1..length.",
+        "The upstream equivalences (UpstreamLink.fullInterp_array_var_int_element_iff for 1..length and UpstreamLink.fullInterp_array_var_int_element_typed_iff for all integer indices) are stated for an integer array.",
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem."
       ],
