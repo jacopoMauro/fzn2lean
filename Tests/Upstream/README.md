@@ -143,6 +143,9 @@ agree; the plain-set witness is the confirmed skip above.
 These findings are empirical evidence about the admitted fragment; they are
 not upstream equivalence proofs (that is W4's job).
 
+Run the focused fixture checks with
+`python3 -B Tests/Audits/test_differential_structured.py`.
+
 The packing-capacity and packing-load cases retry a Gecode shape rejection
 with Chuffed, which uses the corresponding standard decomposition. If that
 posting also declines the shape, the original skip is retained. The retry
