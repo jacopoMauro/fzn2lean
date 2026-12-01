@@ -190,11 +190,11 @@ def find_artifacts(results: Path, row: dict) -> tuple[Path | None, Path | None]:
     return stdout, last if last.exists() else None
 
 
-def load_challenge_index() -> tuple[dict, list[str]]:
+def load_challenge_index(challenge_dir: Path = CHALLENGE_DIR) -> tuple[dict, list[str]]:
     index: dict[tuple[int, str, str], list[dict]] = {}
     missing: list[str] = []
     for year in CHALLENGE_YEARS:
-        path = CHALLENGE_DIR / f"challengeResults{year}.csv"
+        path = challenge_dir / f"challengeResults{year}.csv"
         if not path.exists():
             missing.append(str(path))
             continue
@@ -328,8 +328,10 @@ def run_witness_oracle(results: Path, rows: list[dict], records: list[dict],
 
 def run_challenge_oracle(rows: list[dict], records: list[dict],
                          targets: dict[str, tuple[str | None, str | None]],
-                         failures: list[dict]) -> dict:
-    index, missing_csv = load_challenge_index()
+                         failures: list[dict],
+                         challenge_index: tuple[dict, list[str]] | None = None) -> dict:
+    index, missing_csv = (challenge_index if challenge_index is not None
+                          else load_challenge_index())
     matched = unmatched = claims = 0
     unsat_claims = optimum_claims = incumbent_claims = 0
     warnings: list[str] = []

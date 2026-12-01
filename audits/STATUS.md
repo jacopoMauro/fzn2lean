@@ -101,6 +101,7 @@ change is **not** validated, and the tables above do not cover it.
 | `ebae9c9` (`C4: the Boolean/clause/reified equivalences (W4.2)`) | `LeanFzn/Specification/UpstreamLink/Boolean.lean`: sixteen W4.2 equivalences (`fullInterp n vs ↔ UpstreamHolds n (toVals vs)`) — the six Boolean scalars and the four reified comparisons unconditionally, `array_bool_and`/`bool_clause`/`bool_clause_reif` for all-Boolean arrays, `int_lin_*_reif` for all-integer arrays of equal length; three kernel-checked divergence witnesses (`*_outside_shape`) for the excluded shapes; theorems registered in `certified_axioms.lean`; the review checklist names them; the inventory preconditions and `implementation.line` references refreshed | V1 full gates on the final batch B2 revision; `#print axioms` verified locally (propext/Classical.choice/Quot.sound only); the inventory check is clean |
 | `fb6f26f` (`C4 follow-up: reject mismatched reified linear calls`) | `Upstream.lean`: `int_lin_{eq,le,ne}_reif` require equal lengths; `UpstreamTest.lean` mismatch cases flipped; `UpstreamLink/Boolean.lean`: the three reified linear equivalences drop the length premise, the `int_lin_eq_reif` divergence witness is removed; `UpstreamLink.lean` imports `Boolean`; `audits/run_gates.sh` builds `LeanFzn.Specification.UpstreamLink`, which the axiom audit imports and nothing else built (at `ebae9c9` the gate on a clean checkout would fail there) | V1 full gates on this revision (batch B2); locally: targeted builds of the changed modules, `tests_upstream`, `#print axioms` on the changed theorems and an existence check of all registered `UpstreamLink` names |
 | `C4b: array Boolean families fail closed` | `StdLib.lean`: `array_bool_and/or/xor` and `bool_clause(_reif)` reject a non-Boolean element in both readings (`valuesAllBoolB`); `Compiler/Proofs`: the clause and `array_bool_and` links derive Boolean element reads from the signature check (`checkArg_bool_array_elem`, `bool_read_of_checkArg_elem_ext`, `valuesAllBoolB_slot_reads`), with no solver change; `UpstreamLink/Boolean.lean`: the three equivalences become unconditional and the two divergence witnesses are removed; twelve checker tests | V1 full gates on this revision (batch B2); locally: `lake build LeanFzn Tests leanfzn LeanFzn.Specification.UpstreamLink` (748 jobs), thirteen related test programs, the quick differential (411 agree, 0 disagree, 8 findings, 101 `upstream_shape`, 76 empty-edge, 13 uncovered), `#print axioms` on the changed theorems, the static audits |
+| `C9: prepare the challenge corpus audit` | `audits/corpus_audit.py` and `audits/solver_coverage.md` record solver outcomes, witness re-checks, official CSV comparisons and the first unsupported reason per instance | V1 and V3; three-instance spot-check passed (one SAT, one proved optimum, one timeout, both witnesses accepted) |
 
 On the verification machine, from a clean checkout of the revision:
 
@@ -207,8 +208,8 @@ documented decomposition and reported as a skip.
 
 ### Other
 
-- **Challenge corpus**: solver verdicts on `minizinc-challenge/` have not been
-  compared with the official results under a recorded procedure.
+- **Challenge corpus**: the [audit procedure](solver_coverage.md) is ready.
+  V3 still owes the full run and the ranking of unsupported reasons.
 - **W6** one theorem for what the CLI prints (event core + `IO` shell): not
   started.
 - **W8** `output_var`/`output_array` selection in the proved emitter: not
