@@ -59,7 +59,10 @@ Lean side of the G-series assumption tests (`GATE gseries-lean`,
 Names with `nofile`/`rejected` are reported as skips with that reason; a name
 that yields no verdict at all is reported as `uncompared` and named in the
 summary.  `--require-full-coverage` turns any uncovered name into a failure for
-a manual review run.  `empty_edge` counts instances where an upstream
+a manual review run. With that option each documented `nofile` or `rejected`
+exclusion is listed by name; a budget skip or other unexpected skip is uncovered.
+Correlated examples exercise the formerly uncovered graph, MDD, packing, Boolean
+argument and set conditional families alongside random and edge inputs. `empty_edge` counts instances where an upstream
 decomposition read the extremum of an empty array ("vacuously false upstream"),
 and `upstream_shape`/`contract` count instances the decomposition refused on
 type or contract grounds; both are reported, neither is counted as agreement.
@@ -139,3 +142,15 @@ agree; the plain-set witness is the confirmed skip above.
 
 These findings are empirical evidence about the admitted fragment; they are
 not upstream equivalence proofs (that is W4's job).
+
+The packing-capacity and packing-load cases retry a Gecode shape rejection
+with Chuffed, which uses the corresponding standard decomposition. If that
+posting also declines the shape, the original skip is retained. The retry
+for `fzn_bin_packing` is unresolved: on `(5, [1], [-1])` and
+`(5, [1], [3, 2])`, LeanFzn answers false and Gecode rejects the shape.
+Posting the same predicate through Chuffed answers SAT in both cases. To
+reproduce, include `fzn_bin_packing.mzn`, post either call as a `constraint`,
+and run the pinned MiniZinc with `--solver org.chuffed.chuffed` and
+`--solver org.gecode.gecode`. These witnesses remain visible as shape skips
+in the primary run. The two backends' treatment of these out-of-contract
+inputs needs review before enabling the retry for `fzn_bin_packing`.

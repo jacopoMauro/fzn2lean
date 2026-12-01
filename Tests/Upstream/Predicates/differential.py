@@ -40,6 +40,7 @@ the seed, counts and first witnesses.
 from __future__ import annotations
 
 import argparse
+from functools import lru_cache
 import json
 import os
 import random
@@ -241,6 +242,74 @@ def value_indexed_instances(name: str, rng: random.Random,
     return out
 
 
+def structured_instances(name: str, shape: Shape) -> list[list[Val]]:
+    """Small correlated cases; independent random arrays rarely form a model."""
+    def v(x):
+        if isinstance(x, bool):
+            return Val("bool", x)
+        if isinstance(x, int):
+            return Val("int", x)
+        if isinstance(x, set):
+            return Val("set", tuple(sorted(x)))
+        return Val("array", tuple(v(y) for y in x))
+
+    cases = {
+        "fzn_mdd": [[[1], 1, [1], 1, [1], [{1}], [0]],
+                    [[2], 1, [1], 1, [1], [{1}], [0]],
+                    [[1], 1, [1], 2, [1, 1], [{1}, {1}], [0, 0]],
+                    [[1], 1, [1], 1, [1], [{1}], [-1]]],
+        "fzn_mdd_nondet": [[[1], 1, [1], 1, [1], [{1}], [0]],
+                           [[2], 1, [1], 1, [1], [{1}], [0]],
+                           [[1], 1, [1], 2, [1, 1], [{1}, {1}], [0, 0]],
+                           [[1], 1, [1], 1, [1], [{1}], [-1]]],
+        "fzn_cost_mdd": [[[1], 1, [1], 1, [1], [{1}], [2], [0], 2],
+                         [[1], 1, [1], 1, [1], [{1}], [2], [0], 1],
+                         [[1], 1, [1], 1, [1], [{1}], [-2], [0], -2],
+                         [[1], 1, [1], 1, [1], [{1}], [], [0], 0]],
+        "fzn_arg_val_bool": [[[True, False], True, 1], [[True, False], False, 2],
+                             [[True], True, 0], [[], True, 1]],
+        "fzn_if_then_else_set": [[[True, False], [{1}, {2}], {1}],
+                                  [[False, True], [{1}, {2}], {1}],
+                                  [[], [], set()]],
+        "fzn_bin_packing": [[5, [1, 1], [3, 2]], [5, [1], [-1]],
+                            [5, [1], [3, 2]], [0, [], []]],
+        "fzn_bin_packing_capa": [[[5, 4], [1, 2], [3, 2]], [[5], [0], [3]],
+                                 [[5], [1, 2], [3]], [[], [], []]],
+        "fzn_bin_packing_load": [[[3, 2], [1, 2], [3, 2]], [[0], [0], [0]],
+                                 [[4], [1, 2], [4]], [[], [], []]],
+        "fzn_connected": [[[1], [2], [True, True], [True]],
+                          [[1], [2], [True, True], [False]], [[], [], [], []],
+                          [[0], [2], [True, True], [True]],
+                          [[1, 1], [2, 2], [True, True], [True, True]]],
+        "fzn_dconnected": [[[1], [2], [True, True], [True]],
+                           [[1], [2], [True, True], [False]], [[], [], [], []],
+                           [[-1], [2], [True, True], [True]],
+                           [[1, 1], [2, 2], [True, True], [True, True]]],
+        "fzn_dag": [[[1], [2], [True, True], [True]],
+                    [[1, 2], [2, 1], [True, True], [True, True]], [[], [], [], []],
+                    [[1, 1], [2, 2], [True, True], [True, True]],
+                    [[1], [], [True], [False]]],
+        "fzn_steiner": [[2, 1, [1], [2], [5], [True, True], [True], 5],
+                        [1, 0, [], [], [], [True], [], 0]],
+        "fzn_dsteiner": [[2, 1, [1], [2], [5], 1, [True, True], [True], 5],
+                         [2, 1, [1], [2], [5], 0, [True, True], [True], 5]],
+        "fzn_wst": [[2, 1, [1], [2], [5], [True], 5],
+                    [2, 1, [1], [2], [-5], [True], -5]],
+        "fzn_dwst": [[2, 1, [1], [2], [5], 1, [True], 5],
+                     [2, 1, [1], [2], [5], -1, [True], 5]],
+    }
+    out = []
+    for case in cases.get(name, []):
+        args = []
+        for kind, x in zip(shape.args, case, strict=True):
+            if kind == "sets":
+                args.append(Val("setarray", tuple(v(y) for y in x)))
+            else:
+                args.append(v(x))
+        out.append(args)
+    return out
+
+
 # ------------------------------------------------------------------- Lean
 
 class Oracle:
@@ -320,9 +389,13 @@ def mzn_model(name: str, args: list[Val], workdir: Path,
     """A ground model that posts `name` on fixed arguments."""
     decls = []
     params = []
+    kind = load_shapes().get(name)
     for i, a in enumerate(args):
         var = f"a{i}"
-        decls.append(f"{a.mzn_type()}: {var} = {a.to_mzn()};")
+        empty_bool = (kind is not None and kind.args[i] == "bools"
+                      and a.kind == "array" and not a.value)
+        typ = "array [int] of bool" if empty_bool else a.mzn_type()
+        decls.append(f"{typ}: {var} = {a.to_mzn()};")
         params.append(var)
     # The predicate is posted *through its own standard decomposition*: the
     # model `include`s the decomposition file and calls the predicate, so
@@ -436,9 +509,7 @@ def run_minizinc(path: Path, timeout: int,
 
 # --------------------------------------------------------------- the check
 
-SHAPES: dict[str, Shape] = {}
-
-
+@lru_cache(maxsize=1)
 def load_shapes() -> dict[str, Shape]:
     """The argument kinds of every checkable name.
 
@@ -681,7 +752,20 @@ def compare(name: str, args: list[Val], oracle: Oracle, workdir: Path,
              "detail": lean["error"]})
         return
     lean_val = bool(lean["lean"])
-    mzn = run_minizinc(mzn_model(name, args, workdir, upstream), timeout)
+    path = mzn_model(name, args, workdir, upstream)
+    mzn = run_minizinc(path, timeout)
+    backend = GECODE
+    # The pinned Gecode packing overrides may reject a ground shape before
+    # the standard formula can decide it. Retry these two through the
+    # documented backend. The base packing predicate has unresolved
+    # cross-backend shape differences documented in Tests/Upstream/README.md.
+    if (name in {"fzn_bin_packing_capa", "fzn_bin_packing_load"}
+            and name in (confirmed or ())
+            and mzn.status in {"shape", "contract", "empty-edge"}):
+        documented = run_minizinc(path, timeout, solver=DOCUMENTED_SOLVER)
+        if documented.status in {"sat", "unsat"}:
+            mzn = documented
+            backend = DOCUMENTED_SOLVER
     if mzn.status == "empty-edge":
         tally.empty_edge.append({"name": name,
                                  "args": [a.to_json() for a in args],
@@ -738,7 +822,7 @@ def compare(name: str, args: list[Val], oracle: Oracle, workdir: Path,
         # nothing (an empty output) must not count as `sat` and cancel a
         # disagreement.
         flipped = False
-        if (name in (confirmed if confirmed is not None else ())
+        if (backend == GECODE and name in (confirmed or ())
                 and mzn.status in ("sat", "unsat")):
             doc = run_minizinc(mzn_model(name, args, workdir, upstream), timeout,
                                solver=DOCUMENTED_SOLVER)
@@ -754,7 +838,7 @@ def compare(name: str, args: list[Val], oracle: Oracle, workdir: Path,
             tally.disagree.append(
                 {"name": name, "args": [a.to_json() for a in args],
                  "lean": lean_val, "minizinc": mzn_val,
-                 "minizinc_status": mzn.status})
+                 "minizinc_status": mzn.status, "backend": backend})
 
 
 # ---------------------------------------------------- checked witnesses
@@ -1114,7 +1198,7 @@ def self_test() -> int:
     # 7. An unknown class (or the retired "any") is a harness error, not a
     #    match: `main` must exit non-zero.  The failure is raised before the
     #    oracle and MiniZinc are touched, so this needs neither; the probe
-    #    temporarily installs the bad table and always restores the shipped one.
+    #    passes a separate bad table to leave the shipped inputs untouched.
     check("a recorded unknown class is rejected",
           check_findings({"fzn_cumulative": {"class": ["no such class"]}})
           != [])
@@ -1127,9 +1211,8 @@ def self_test() -> int:
     check("a class-only class the module does not know is rejected",
           check_findings({"fzn_cumulative": {
               "class": [], "class_only": ["no such class"]}}) != [])
-    table = Path(__file__).with_name("documented_findings.json")
-    shipped = table.read_text(encoding="utf-8")
-    try:
+    with tempfile.TemporaryDirectory(prefix="pred-diff-self-test-") as tmp:
+        table = Path(tmp) / "findings.json"
         table.write_text(json.dumps({"_doc": ["probe"],
                                      "fzn_cumulative": {"class": "any"}}),
                          encoding="utf-8")
@@ -1137,11 +1220,9 @@ def self_test() -> int:
             saved_err, sys.stderr = sys.stderr, null
             try:
                 status = main(["--predicate", "fzn_cumulative", "--out",
-                               str(ROOT / "tmp/w5/differential")])
+                               str(Path(tmp) / "report")], findings_path=table)
             finally:
                 sys.stderr = saved_err
-    finally:
-        table.write_text(shipped, encoding="utf-8")
     check("an unknown class makes the harness exit non-zero", status != 0)
 
     # 8. `fzn_sum_set`'s documented meaning is pinned by the *std* decomposition,
@@ -1396,7 +1477,13 @@ def run_witness_check(args) -> int:
     return 0
 
 
-def main(argv: list[str]) -> int:
+def documented_exclusion(name: str, report: dict, upstream: dict[str, str]) -> bool:
+    """Only a table-classified exclusion can excuse an untested name."""
+    how = upstream.get(name)
+    return how in {"nofile", "rejected"} and report.get("skipped") == [f"upstream: {how}"]
+
+
+def main(argv: list[str], *, findings_path: Path | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quick", action="store_true",
@@ -1457,7 +1544,7 @@ def main(argv: list[str]) -> int:
             return 2
 
     upstream = load_upstream()
-    findings = load_findings()
+    findings = load_findings(findings_path)
     problems = check_findings(findings)
     if problems:
         # An unknown (or `"any"`) class used to file every disagreement on that
@@ -1494,7 +1581,7 @@ def main(argv: list[str]) -> int:
                     reports[name] = tally.as_json()
                     continue
                 rng = random.Random(f"{args.seed}:{name}")
-                instances_list = edge_instances(shape)
+                instances_list = structured_instances(name, shape) + edge_instances(shape)
                 for _ in range(instances):
                     instances_list.append([gen_arg(k, rng) for k in shape.args])
                 instances_list.extend(value_indexed_instances(name, rng, instances))
@@ -1531,10 +1618,10 @@ def main(argv: list[str]) -> int:
             report = reports.get(name)
             if report is None:
                 continue
-            if report.get("skipped"):
+            if documented_exclusion(name, report, upstream):
                 continue
-            if (report.get("agree", 0) + len(report.get("disagree", [])) == 0
-                    and not report.get("skipped")):
+            if (report.get("skipped") or
+                    report.get("agree", 0) + len(report.get("disagree", [])) == 0):
                 # A name whose decomposition exists but produced no *verdict*
                 # at all is a coverage hole.  It stays visible in the summary
                 # (the JSON row keeps every `upstream_shape`/`empty_edge`
@@ -1564,9 +1651,10 @@ def main(argv: list[str]) -> int:
             # shape, a Lean-unsupported name).  `--require-full-coverage`
             # turns a hole into a failure.
             "uncovered": sum(
-                1 for r in reports.values()
-                if not r.get("skipped")
-                and r.get("agree", 0) + len(r.get("disagree", [])) == 0),
+                1 for n, r in reports.items()
+                if not documented_exclusion(n, r, upstream)
+                and (bool(r.get("skipped")) or
+                     r.get("agree", 0) + len(r.get("disagree", [])) == 0)),
         },
     }
     (out / "report.json").write_text(json.dumps(summary, indent=1) + "\n",
@@ -1580,6 +1668,8 @@ def main(argv: list[str]) -> int:
         print(f"FAIL: {reason}", file=sys.stderr)
     if args.require_full_coverage:
         for name, r in sorted(reports.items()):
+            if documented_exclusion(name, r, upstream):
+                print(f"EXCLUDED: {name} (upstream: {upstream[name]})")
             if r.get("uncompared"):
                 why = (r.get("upstream_shape") or r.get("empty_edge")
                        or [{"detail": "no instance"}])[0]["detail"][:120]

@@ -4,12 +4,10 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: 30 November 2026, describing `main` with the C4 follow-ups (the
-array Boolean families and the reified linear families fail closed on
-malformed arguments; the gate build covers `UpstreamLink`). The latest
-landings are C0–C2 (batch B1), C3.1, C3.2, C3r and C4 with its two follow-ups
-(batch B2), all **pending verification**. No upstream equivalence is
-*reviewed* yet: the checklist rows stay unticked.
+Last updated: 1 December 2026. C0–C4 are landed locally, along with C7
+predicate coverage and the C9 corpus audit procedure. The verification ledger
+below records the checks owed for each landing. Upstream review checklist rows
+remain unticked pending human review.
 
 ## What is certified
 
@@ -101,7 +99,8 @@ change is **not** validated, and the tables above do not cover it.
 | `ebae9c9` (`C4: the Boolean/clause/reified equivalences (W4.2)`) | `LeanFzn/Specification/UpstreamLink/Boolean.lean`: sixteen W4.2 equivalences (`fullInterp n vs ↔ UpstreamHolds n (toVals vs)`) — the six Boolean scalars and the four reified comparisons unconditionally, `array_bool_and`/`bool_clause`/`bool_clause_reif` for all-Boolean arrays, `int_lin_*_reif` for all-integer arrays of equal length; three kernel-checked divergence witnesses (`*_outside_shape`) for the excluded shapes; theorems registered in `certified_axioms.lean`; the review checklist names them; the inventory preconditions and `implementation.line` references refreshed | V1 full gates on the final batch B2 revision; `#print axioms` verified locally (propext/Classical.choice/Quot.sound only); the inventory check is clean |
 | `fb6f26f` (`C4 follow-up: reject mismatched reified linear calls`) | `Upstream.lean`: `int_lin_{eq,le,ne}_reif` require equal lengths; `UpstreamTest.lean` mismatch cases flipped; `UpstreamLink/Boolean.lean`: the three reified linear equivalences drop the length premise, the `int_lin_eq_reif` divergence witness is removed; `UpstreamLink.lean` imports `Boolean`; `audits/run_gates.sh` builds `LeanFzn.Specification.UpstreamLink`, which the axiom audit imports and nothing else built (at `ebae9c9` the gate on a clean checkout would fail there) | V1 full gates on this revision (batch B2); locally: targeted builds of the changed modules, `tests_upstream`, `#print axioms` on the changed theorems and an existence check of all registered `UpstreamLink` names |
 | `C4b: array Boolean families fail closed` | `StdLib.lean`: `array_bool_and/or/xor` and `bool_clause(_reif)` reject a non-Boolean element in both readings (`valuesAllBoolB`); `Compiler/Proofs`: the clause and `array_bool_and` links derive Boolean element reads from the signature check (`checkArg_bool_array_elem`, `bool_read_of_checkArg_elem_ext`, `valuesAllBoolB_slot_reads`), with no solver change; `UpstreamLink/Boolean.lean`: the three equivalences become unconditional and the two divergence witnesses are removed; twelve checker tests | V1 full gates on this revision (batch B2); locally: `lake build LeanFzn Tests leanfzn LeanFzn.Specification.UpstreamLink` (748 jobs), thirteen related test programs, the quick differential (411 agree, 0 disagree, 8 findings, 101 `upstream_shape`, 76 empty-edge, 13 uncovered), `#print axioms` on the changed theorems, the static audits |
-| `C9: prepare the challenge corpus audit` | `audits/corpus_audit.py` and `audits/solver_coverage.md` record solver outcomes, witness re-checks, official CSV comparisons and the first unsupported reason per instance | V1 and V3; three-instance spot-check passed (one SAT, one proved optimum, one timeout, both witnesses accepted) |
+| `C7: extend predicate differential coverage` | added correlated inputs for the 13 historically uncovered predicates and two additional packing variants; coverage enforcement reports only table-classified exclusions | V1 and V2; 15 targeted runs yielded 52 agreements, 0 disagreements, 32 upstream-shape skips and 26 empty-edge skips in the primary run; see the separate base-packing findings below |
+| `d15e33e` (`C9: prepare the challenge corpus audit`) | `audits/corpus_audit.py` and `audits/solver_coverage.md` record solver outcomes, witness re-checks, official CSV comparisons and the first unsupported reason per instance | V1 and V3; three-instance spot-check passed (one SAT, one proved optimum, one timeout, both witnesses accepted) |
 
 On the verification machine, from a clean checkout of the revision:
 
@@ -187,7 +186,14 @@ are decidable classes with no `"any"` escape. A would-be disagreement on a name
 the pinned solver rewrites (such as `fzn_sum_set`) is re-decided on the
 documented decomposition and reported as a skip.
 
-- 13 names are never compared, and 101 instances are `upstream_shape` skips.
+- C7 compares all 13 names previously uncovered in targeted runs. Some
+  malformed boundary cases still receive `upstream_shape` skips. The full
+  coverage run is owed in V2.
+- Two `fzn_bin_packing` calls, `(5, [1], [-1])` and `(5, [1], [3, 2])`,
+  are false in LeanFzn and rejected by Gecode. Chuffed returns SAT when
+  posting the same calls through the standard decomposition. The primary
+  run retains the original shape skips. Cross-backend review is pending,
+  with reproduction details in `Tests/Upstream/README.md`.
 - Solver verdicts are not cross-checked against the checker and MiniZinc on
   these instances.
 - The C2 review findings in `Tests/Upstream/Predicates/documented_findings.py`
