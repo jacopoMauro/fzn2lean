@@ -4,7 +4,7 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: 1 December 2026. C0–C4 are landed locally, along with C7
+Last updated: 1 December 2026. C0–C5 are landed locally, along with C7
 predicate coverage and the C9 corpus audit procedure. The verification ledger
 below records the checks owed for each landing. Upstream review checklist rows
 remain unticked pending human review.
@@ -99,7 +99,8 @@ change is **not** validated, and the tables above do not cover it.
 | `ebae9c9` (`C4: the Boolean/clause/reified equivalences (W4.2)`) | `LeanFzn/Specification/UpstreamLink/Boolean.lean`: sixteen W4.2 equivalences (`fullInterp n vs ↔ UpstreamHolds n (toVals vs)`) — the six Boolean scalars and the four reified comparisons unconditionally, `array_bool_and`/`bool_clause`/`bool_clause_reif` for all-Boolean arrays, `int_lin_*_reif` for all-integer arrays of equal length; three kernel-checked divergence witnesses (`*_outside_shape`) for the excluded shapes; theorems registered in `certified_axioms.lean`; the review checklist names them; the inventory preconditions and `implementation.line` references refreshed | V1 full gates on the final batch B2 revision; `#print axioms` verified locally (propext/Classical.choice/Quot.sound only); the inventory check is clean |
 | `fb6f26f` (`C4 follow-up: reject mismatched reified linear calls`) | `Upstream.lean`: `int_lin_{eq,le,ne}_reif` require equal lengths; `UpstreamTest.lean` mismatch cases flipped; `UpstreamLink/Boolean.lean`: the three reified linear equivalences drop the length premise, the `int_lin_eq_reif` divergence witness is removed; `UpstreamLink.lean` imports `Boolean`; `audits/run_gates.sh` builds `LeanFzn.Specification.UpstreamLink`, which the axiom audit imports and nothing else built (at `ebae9c9` the gate on a clean checkout would fail there) | V1 full gates on this revision (batch B2); locally: targeted builds of the changed modules, `tests_upstream`, `#print axioms` on the changed theorems and an existence check of all registered `UpstreamLink` names |
 | `C4b: array Boolean families fail closed` | `StdLib.lean`: `array_bool_and/or/xor` and `bool_clause(_reif)` reject a non-Boolean element in both readings (`valuesAllBoolB`); `Compiler/Proofs`: the clause and `array_bool_and` links derive Boolean element reads from the signature check (`checkArg_bool_array_elem`, `bool_read_of_checkArg_elem_ext`, `valuesAllBoolB_slot_reads`), with no solver change; `UpstreamLink/Boolean.lean`: the three equivalences become unconditional and the two divergence witnesses are removed; twelve checker tests | V1 full gates on this revision (batch B2); locally: `lake build LeanFzn Tests leanfzn LeanFzn.Specification.UpstreamLink` (748 jobs), thirteen related test programs, the quick differential (411 agree, 0 disagree, 8 findings, 101 `upstream_shape`, 76 empty-edge, 13 uncovered), `#print axioms` on the changed theorems, the static audits |
-| `C7: extend predicate differential coverage` | added correlated inputs for the 13 historically uncovered predicates and two additional packing variants; coverage enforcement reports only table-classified exclusions | V1 and V2; 15 targeted runs yielded 52 agreements, 0 disagreements, 32 upstream-shape skips and 26 empty-edge skips in the primary run; see the separate base-packing findings below |
+| `C5: link collection predicates to upstream semantics` | six W4.3 equivalences for typed array element with indices in `1..length`, integer `all_different`, and deployed constant-set membership and reification | V1; targeted elaboration and axiom checks passed, with only `propext`, `Classical.choice`, and `Quot.sound` |
+| `db0bd3b` (`C7: extend predicate differential coverage`) | added correlated inputs for the 13 historically uncovered predicates and two additional packing variants; coverage enforcement reports only table-classified exclusions | V1 and V2; 15 targeted runs yielded 52 agreements, 0 disagreements, 32 upstream-shape skips and 26 empty-edge skips in the primary run; see the separate base-packing findings below |
 | `d15e33e` (`C9: prepare the challenge corpus audit`) | `audits/corpus_audit.py` and `audits/solver_coverage.md` record solver outcomes, witness re-checks, official CSV comparisons and the first unsupported reason per instance | V1 and V3; three-instance spot-check passed (one SAT, one proved optimum, one timeout, both witnesses accepted) |
 
 On the verification machine, from a clean checkout of the revision:
@@ -150,20 +151,22 @@ boundary rule enforced) dispatches all 38 names, reads the element relations
 only on `1..n` and has line citations checked against the pinned
 decompositions. Do not read it as an upstream-conformance claim.
 
-- **Family equivalences proved so far** (W4.1 and W4.2):
+- **Family equivalences proved so far** (W4.1–W4.3):
   `LeanFzn/Specification/UpstreamLink/` has `Pair` (the `Value`/`Val`
-  correspondence), `Arith` and `Boolean`, which prove
+  correspondence), `Arith`, `Boolean`, and `Collections`, which prove
   `fullInterp n vs ↔ UpstreamHolds n (toVals vs)`.
   - Unconditional: the comparisons, the arithmetic families, the two array
     extrema, the Boolean scalars, `array_bool_and`, `bool_clause`,
     `bool_clause_reif` and the reified comparisons.
   - For all-integer arrays: the three linear and the three reified linear
     families (a statement choice, recorded in the inventory `preconditions`).
+  - Collections: typed element arrays with indices in `1..length`, integer
+    `all_different`, and membership and reified membership over deployed
+    constant sets.
 
   Axioms: `propext`/`Classical.choice`/`Quot.sound` only; registered in
   `audits/certified_axioms.lean`. The boundary rule for the link layer is
-  enforced. Still open: the element/`all_different`/set families (W4.3), the
-  model-level theorems (W4.4; `ConstraintLinks` is an obligation, not a
+  enforced. Still open: the model-level theorems (W4.4; `ConstraintLinks` is an obligation, not a
   result), and the human review of every checklist row in
   `specification/upstream_semantics_review.md` (the rows name the theorems and
   stay unticked).
@@ -295,8 +298,7 @@ arguments the compiler does not admit. The maintainer decided on 30 November
 
 ## Next steps
 
-1. Continue W4 with the element/`all_different`/set families, then the
-   model-level theorems.
+1. Continue W4 with the model-level theorems.
 2. Extend differential coverage, then W6 and W8.
 3. Run the heavy checks and the challenge-corpus comparison on the
    verification machine; performance comes last.

@@ -339,6 +339,9 @@ all-integer-array premise, a statement choice recorded in the inventory).
 `Boolean` adds the W4.2 block over the same bridge: the Boolean scalars, the
 clause and `array_bool_and` families and the reified comparisons
 unconditionally, and the reified linear families for all-integer arrays.
+`Collections` depends on `Arith` for the integer-array bridge and proves
+element on typed arrays with in-range indices, integer `all_different`, and
+membership for deployed constant sets.
 The boundary rule allows this library to import the semantics and the
 reference library, and nothing else. Both libraries' theorems are
 registered in `audits/certified_axioms.lean`.

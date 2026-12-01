@@ -6,3 +6,4 @@ semantics and the reference library, and nothing beyond them. -/
 import LeanFzn.Specification.UpstreamLink.Pair
 import LeanFzn.Specification.UpstreamLink.Arith
 import LeanFzn.Specification.UpstreamLink.Boolean
+import LeanFzn.Specification.UpstreamLink.Collections

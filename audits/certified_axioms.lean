@@ -12,6 +12,7 @@ import LeanFzn.Specification.Upstream.Upstream
 import LeanFzn.Specification.UpstreamLink.Pair
 import LeanFzn.Specification.UpstreamLink.Arith
 import LeanFzn.Specification.UpstreamLink.Boolean
+import LeanFzn.Specification.UpstreamLink.Collections
 import LeanFzn.Integration.Public
 import LeanFzn.Solver.Propagation.FrameFilter
 import LeanFzn.Solver.Propagation.Propagate
@@ -2247,3 +2248,11 @@ the reified linear families are stated for all-integer arrays. -/
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_eq_reif_iff
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_le_reif_iff
 #print axioms LeanFzn.Specification.UpstreamLink.fullInterp_int_lin_ne_reif_iff
+
+/-! ### W4.3 element, all-different and constant-set membership -/
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_array_int_element_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_array_var_int_element_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_array_var_bool_element_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_all_different_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_set_in_iff
+#print axioms LeanFzn.Specification.UpstreamLink.fullInterp_set_in_reif_iff
