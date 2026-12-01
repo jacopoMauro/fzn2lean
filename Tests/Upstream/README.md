@@ -26,9 +26,11 @@ on the same ground arguments.
 A run **fails** on any of: a missing tool, an unreadable table, an empty
 comparison set, a disagreement, a MiniZinc error/timeout/crash, a Lean-side
 answer missing for a generated instance, a documented finding without
-`--allow-documented`, or a recorded finding whose class the harness cannot
-decide.  `--self-test` exercises those paths (70 cases) without needing Lean or
-MiniZinc; `Tests/Audits/test_differential_policy.py` pins the policy,
+`--allow-documented`, any solver/checker contradiction (`--solver-verdict`,
+fails even with `--allow-documented`), or a recorded finding whose class the
+harness cannot decide.  `--self-test` exercises those paths (74 cases) without
+needing Lean or MiniZinc; `Tests/Audits/test_differential_policy.py` pins the
+policy and solver cross-check rules,
 `Tests/Audits/test_differential_fixtures.py` pins the extractor, and both pin
 the class rules below.
 
@@ -38,6 +40,7 @@ the class rules below.
 | --- | --- | --- |
 | quick (gate) | `python3 Tests/Upstream/Predicates/differential.py --quick --instances 4 --budget-s 240 --allow-documented` | ≈ 45 s, ≤ 5 min |
 | full (manual) | `python3 Tests/Upstream/Predicates/differential.py --instances 25 --budget-s 1500` | ≈ 15 min, ≤ 30 min |
+| solver verdict cross-check | `python3 Tests/Upstream/Predicates/differential.py --solver-verdict --instances 4 --budget-s 240 --allow-documented` | full run owed in V2 |
 | one family | `--predicate fzn_cumulative --instances 20` | seconds |
 
 `audits/run_gates.sh` runs the quick mode (`GATE differential-quick`) and the
@@ -142,6 +145,39 @@ agree; the plain-set witness is the confirmed skip above.
 
 These findings are empirical evidence about the admitted fragment; they are
 not upstream equivalence proofs (that is W4's job).
+
+## Solver verdict cross-check (C8 / W5.5)
+
+With `--solver-verdict`, the harness additionally emits a FlatZinc instance
+(`fzn_model`) for each admitted instance — covering both `decomposition`
+predicates and `nofile` builtins declared in `flatzinc_builtins.mzn` — runs
+`.lake/build/bin/leanfzn solve`, re-checks every emitted witness (and ground
+solutions on `unsat`) with `leanfzn check`, and cross-checks the solver's
+verdict against both `fullInterpB` and MiniZinc. Any contradiction between
+`leanfzn solve` and the checker (`leanfzn check` rejecting a `sat` witness or
+accepting ground on `unsat`, or `sat`/`unsat` disagreeing with `fullInterpB`)
+raises a critical failure and stops immediately with exit code 1; solver exit
+codes 3 (`unsupported`) and 4 (`unknown`) are recorded without claiming
+agreement.
+
+Focused local spot-check (seed `20261120`, `--instances 4`, `--allow-documented`)
+on eight representative predicates (`int_eq`, `int_lin_eq`, `int_lin_le_reif`,
+`bool_clause`, `array_int_element`, `all_different`, `set_in`,
+`fzn_cumulative`):
+
+```bash
+for pred in int_eq int_lin_eq int_lin_le_reif bool_clause array_int_element all_different set_in fzn_cumulative; do
+  python3 Tests/Upstream/Predicates/differential.py \
+    --solver-verdict --predicate "$pred" --seed 20261120 --instances 4 \
+    --allow-documented --out "tmp/c8/spot-$pred"
+done
+```
+
+Observed totals across the eight predicates: 34 oracle/MiniZinc agreements, 0
+disagreements, 31 solver/MiniZinc agreements, 0 solver/MiniZinc disagreements,
+36 checker witness checks, 11 `unsupported` (exit 3), 0 `unknown`, 0 solver
+errors, and 0 checker contradictions. Full `--solver-verdict` corpus coverage
+remains owed to verification (V2).
 
 Run the focused fixture checks with
 `python3 -B Tests/Audits/test_differential_structured.py`.

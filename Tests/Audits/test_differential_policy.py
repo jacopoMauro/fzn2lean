@@ -332,5 +332,218 @@ class SolverRewriteTests(unittest.TestCase):
         return tally
 
 
+class SolverVerdictTests(unittest.TestCase):
+    """Unit tests for the C8 `--solver-verdict` cross-check mode."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("differential", HARNESS)
+        cls.harness = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        sys.modules["differential"] = cls.harness
+        spec.loader.exec_module(cls.harness)
+        cls.decide = staticmethod(load_policy().decide)
+
+    def _run_compare(self, lean_answer: bool, mzn_script: str,
+                     leanfzn_script: str, name: str = "int_eq",
+                     args=None):
+        h = self.harness
+        Val = h.Val
+        if args is None:
+            args = [Val("int", 1), Val("int", 1)]
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            work.mkdir()
+            mzn = Path(tmp) / "minizinc"
+            mzn.write_text(mzn_script, encoding="utf-8")
+            mzn.chmod(0o755)
+            fzn_bin = Path(tmp) / "leanfzn"
+            fzn_bin.write_text(leanfzn_script, encoding="utf-8")
+            fzn_bin.chmod(0o755)
+            saved = h.MINIZINC
+            h.MINIZINC = mzn
+            try:
+                tally = h.Tally()
+                h.compare(
+                    name, args, h.FakeOracle(lean_answer), work, 5, tally,
+                    {"int_eq": "nofile"}, {}, set(),
+                    use_builtins=True, leanfzn=fzn_bin,
+                )
+            finally:
+                h.MINIZINC = saved
+        return tally
+
+    def test_policy_solver_verdict_rules(self):
+        st, reasons = self.decide(
+            {"compared": 1, "agree": 1, "checker_contradiction": 1,
+             "solver_checked": 1},
+            allow_documented=True, require_solver_checks=True)
+        self.assertEqual(st, 1)
+        self.assertTrue(any("CRITICAL" in r for r in reasons))
+
+        st, reasons = self.decide(
+            {"compared": 1, "agree": 1, "solver_mzn_disagree": 1,
+             "solver_checked": 1},
+            allow_documented=True, require_solver_checks=True)
+        self.assertEqual(st, 1)
+        self.assertTrue(any("verdict disagreement" in r for r in reasons))
+
+        st, reasons = self.decide(
+            {"compared": 1, "agree": 1, "solver_error": 1, "solver_checked": 1},
+            require_solver_checks=True)
+        self.assertEqual(st, 1)
+        self.assertTrue(any("solver error" in r for r in reasons))
+
+        st, reasons = self.decide(
+            {"compared": 1, "agree": 1, "solver_checked": 0},
+            require_solver_checks=True)
+        self.assertEqual(st, 1)
+        self.assertTrue(any("cross-checked" in r for r in reasons))
+
+        st, reasons = self.decide(
+            {"compared": 1, "agree": 1, "solver_checked": 1},
+            require_solver_checks=True)
+        self.assertEqual(st, 0)
+        self.assertEqual(reasons, [])
+
+    def test_sat_witness_checked_and_mzn_agree(self):
+        mzn = "#!/bin/sh\necho '----------'\nexit 0\n"
+        lf = ("#!/bin/sh\n"
+              "if [ \"$1\" = solve ]; then\n"
+              "  echo 'v0 = 1;'\n  echo 'v1 = 1;'\n  echo '----------'\n  exit 0\n"
+              "elif [ \"$1\" = check ]; then\n"
+              "  echo 'solution accepted'\n  exit 0\n"
+              "fi\nexit 2\n")
+        tally = self._run_compare(True, mzn, lf)
+        self.assertEqual(tally.agree, 1)
+        self.assertEqual(tally.solver_agree, 1)
+        self.assertEqual(tally.solver_witnesses_checked, 1)
+        self.assertEqual(tally.checker_contradiction, [])
+        self.assertEqual(tally.solver_mzn_disagree, [])
+
+    def test_unsat_rejected_by_checker_and_mzn_agree(self):
+        mzn = "#!/bin/sh\necho '=====UNSATISFIABLE====='\nexit 0\n"
+        lf = ("#!/bin/sh\n"
+              "if [ \"$1\" = solve ]; then\n"
+              "  echo '=====UNSATISFIABLE====='\n  exit 1\n"
+              "elif [ \"$1\" = check ]; then\n"
+              "  echo 'solution rejected'\n  exit 1\n"
+              "fi\nexit 2\n")
+        tally = self._run_compare(False, mzn, lf)
+        self.assertEqual(tally.agree, 1)
+        self.assertEqual(tally.solver_agree, 1)
+        self.assertEqual(tally.solver_witnesses_checked, 1)
+        self.assertEqual(tally.checker_contradiction, [])
+
+    def test_sat_witness_rejected_is_critical_contradiction(self):
+        mzn = "#!/bin/sh\necho '----------'\nexit 0\n"
+        lf = ("#!/bin/sh\n"
+              "if [ \"$1\" = solve ]; then\n"
+              "  echo 'v0 = 1;'\n  echo '----------'\n  exit 0\n"
+              "elif [ \"$1\" = check ]; then\n"
+              "  echo 'solution rejected'\n  exit 1\n"
+              "fi\n")
+        with self.assertRaises(self.harness.CriticalCheckerContradiction):
+            self._run_compare(True, mzn, lf)
+
+    def test_unsat_ground_accepted_is_critical_contradiction(self):
+        mzn = "#!/bin/sh\necho '=====UNSATISFIABLE====='\nexit 0\n"
+        lf = ("#!/bin/sh\n"
+              "if [ \"$1\" = solve ]; then\n"
+              "  echo '=====UNSATISFIABLE====='\n  exit 1\n"
+              "elif [ \"$1\" = check ]; then\n"
+              "  echo 'solution accepted'\n  exit 0\n"
+              "fi\n")
+        with self.assertRaises(self.harness.CriticalCheckerContradiction):
+            self._run_compare(False, mzn, lf)
+
+    def test_sat_against_false_oracle_is_critical_contradiction(self):
+        mzn = "#!/bin/sh\necho '----------'\nexit 0\n"
+        lf = ("#!/bin/sh\n"
+              "if [ \"$1\" = solve ]; then\n"
+              "  echo 'v0 = 1;'\n  echo '----------'\n  exit 0\n"
+              "elif [ \"$1\" = check ]; then\n"
+              "  exit 0\n"
+              "fi\n")
+        with self.assertRaises(self.harness.CriticalCheckerContradiction):
+            self._run_compare(False, mzn, lf)
+
+    def test_unsat_against_true_oracle_is_critical_contradiction(self):
+        mzn = "#!/bin/sh\necho '=====UNSATISFIABLE====='\nexit 0\n"
+        lf = ("#!/bin/sh\n"
+              "if [ \"$1\" = solve ]; then\n"
+              "  echo '=====UNSATISFIABLE====='\n  exit 1\n"
+              "elif [ \"$1\" = check ]; then\n"
+              "  exit 1\n"
+              "fi\n")
+        with self.assertRaises(self.harness.CriticalCheckerContradiction):
+            self._run_compare(True, mzn, lf)
+
+    def test_solver_mzn_disagreement_recorded(self):
+        mzn = "#!/bin/sh\necho '=====UNSATISFIABLE====='\nexit 0\n"
+        lf = ("#!/bin/sh\n"
+              "if [ \"$1\" = solve ]; then\n"
+              "  echo 'v0 = 1;'\n  echo '----------'\n  exit 0\n"
+              "elif [ \"$1\" = check ]; then\n"
+              "  exit 0\n"
+              "fi\n")
+        tally = self._run_compare(True, mzn, lf)
+        self.assertEqual(len(tally.solver_mzn_disagree), 1)
+        self.assertEqual(tally.solver_agree, 0)
+
+    def test_solver_unsupported_unknown_and_error(self):
+        mzn = "#!/bin/sh\necho '----------'\nexit 0\n"
+        t_unsupp = self._run_compare(
+            True, mzn, "#!/bin/sh\necho unsupported >&2\nexit 3\n")
+        self.assertEqual(len(t_unsupp.solver_unsupported), 1)
+        self.assertEqual(t_unsupp.solver_error, [])
+
+        t_unk = self._run_compare(
+            True, mzn, "#!/bin/sh\necho '=====UNKNOWN====='\nexit 4\n")
+        self.assertEqual(len(t_unk.solver_unknown), 1)
+        self.assertEqual(t_unk.solver_error, [])
+
+        t_err = self._run_compare(
+            True, mzn, "#!/bin/sh\necho 'parse error' >&2\nexit 2\n")
+        self.assertEqual(len(t_err.solver_error), 1)
+
+    def test_missing_leanfzn_fails_in_solver_verdict_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                [sys.executable, str(HARNESS), "--solver-verdict",
+                 "--leanfzn", str(Path(tmp) / "no_such_leanfzn"),
+                 "--predicate", "int_eq", "--out", str(Path(tmp) / "out")],
+                capture_output=True, text=True, cwd=str(ROOT), timeout=30)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("missing tool", result.stderr)
+
+    def test_main_stops_immediately_on_critical_contradiction(self):
+        """`main()` exits 1 on the very first checker contradiction."""
+        h = self.harness
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_lf = Path(tmp) / "leanfzn"
+            fake_lf.write_text(
+                "#!/bin/sh\n"
+                "if [ \"$1\" = solve ]; then\n"
+                "  echo 'v0 = 0;'\n  echo '----------'\n  exit 0\n"
+                "elif [ \"$1\" = check ]; then\n"
+                "  echo 'solution rejected'\n  exit 1\n"
+                "fi\n",
+                encoding="utf-8")
+            fake_lf.chmod(0o755)
+            out_dir = Path(tmp) / "out"
+            rc = h.main([
+                "--solver-verdict",
+                "--leanfzn", str(fake_lf),
+                "--predicate", "int_eq",
+                "--instances", "2",
+                "--out", str(out_dir),
+            ])
+            self.assertEqual(rc, 1)
+            report = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["totals"]["checker_contradiction"], 1)
+            self.assertEqual(report["totals"]["solver_witnesses_checked"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

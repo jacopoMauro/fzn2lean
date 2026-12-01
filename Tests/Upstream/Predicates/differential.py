@@ -44,6 +44,7 @@ from functools import lru_cache
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -58,6 +59,7 @@ from documented_findings import ClassError  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 ORACLE = ROOT / ".lake/build/bin/tests_upstream_values"
+LEANFZN = ROOT / ".lake/build/bin/leanfzn"
 STD = ROOT / "tmp/oracles/minizinc/share/minizinc/std"
 # The pinned bundle's solver-specific decomposition directory.  MiniZinc
 # prefers `<share>/<solver>/<name>.mzn` over `std/<name>.mzn`, so a name whose
@@ -385,7 +387,8 @@ MZN_HEADER = """\
 
 
 def mzn_model(name: str, args: list[Val], workdir: Path,
-              upstream: dict[str, str] | None = None) -> Path:
+              upstream: dict[str, str] | None = None,
+              use_builtins: bool = False) -> Path:
     """A ground model that posts `name` on fixed arguments."""
     decls = []
     params = []
@@ -400,15 +403,134 @@ def mzn_model(name: str, args: list[Val], workdir: Path,
     # The predicate is posted *through its own standard decomposition*: the
     # model `include`s the decomposition file and calls the predicate, so
     # MiniZinc's library decides the truth value (never a Gecode propagator
-    # that happens to share the name).  A name whose decomposition is missing
-    # is unpostable and is skipped by the caller with that reason.
-    text = MZN_HEADER.format(include=f'include "{name}.mzn";\n')
+    # that happens to share the name).  In `--solver-verdict` mode, standard
+    # FlatZinc builtins (`flatzinc_builtins.mzn`) are also postable via
+    # `use_builtins=True`.
+    inc = ('include "flatzinc_builtins.mzn";\n'
+           if use_builtins else f'include "{name}.mzn";\n')
+    text = MZN_HEADER.format(include=inc)
     text += "\n".join(decls) + "\n"
     text += f"constraint {name}({', '.join(params)});\n"
     text += "solve satisfy;\n"
     path = workdir / "model.mzn"
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def load_flatzinc_builtins(std_dir: Path | None = None) -> set[str]:
+    """Predicate names declared in `flatzinc_builtins.mzn` and redefinitions."""
+    base = STD if std_dir is None else std_dir
+    if not base.is_dir():
+        return set()
+    names: set[str] = set()
+    for p in [base / "flatzinc_builtins.mzn", *sorted(base.glob("redefinitions-*.mzn"))]:
+        if p.is_file():
+            text = p.read_text(encoding="utf-8", errors="replace")
+            names.update(re.findall(r"^\s*predicate\s+([a-zA-Z0-9_]+)\s*\(", text,
+                                    re.MULTILINE))
+    return names
+
+
+# Argument indices whose FlatZinc signature requires `par` (or where the compiler
+# accepts parameter declarations/literals only).
+FZN_PAR_POSITIONS: dict[str, set[int]] = {
+    "int_lin_eq": {0, 2},
+    "int_lin_le": {0, 2},
+    "int_lin_ne": {0, 2},
+    "int_lin_eq_reif": {0, 2},
+    "int_lin_le_reif": {0, 2},
+    "int_lin_ne_reif": {0, 2},
+    "bool_lin_eq": {0, 2},
+    "bool_lin_le": {0, 2},
+    "array_int_element": {1},
+    "array_bool_element": {1},
+    "array_set_element": {1},
+    "set_in": {1},
+    "set_in_reif": {1},
+    "dom": {1},
+    "int_pow_fixed": {1},
+}
+
+
+def fzn_model(name: str, args: list[Val], workdir: Path) -> tuple[Path, str]:
+    """Emit a FlatZinc `.fzn` instance and its ground checker solution block."""
+    par_decls: list[str] = []
+    var_decls: list[str] = []
+    call_args: list[str] = []
+    sol_lines: list[str] = []
+    par_idx = FZN_PAR_POSITIONS.get(name, set())
+    all_par = name.startswith("fzn_")
+    shape = load_shapes().get(name)
+
+    def _par_elem_type(i: int, a: Val) -> str:
+        if a.kind == "setarray" or (shape is not None and i < len(shape.args)
+                                    and shape.args[i] == "sets"):
+            return "set of int"
+        if shape is not None and i < len(shape.args) and shape.args[i] == "bools":
+            return "bool"
+        if a.value and all(e.kind == "bool" for e in a.value):
+            return "bool"
+        return "int"
+
+    def _emit_var_scalar(vname: str, a: Val) -> None:
+        if a.kind == "int":
+            var_decls.append(f"var {a.value}..{a.value}: {vname};")
+            sol_lines.append(f"{vname} = {a.value};")
+        elif a.kind == "bool":
+            lit = "true" if a.value else "false"
+            var_decls.append(f"var bool: {vname} = {lit};")
+            sol_lines.append(f"{vname} = {lit};")
+        elif a.kind == "set":
+            lit = a.to_mzn()
+            var_decls.append(f"var set of {lit}: {vname} = {lit};")
+            sol_lines.append(f"{vname} = {lit};")
+        else:
+            raise ValueError(f"unsupported scalar kind {a.kind!r}")
+
+    for i, a in enumerate(args):
+        if all_par or i in par_idx:
+            if a.kind in ("int", "bool", "set"):
+                call_args.append(a.to_mzn())
+            elif a.kind in ("array", "setarray"):
+                if not a.value:
+                    call_args.append("[]")
+                else:
+                    ptyp = _par_elem_type(i, a)
+                    pname = f"p{i}"
+                    par_decls.append(
+                        f"array [1..{len(a.value)}] of {ptyp}: {pname} = {a.to_mzn()};")
+                    call_args.append(pname)
+            else:
+                raise ValueError(f"unsupported par kind {a.kind!r}")
+        else:
+            if a.kind in ("int", "bool", "set"):
+                vname = f"v{i}"
+                _emit_var_scalar(vname, a)
+                call_args.append(vname)
+            elif a.kind in ("array", "setarray"):
+                if not a.value:
+                    call_args.append("[]")
+                else:
+                    elems = []
+                    for j, elem in enumerate(a.value, 1):
+                        vname = f"v{i}_{j}"
+                        _emit_var_scalar(vname, elem)
+                        elems.append(vname)
+                    call_args.append("[" + ", ".join(elems) + "]")
+            else:
+                raise ValueError(f"unsupported var kind {a.kind!r}")
+
+    if not var_decls:
+        var_decls.append("var 0..0: _dummy;")
+        sol_lines.append("_dummy = 0;")
+
+    text = "".join(line + "\n" for line in par_decls + var_decls)
+    text += f"constraint {name}({', '.join(call_args)});\n"
+    text += "solve satisfy;\n"
+    fzn_path = workdir / "model.fzn"
+    fzn_path.write_text(text, encoding="utf-8")
+    ground_sol = "".join(line + "\n" for line in sol_lines) + "----------\n"
+    return fzn_path, ground_sol
 
 
 @dataclass
@@ -710,6 +832,104 @@ def solver_overrides(name: str, solver_dir: Path | None = None) -> list[str]:
 
 
 @dataclass
+class SolverResult:
+    """Outcome of invoking `leanfzn solve` on one FlatZinc instance."""
+    status: str            # "sat" | "unsat" | "unsupported" | "unknown" | "error"
+    witnesses: list[str] = field(default_factory=list)
+    detail: str = ""
+    returncode: int = 0
+
+
+class CriticalCheckerContradiction(Exception):
+    """Raised immediately when `leanfzn solve` contradicts the checker."""
+
+
+def split_solution_blocks(stdout: str) -> tuple[list[str], bool]:
+    """Split `leanfzn solve` stdout into complete solution blocks.
+
+    Returns `(blocks, saw_separator)`. Each block retains its trailing
+    `----------` line so `leanfzn check` can validate it verbatim.
+    """
+    blocks: list[str] = []
+    cur: list[str] = []
+    saw_sep = False
+    for line in stdout.splitlines():
+        s = line.strip()
+        if s == "----------":
+            saw_sep = True
+            blocks.append("".join(ln + "\n" for ln in cur) + "----------\n")
+            cur = []
+        elif s == "==========":
+            cur = []
+        else:
+            cur.append(line)
+    return blocks, saw_sep
+
+
+def run_leanfzn_solve(fzn_path: Path, leanfzn: Path, timeout: int) -> SolverResult:
+    """Run `leanfzn solve` on one `.fzn` model and classify the verdict."""
+    try:
+        p = subprocess.run(
+            [str(leanfzn), "solve", str(fzn_path)],
+            cwd=fzn_path.parent, text=True, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return SolverResult("unknown", detail="timeout")
+    except OSError as exc:
+        return SolverResult("error", detail=str(exc))
+
+    out = p.stdout or ""
+    err = p.stderr or ""
+    if p.returncode < 0:
+        return SolverResult(
+            "error",
+            detail=f"signal {-p.returncode}: {(err or out).strip()[:200]}",
+            returncode=p.returncode,
+        )
+    if p.returncode == 0:
+        blocks, saw_sep = split_solution_blocks(out)
+        if not saw_sep or not blocks:
+            return SolverResult(
+                "error",
+                detail=f"exit 0 without solution separator: {out.strip()[:200]}",
+                returncode=p.returncode,
+            )
+        return SolverResult("sat", witnesses=blocks, returncode=0)
+    if p.returncode == 1:
+        if "=====UNSATISFIABLE=====" not in out:
+            return SolverResult(
+                "error",
+                detail=f"exit 1 without =====UNSATISFIABLE=====: {(out + err).strip()[:200]}",
+                returncode=1,
+            )
+        return SolverResult("unsat", returncode=1)
+    if p.returncode == 3:
+        return SolverResult("unsupported", detail=err.strip()[:200], returncode=3)
+    if p.returncode == 4:
+        return SolverResult("unknown", detail=(err or out).strip()[:200], returncode=4)
+    return SolverResult(
+        "error",
+        detail=f"rc={p.returncode}: {(err or out).strip()[:200]}",
+        returncode=p.returncode,
+    )
+
+
+def run_leanfzn_check(fzn_path: Path, sol_text: str, leanfzn: Path,
+                      workdir: Path, timeout: int) -> tuple[int, str]:
+    """Run `leanfzn check` on `fzn_path` and `sol_text`, returning `(rc, msg)`."""
+    sol_path = workdir / "witness.sol"
+    sol_path.write_text(sol_text, encoding="utf-8")
+    try:
+        p = subprocess.run(
+            [str(leanfzn), "check", str(fzn_path), str(sol_path)],
+            cwd=workdir, text=True, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return -1, "checker timeout"
+    except OSError as exc:
+        return -1, str(exc)
+    return p.returncode, ((p.stdout or "") + (p.stderr or "")).strip()[:200]
+
+
+@dataclass
 class Tally:
     """Per-predicate counts.  Every bucket other than `agree` and
     `empty_edge` is a *failure* for the exit status unless the caller says
@@ -724,9 +944,16 @@ class Tally:
     findings: list = field(default_factory=list)
     empty_edge: list = field(default_factory=list)
     skipped: list = field(default_factory=list)
+    solver_agree: int = 0
+    solver_witnesses_checked: int = 0
+    solver_unsupported: list = field(default_factory=list)
+    solver_unknown: list = field(default_factory=list)
+    solver_mzn_disagree: list = field(default_factory=list)
+    solver_error: list = field(default_factory=list)
+    checker_contradiction: list = field(default_factory=list)
 
-    def as_json(self) -> dict:
-        return {"agree": self.agree,
+    def as_json(self, include_solver: bool = False) -> dict:
+        data = {"agree": self.agree,
                 "disagree": self.disagree,
                 "oracle_error": self.oracle_error,
                 "lean_unsupported": self.lean_unsupported,
@@ -736,13 +963,124 @@ class Tally:
                 "findings": self.findings,
                 "empty_edge": self.empty_edge,
                 "skipped": self.skipped}
+        if include_solver:
+            data.update({
+                "solver_agree": self.solver_agree,
+                "solver_witnesses_checked": self.solver_witnesses_checked,
+                "solver_unsupported": self.solver_unsupported,
+                "solver_unknown": self.solver_unknown,
+                "solver_mzn_disagree": self.solver_mzn_disagree,
+                "solver_error": self.solver_error,
+                "checker_contradiction": self.checker_contradiction,
+            })
+        return data
+
+
+def _check_solver_verdict(
+    name: str,
+    args: list[Val],
+    lean_val: bool,
+    mzn: MznResult,
+    backend: str,
+    classes: list[str],
+    workdir: Path,
+    timeout: int,
+    tally: Tally,
+    leanfzn: Path,
+    upstream: dict[str, str] | None = None,
+    confirmed: set[str] | None = None,
+    use_builtins: bool = False,
+) -> None:
+    """Run `leanfzn solve`, re-check every witness with `leanfzn check`, and
+    cross-check the verdict against the checker and MiniZinc.
+
+    Raises `CriticalCheckerContradiction` immediately on any contradiction with
+    the checker (`leanfzn check` or `fullInterpB`).
+    """
+    fzn_path, ground_sol = fzn_model(name, args, workdir)
+    sres = run_leanfzn_solve(fzn_path, leanfzn, timeout)
+    args_json = [a.to_json() for a in args]
+
+    if sres.status == "unsupported":
+        tally.solver_unsupported.append(
+            {"name": name, "args": args_json, "detail": sres.detail})
+        return
+    if sres.status == "unknown":
+        tally.solver_unknown.append(
+            {"name": name, "args": args_json, "detail": sres.detail})
+        return
+    if sres.status == "error":
+        tally.solver_error.append(
+            {"name": name, "args": args_json, "detail": sres.detail,
+             "returncode": sres.returncode})
+        return
+
+    if sres.status == "sat":
+        for idx, block in enumerate(sres.witnesses):
+            rc, msg = run_leanfzn_check(fzn_path, block, leanfzn, workdir, timeout)
+            tally.solver_witnesses_checked += 1
+            if rc != 0:
+                raise CriticalCheckerContradiction(
+                    f"{name}: leanfzn solve returned SAT but leanfzn check "
+                    f"rejected witness #{idx + 1} (rc={rc}: {msg!r})")
+        if not lean_val:
+            raise CriticalCheckerContradiction(
+                f"{name}: leanfzn solve returned SAT on instance where checker "
+                f"fullInterpB answered False")
+        solve_val = True
+    elif sres.status == "unsat":
+        if lean_val:
+            raise CriticalCheckerContradiction(
+                f"{name}: leanfzn solve returned UNSAT on instance where checker "
+                f"fullInterpB answered True")
+        rc, msg = run_leanfzn_check(fzn_path, ground_sol, leanfzn, workdir, timeout)
+        tally.solver_witnesses_checked += 1
+        if rc == 0:
+            raise CriticalCheckerContradiction(
+                f"{name}: leanfzn solve returned UNSAT but leanfzn check "
+                f"accepted the ground solution ({msg!r})")
+        solve_val = False
+    else:  # pragma: no cover - defensive
+        tally.solver_error.append(
+            {"name": name, "args": args_json,
+             "detail": f"unexpected solver status {sres.status!r}"})
+        return
+
+    if classes or mzn.status not in ("sat", "unsat"):
+        return
+
+    mzn_val = mzn.status == "sat"
+    if solve_val == mzn_val:
+        tally.solver_agree += 1
+        return
+
+    if backend == GECODE and name in (confirmed or ()):
+        doc = run_minizinc(
+            mzn_model(name, args, workdir, upstream, use_builtins=use_builtins),
+            timeout,
+            solver=DOCUMENTED_SOLVER,
+        )
+        if doc.status in ("sat", "unsat") and (doc.status == "sat") == solve_val:
+            tally.solver_agree += 1
+            return
+
+    tally.solver_mzn_disagree.append({
+        "name": name,
+        "args": args_json,
+        "solver": solve_val,
+        "minizinc": mzn_val,
+        "minizinc_status": mzn.status,
+        "backend": backend,
+    })
 
 
 def compare(name: str, args: list[Val], oracle: Oracle, workdir: Path,
             timeout: int, tally: Tally,
             upstream: dict[str, str] | None = None,
             known: dict[str, dict] | None = None,
-            confirmed: set[str] | None = None) -> None:
+            confirmed: set[str] | None = None,
+            use_builtins: bool = False,
+            leanfzn: Path | None = None) -> None:
     lean = oracle.eval(name, args)
     if "error" in lean:
         # The Lean side could not answer an instance the harness generated:
@@ -752,7 +1090,7 @@ def compare(name: str, args: list[Val], oracle: Oracle, workdir: Path,
              "detail": lean["error"]})
         return
     lean_val = bool(lean["lean"])
-    path = mzn_model(name, args, workdir, upstream)
+    path = mzn_model(name, args, workdir, upstream, use_builtins=use_builtins)
     mzn = run_minizinc(path, timeout)
     backend = GECODE
     # The pinned Gecode packing overrides may reject a ground shape before
@@ -766,79 +1104,78 @@ def compare(name: str, args: list[Val], oracle: Oracle, workdir: Path,
         if documented.status in {"sat", "unsat"}:
             mzn = documented
             backend = DOCUMENTED_SOLVER
+    classes = documented_class(name, args, known or {})
     if mzn.status == "empty-edge":
         tally.empty_edge.append({"name": name,
                                  "args": [a.to_json() for a in args],
                                  "detail": mzn.detail})
-        return
-    if mzn.status == "error":
+    elif mzn.status == "error":
         # The oracle must decide every case the Lean side answers: an
         # upstream error is a harness failure, not a "no opinion".
         tally.oracle_error.append(
             {"name": name, "args": [a.to_json() for a in args],
              "detail": mzn.detail})
-        return
-    if mzn.status == "solver-crash":
+    elif mzn.status == "solver-crash":
         tally.solver_crash.append(
             {"name": name, "args": [a.to_json() for a in args],
              "detail": mzn.detail})
-        return
-    if mzn.status == "solver-unavailable":
+    elif mzn.status == "solver-unavailable":
         tally.solver_unavailable.append(
             {"name": name, "args": [a.to_json() for a in args],
              "detail": mzn.detail})
-        return
-    if mzn.status == "contract":
+    elif mzn.status in ("contract", "shape"):
         tally.upstream_shape.append(
             {"name": name, "args": [a.to_json() for a in args],
              "detail": mzn.detail})
-        return
-    if mzn.status == "shape":
-        tally.upstream_shape.append(
-            {"name": name, "args": [a.to_json() for a in args],
-             "detail": mzn.detail})
-        return
-    mzn_val = mzn.status == "sat"
-    classes = documented_class(name, args, known or {})
-    if classes:
-        # A documented semantic finding: reported, and a failure unless the
-        # caller passes --allow-documented.  Decided before the verdict: inside
-        # a recorded class an agreement is still reported, so a class that
-        # wrongly accepts ill-formed input cannot hide it as an agreement.
-        tally.findings.append(
-            {"name": name, "args": [a.to_json() for a in args],
-             "lean": lean_val, "minizinc": mzn_val,
-             "class": classes})
-    elif mzn_val == lean_val:
-        tally.agree += 1
     else:
-        # Before it is a disagreement, rule out the solver's own rewrite: a
-        # name the pinned solver redefines (a body that differs from
-        # `std/<name>.mzn`) is decided by that body, and re-deciding the *same*
-        # ground model with a backend that has no rewrite tells whether the
-        # documented formula agrees with Lean.  A flip is an `upstream_shape`
-        # skip naming this; a model that stays wrong is still a disagreement.
-        # Both verdicts must be real (`sat`/`unsat`): a backend that answered
-        # nothing (an empty output) must not count as `sat` and cancel a
-        # disagreement.
-        flipped = False
-        if (backend == GECODE and name in (confirmed or ())
-                and mzn.status in ("sat", "unsat")):
-            doc = run_minizinc(mzn_model(name, args, workdir, upstream), timeout,
-                               solver=DOCUMENTED_SOLVER)
-            doc_val = doc.status == "sat"
-            if doc.status in ("sat", "unsat") and doc_val == lean_val:
-                tally.upstream_shape.append(
-                    {"name": name, "args": [a.to_json() for a in args],
-                     "detail": f"{GECODE} rewrite disagrees with Lean and with "
-                               f"the documented std/{name}.mzn "
-                               f"({DOCUMENTED_SOLVER} agrees with Lean)"})
-                flipped = True
-        if not flipped:
-            tally.disagree.append(
+        mzn_val = mzn.status == "sat"
+        if classes:
+            # A documented semantic finding: reported, and a failure unless the
+            # caller passes --allow-documented.  Decided before the verdict: inside
+            # a recorded class an agreement is still reported, so a class that
+            # wrongly accepts ill-formed input cannot hide it as an agreement.
+            tally.findings.append(
                 {"name": name, "args": [a.to_json() for a in args],
                  "lean": lean_val, "minizinc": mzn_val,
-                 "minizinc_status": mzn.status, "backend": backend})
+                 "class": classes})
+        elif mzn_val == lean_val:
+            tally.agree += 1
+        else:
+            # Before it is a disagreement, rule out the solver's own rewrite: a
+            # name the pinned solver redefines (a body that differs from
+            # `std/<name>.mzn`) is decided by that body, and re-deciding the *same*
+            # ground model with a backend that has no rewrite tells whether the
+            # documented formula agrees with Lean.  A flip is an `upstream_shape`
+            # skip naming this; a model that stays wrong is still a disagreement.
+            # Both verdicts must be real (`sat`/`unsat`): a backend that answered
+            # nothing (an empty output) must not count as `sat` and cancel a
+            # disagreement.
+            flipped = False
+            if (backend == GECODE and name in (confirmed or ())
+                    and mzn.status in ("sat", "unsat")):
+                doc = run_minizinc(
+                    mzn_model(name, args, workdir, upstream,
+                              use_builtins=use_builtins),
+                    timeout, solver=DOCUMENTED_SOLVER)
+                doc_val = doc.status == "sat"
+                if doc.status in ("sat", "unsat") and doc_val == lean_val:
+                    tally.upstream_shape.append(
+                        {"name": name, "args": [a.to_json() for a in args],
+                         "detail": f"{GECODE} rewrite disagrees with Lean and with "
+                                   f"the documented std/{name}.mzn "
+                                   f"({DOCUMENTED_SOLVER} agrees with Lean)"})
+                    flipped = True
+            if not flipped:
+                tally.disagree.append(
+                    {"name": name, "args": [a.to_json() for a in args],
+                     "lean": lean_val, "minizinc": mzn_val,
+                     "minizinc_status": mzn.status, "backend": backend})
+
+    if leanfzn is not None and mzn.status not in ("error", "solver-crash", "solver-unavailable"):
+        _check_solver_verdict(
+            name, args, lean_val, mzn, backend, classes, workdir, timeout,
+            tally, leanfzn, upstream=upstream, confirmed=confirmed,
+            use_builtins=use_builtins)
 
 
 # ---------------------------------------------------- checked witnesses
@@ -1086,6 +1423,20 @@ def self_test() -> int:
     check("a documented finding passes with --allow-documented",
           decide({"compared": 3, "findings": 1}, allow_documented=True)[0] == 0)
     check("an all-agreeing run passes", decide({"compared": 5})[0] == 0)
+    check("a solver/checker contradiction fails even with --allow-documented",
+          decide({"compared": 3, "agree": 3, "checker_contradiction": 1,
+                  "solver_checked": 1}, allow_documented=True,
+                 require_solver_checks=True)[0] == 1)
+    check("a solver/MiniZinc disagreement fails",
+          decide({"compared": 3, "agree": 3, "solver_mzn_disagree": 1,
+                  "solver_checked": 1}, allow_documented=True,
+                 require_solver_checks=True)[0] == 1)
+    check("a solver error fails",
+          decide({"compared": 3, "agree": 3, "solver_error": 1,
+                  "solver_checked": 1}, require_solver_checks=True)[0] == 1)
+    check("solver-verdict mode with zero checked solver calls fails",
+          decide({"compared": 3, "agree": 3, "solver_checked": 0},
+                 require_solver_checks=True)[0] == 1)
 
     # 2. Missing tools are a hard failure before anything runs.  `main` lists
     #    the absent paths; here the same predicate is applied to an absent one.
@@ -1510,6 +1861,12 @@ def main(argv: list[str], *, findings_path: Path | None = None) -> int:
                     help="re-decide every recorded finding's `witness` through "
                          "the Lean oracle and both MiniZinc backends; exit 1 "
                          "on any mismatch")
+    ap.add_argument("--solver-verdict", action="store_true",
+                    help="run `leanfzn solve` on each admitted instance, "
+                         "re-check emitted witnesses with `leanfzn check`, "
+                         "and cross-check verdicts with MiniZinc")
+    ap.add_argument("--leanfzn", default=None,
+                    help="path to leanfzn executable (used with --solver-verdict)")
     args = ap.parse_args(argv)
 
     if args.self_test:
@@ -1518,7 +1875,11 @@ def main(argv: list[str], *, findings_path: Path | None = None) -> int:
     if args.check_witnesses:
         return run_witness_check(args)
 
-    missing = [str(p) for p in (ORACLE, MINIZINC) if not p.is_file()]
+    leanfzn_bin = Path(args.leanfzn) if args.leanfzn else LEANFZN
+    req_tools = [ORACLE, MINIZINC]
+    if args.solver_verdict:
+        req_tools.append(leanfzn_bin)
+    missing = [str(p) for p in req_tools if not p.is_file()]
     if not STD.is_dir():
         missing.append(str(STD))
     if missing:
@@ -1544,6 +1905,7 @@ def main(argv: list[str], *, findings_path: Path | None = None) -> int:
             return 2
 
     upstream = load_upstream()
+    builtins = load_flatzinc_builtins(STD) if args.solver_verdict else set()
     findings = load_findings(findings_path)
     problems = check_findings(findings)
     if problems:
@@ -1557,6 +1919,7 @@ def main(argv: list[str], *, findings_path: Path | None = None) -> int:
     available = set(oracle.predicates)
     started = time.monotonic()
     reports = {}
+    critical_stop: str | None = None
     try:
         with tempfile.TemporaryDirectory(prefix="pred-diff-") as tmp:
             work = Path(tmp)
@@ -1567,9 +1930,13 @@ def main(argv: list[str], *, findings_path: Path | None = None) -> int:
                 # A name is compared only when its standard decomposition
                 # posts the generated instances: `nofile` (no decomposition)
                 # and `rejected` (the decomposition type-checks nothing we
-                # generate) are reported as skips with that reason.
+                # generate) are reported as skips with that reason. In
+                # `--solver-verdict` mode, `nofile` builtins declared in
+                # `flatzinc_builtins.mzn` are also compared.
                 how = upstream.get(name) if upstream else None
-                if upstream and how != "decomposition":
+                use_builtins = bool(args.solver_verdict and how == "nofile"
+                                    and name in builtins)
+                if upstream and how != "decomposition" and not use_builtins:
                     reports[name] = {"skipped": [f"upstream: {how or 'unprobed'}"]}
                     continue
                 shape = shapes[name]
@@ -1578,7 +1945,7 @@ def main(argv: list[str], *, findings_path: Path | None = None) -> int:
                     # The value oracle does not offer this name, so it is not
                     # in `fullCheckableNames`: a documented exclusion.
                     tally.skipped.append("not a checkable name in fullInterpB")
-                    reports[name] = tally.as_json()
+                    reports[name] = tally.as_json(include_solver=args.solver_verdict)
                     continue
                 rng = random.Random(f"{args.seed}:{name}")
                 instances_list = structured_instances(name, shape) + edge_instances(shape)
@@ -1597,21 +1964,47 @@ def main(argv: list[str], *, findings_path: Path | None = None) -> int:
                     try:
                         compare(name, inst, oracle, work, args.timeout, tally,
                                 upstream, findings,
-                                {name} if overridden else set())
+                                {name} if overridden else set(),
+                                use_builtins=use_builtins,
+                                leanfzn=leanfzn_bin if args.solver_verdict else None)
                     except ClassError as exc:
                         # The generator produced an instance the class module
                         # cannot read: a harness bug, never a verdict.
                         print(f"FAIL: {name}: {exc}", file=sys.stderr)
                         return 1
-                reports[name] = tally.as_json()
-                print(f"{name}: {tally.agree} agree, "
-                      f"{len(tally.disagree)} disagree, "
-                      f"{len(tally.oracle_error)} oracle-error, "
-                      f"{len(tally.lean_unsupported)} lean-unsupported", flush=True)
+                    except CriticalCheckerContradiction as exc:
+                        tally.checker_contradiction.append({
+                            "name": name,
+                            "args": [a.to_json() for a in inst],
+                            "detail": str(exc),
+                        })
+                        critical_stop = str(exc)
+                        break
+                reports[name] = tally.as_json(include_solver=args.solver_verdict)
+                if args.solver_verdict:
+                    print(
+                        f"{name}: {tally.agree} agree, "
+                        f"{len(tally.disagree)} disagree, "
+                        f"solver={tally.solver_agree} agree/"
+                        f"{len(tally.solver_mzn_disagree)} mzn-disagree/"
+                        f"{len(tally.checker_contradiction)} checker-contradiction/"
+                        f"{len(tally.solver_unsupported)} unsupported/"
+                        f"{len(tally.solver_unknown)} unknown/"
+                        f"{len(tally.solver_error)} error "
+                        f"(witnesses={tally.solver_witnesses_checked})",
+                        flush=True,
+                    )
+                else:
+                    print(f"{name}: {tally.agree} agree, "
+                          f"{len(tally.disagree)} disagree, "
+                          f"{len(tally.oracle_error)} oracle-error, "
+                          f"{len(tally.lean_unsupported)} lean-unsupported", flush=True)
+                if critical_stop is not None:
+                    break
     finally:
         oracle.close()
 
-    if upstream:
+    if upstream and critical_stop is None:
         # Every checkable name must either be compared or explicitly reported
         # as skipped with a reason; a missing name is a coverage hole.
         for name in names:
@@ -1628,45 +2021,73 @@ def main(argv: list[str], *, findings_path: Path | None = None) -> int:
                 # reason); `--require-full-coverage` turns it into a failure.
                 report["uncompared"] = True
 
+    totals = {
+        "agree": sum(r.get("agree", 0) for r in reports.values()),
+        "disagree": sum(len(r.get("disagree", [])) for r in reports.values()),
+        "oracle_error": sum(len(r.get("oracle_error", [])) for r in reports.values()),
+        "lean_unsupported": sum(len(r.get("lean_unsupported", [])) for r in reports.values()),
+        "upstream_shape": sum(len(r.get("upstream_shape", [])) for r in reports.values()),
+        "solver_unavailable": sum(len(r.get("solver_unavailable", [])) for r in reports.values()),
+        "solver_crash": sum(len(r.get("solver_crash", [])) for r in reports.values()),
+        "findings": sum(len(r.get("findings", [])) for r in reports.values()),
+        "empty_edge": sum(len(r.get("empty_edge", [])) for r in reports.values()),
+        "compared": sum(r.get("agree", 0) + len(r.get("disagree", []))
+                        for r in reports.values()),
+        # A name is *uncovered* when it was neither compared nor reported
+        # as skipped for a documented reason (no decomposition, a rejected
+        # shape, a Lean-unsupported name).  `--require-full-coverage`
+        # turns a hole into a failure.
+        "uncovered": sum(
+            1 for n, r in reports.items()
+            if not documented_exclusion(n, r, upstream)
+            and (bool(r.get("skipped")) or
+                 r.get("agree", 0) + len(r.get("disagree", [])) == 0)),
+    }
+    if args.solver_verdict:
+        solver_agree = sum(r.get("solver_agree", 0) for r in reports.values())
+        solver_mzn_disagree = sum(len(r.get("solver_mzn_disagree", []))
+                                  for r in reports.values())
+        totals.update({
+            "solver_agree": solver_agree,
+            "solver_mzn_disagree": solver_mzn_disagree,
+            "solver_checked": solver_agree + solver_mzn_disagree,
+            "solver_witnesses_checked": sum(
+                r.get("solver_witnesses_checked", 0) for r in reports.values()),
+            "solver_unsupported": sum(
+                len(r.get("solver_unsupported", [])) for r in reports.values()),
+            "solver_unknown": sum(
+                len(r.get("solver_unknown", [])) for r in reports.values()),
+            "solver_error": sum(
+                len(r.get("solver_error", [])) for r in reports.values()),
+            "checker_contradiction": sum(
+                len(r.get("checker_contradiction", [])) for r in reports.values()),
+        })
+
     summary = {
         "seed": args.seed,
         "quick": args.quick,
+        "solver_verdict": args.solver_verdict,
         "instances_per_predicate": instances,
         "wall_s": round(time.monotonic() - started, 1),
         "predicates": reports,
-        "totals": {
-            "agree": sum(r.get("agree", 0) for r in reports.values()),
-            "disagree": sum(len(r.get("disagree", [])) for r in reports.values()),
-            "oracle_error": sum(len(r.get("oracle_error", [])) for r in reports.values()),
-            "lean_unsupported": sum(len(r.get("lean_unsupported", [])) for r in reports.values()),
-            "upstream_shape": sum(len(r.get("upstream_shape", [])) for r in reports.values()),
-            "solver_unavailable": sum(len(r.get("solver_unavailable", [])) for r in reports.values()),
-            "solver_crash": sum(len(r.get("solver_crash", [])) for r in reports.values()),
-            "findings": sum(len(r.get("findings", [])) for r in reports.values()),
-            "empty_edge": sum(len(r.get("empty_edge", [])) for r in reports.values()),
-            "compared": sum(r.get("agree", 0) + len(r.get("disagree", []))
-                            for r in reports.values()),
-            # A name is *uncovered* when it was neither compared nor reported
-            # as skipped for a documented reason (no decomposition, a rejected
-            # shape, a Lean-unsupported name).  `--require-full-coverage`
-            # turns a hole into a failure.
-            "uncovered": sum(
-                1 for n, r in reports.items()
-                if not documented_exclusion(n, r, upstream)
-                and (bool(r.get("skipped")) or
-                     r.get("agree", 0) + len(r.get("disagree", [])) == 0)),
-        },
+        "totals": totals,
     }
     (out / "report.json").write_text(json.dumps(summary, indent=1) + "\n",
                                      encoding="utf-8")
     t = summary["totals"]
     print(f"DIFFERENTIAL {json.dumps(t)} wall={summary['wall_s']}s")
 
-    status, reasons = decide(t, allow_documented=args.allow_documented,
-                             require_full_coverage=args.require_full_coverage)
+    status, reasons = decide(
+        t,
+        allow_documented=args.allow_documented,
+        require_full_coverage=args.require_full_coverage,
+        require_solver_checks=args.solver_verdict,
+    )
     for reason in reasons:
         print(f"FAIL: {reason}", file=sys.stderr)
-    if args.require_full_coverage:
+    if critical_stop is not None:
+        print(f"CRITICAL: {critical_stop}", file=sys.stderr)
+    if args.require_full_coverage and critical_stop is None:
         for name, r in sorted(reports.items()):
             if documented_exclusion(name, r, upstream):
                 print(f"EXCLUDED: {name} (upstream: {upstream[name]})")

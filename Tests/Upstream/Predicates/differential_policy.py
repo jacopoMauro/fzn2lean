@@ -15,7 +15,8 @@ from __future__ import annotations
 
 
 def decide(totals: dict, allow_documented: bool = False,
-           require_full_coverage: bool = False) -> tuple[int, list[str]]:
+           require_full_coverage: bool = False,
+           require_solver_checks: bool = False) -> tuple[int, list[str]]:
     """The exit status for a run, plus the reasons for a failure.
 
     The rule: a run passes only when it actually compared instances and every
@@ -25,12 +26,32 @@ def decide(totals: dict, allow_documented: bool = False,
     gap, not a failure: the *name* is what upstream cannot be asked about.  A missing tool never reaches this function --
     `differential.py` fails before running -- but an empty comparison set does,
     because a shape table with no comparable name would otherwise "pass".
+
+    When `require_solver_checks` is set (`--solver-verdict`), every solver
+    contradiction against the checker (`checker_contradiction`), solver/MiniZinc
+    verdict disagreement (`solver_mzn_disagree`), and solver error
+    (`solver_error`) fails the run even with `allow_documented`, and at least
+    one solver verdict must have been cross-checked (`solver_checked > 0`).
     """
     reasons: list[str] = []
     if totals.get("compared", 0) == 0:
         reasons.append("no instance was compared")
     if totals.get("disagree", 0):
         reasons.append(f"{totals['disagree']} disagreement(s)")
+    if totals.get("checker_contradiction", 0):
+        reasons.append(
+            f"CRITICAL: {totals['checker_contradiction']} solver/checker contradiction(s)")
+    if totals.get("solver_mzn_disagree", 0):
+        reasons.append(
+            f"{totals['solver_mzn_disagree']} solver/MiniZinc verdict disagreement(s)")
+    if totals.get("solver_error", 0):
+        reasons.append(f"{totals['solver_error']} LeanFzn solver error(s)")
+    if (require_solver_checks
+            and (totals.get("solver_checked", 0)
+                 + totals.get("solver_unsupported", 0)
+                 + totals.get("solver_unknown", 0)) == 0
+            and not totals.get("checker_contradiction", 0)):
+        reasons.append("no solver verdict was cross-checked")
     if totals.get("solver_crash", 0):
         reasons.append(f"{totals['solver_crash']} instance(s) crashed the "
                        f"upstream solver")
