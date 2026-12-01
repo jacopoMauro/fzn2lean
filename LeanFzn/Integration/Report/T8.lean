@@ -16,11 +16,13 @@ Purpose:
 
 Dependencies:
   Report.Proofs (pure report layer and source-result bridges).
+  Report.Runtime (successful sink-state transition).
 
 DAG:
-  Report.Basic -> Report.Codec -> Report.Proofs -> Report.T8.
+  Report.Proofs + Report.Runtime -> Report.T8.
 -/
 import LeanFzn.Integration.Report.Proofs
+import LeanFzn.Integration.Report.Runtime
 
 namespace LeanFzn.Integration.Report
 
@@ -30,6 +32,35 @@ open LeanFzn.Solver.Propagation.DomainFiltering
 open LeanFzn.Integration
 open LeanFzn.Engine
 open LeanFzn.Core
+
+/-- For a fresh sink whose writes all succeed, an optimal terminal points to
+    the ID assigned to the pure run's final witness, and that witness is a
+    source-level optimum.  The IO-to-successful-fold connection is separate. -/
+theorem optimization_fresh_sink_last_sound {m : Model} {o : SearchConfig}
+    {fuel : Nat} {p : CompiledProblem DomConstraint} {run : OptRun}
+    {earlier : List (List Value × Int)} {w : List Value × Int} {id : Nat}
+    (h : LeanFzn.Core.optimizeCore m o fuel = .ok (p, run))
+    (hwf : WellFormed fullSig m)
+    (hsols : run.sols = earlier ++ [w])
+    (ht : optimizationTerminal run
+      ((earlier ++ [w]).foldl (fun state _ => state.recordSolution) ({} : ReportSinkState)).failed
+      ((earlier ++ [w]).foldl (fun state _ => state.recordSolution) ({} : ReportSinkState)).emitted
+      ((earlier ++ [w]).foldl (fun state _ => state.recordSolution) ({} : ReportSinkState)).lastId = .optimal id) :
+    id = (earlier.foldl (fun state _ => state.recordSolution)
+      ({} : ReportSinkState)).nextId ∧
+      IsSolution fullSig fullInterp m (p.toStore w.1) := by
+  have hid := optimizationTerminal_optimal_last ht
+  have hfold := ReportSinkState.recordSolutions_last ({} : ReportSinkState) earlier w
+  have hids : id = (earlier.foldl (fun state _ => state.recordSolution)
+      ({} : ReportSinkState)).nextId := by
+    rw [hfold.1] at hid
+    exact Option.some.inj hid.symm
+  obtain ⟨s, hs⟩ := optimizationTerminal_optimal_class ht
+  have hlast := (classifyOptimization_optimal_inv hs).2
+  rw [hsols] at hlast
+  have heq : w = s := by simpa using hlast
+  subst s
+  exact ⟨hids, optimization_optimal_sound h hwf hs⟩
 
 /-! ## IO associativity helpers
 
@@ -69,10 +100,7 @@ private theorem optimizeStreamCoreStatsLoop_emitted_eq
   let st := (optLoopCoreStatsWith o coreFuel p spec prev bo).2
   have hfst : run = optLoopWith (coreSolver o coreFuel) p spec prev bo :=
     optLoopCoreStatsWith_fst o coreFuel p spec (meas p spec bo) prev bo rfl
-  rw [optimizeStreamCoreStatsLoop_eq]
-  rw [optimizeStreamLoopWith_emit]
-  rw [optLoopEmitWith_eq (S := coreSolver o coreFuel) p spec
-    (fun a => p.toStore a) _ prev bo rfl]
+  rw [optimization_stats_event_trace]
   simp only [streamSpec]
   simp only [t8_io_bind_assoc, t8_io_pure_bind]
   rw [← hfst]

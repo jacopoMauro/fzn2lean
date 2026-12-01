@@ -37,6 +37,8 @@ import LeanFzn.Engine.Analyze
 import LeanFzn.Engine.Reduce
 import LeanFzn.Integration.Report.Proofs
 import LeanFzn.Integration.Report.T8
+import LeanFzn.Integration.Report.Runtime
+import LeanFzn.Integration.Public.PhaseStats
 import LeanFzn.Integration.Emit
 import LeanFzn.Integration.Optimization.Basic
 import LeanFzn.Integration.Emit.Basic
@@ -2094,6 +2096,19 @@ open LeanFzn LeanFzn.Compiler LeanFzn.Integration LeanFzn.Solver.Reference LeanF
 #print axioms LeanFzn.Integration.Report.optimizationTerminal_optimal_sound
 #print axioms LeanFzn.Integration.Report.seedTerminal_unsat_sound
 #print axioms LeanFzn.Integration.Report.lnsTerminal_unsat_sound
+#print axioms LeanFzn.Integration.Report.seed_stream_event_trace
+#print axioms LeanFzn.Integration.Report.seedTerminal_optimal_sound
+#print axioms LeanFzn.Integration.Report.lnsTerminal_optimal_sound
+#print axioms LeanFzn.Integration.Report.ReportSinkState.recordSolution_lastId
+#print axioms LeanFzn.Integration.Report.ReportSinkState.recordSolution_emitted
+#print axioms LeanFzn.Integration.Report.ReportSinkState.recordSolutions_last
+#print axioms LeanFzn.Integration.Report.optimizationTerminal_optimal_last
+#print axioms LeanFzn.Integration.Report.optimization_fresh_sink_last_sound
+#print axioms LeanFzn.Core.solveModelPhaseValue_eq
+#print axioms LeanFzn.Core.solveGatedModelWithPhaseStatsChecked
+#print axioms LeanFzn.Core.phasedSatisfaction_sat_correct
+#print axioms LeanFzn.Core.phasedSatisfaction_unsat_correct
+#print axioms LeanFzn.Core.coreSolveFullWithPreparedPhasedChecked
 
 -- T2: admitted source premises and public entry gates.
 #print axioms LeanFzn.Semantics.Admission.admittedB_iff

@@ -6,11 +6,10 @@ Purpose: Dev-only `--phase-stats` wall-clock and VmRSS/VmHWM diagnostics
 Dependencies: the public solve/optimize entries and the compiler pipeline
   stages (Normalize/SetShape/SetExpand/Bounds/Compile/Objective).
 DAG: compiler + engine -> this observation-only wrapper -> Driver/Cli.
-This module duplicates the composition order of `compileModelFull` and
-`coreSolveFullWith` but never changes a verdict, an emitted solution or a
-counter: every phased entry returns exactly the value of its unphased twin
-on the same inputs (see the differential shell check in
-`tmp/design/e1-memory.md`'s validation section).
+The satisfaction entry carries erased proofs connecting its timed stages to
+the pure certified solver. Its existing array-rejection diagnostic differs
+from the pure route; all other satisfaction results and counters agree.
+Optimization correspondence remains a separate proof obligation.
 -/
 import LeanFzn.Integration.Public.Solve
 import LeanFzn.Integration.Public.Optimize
@@ -20,6 +19,7 @@ namespace LeanFzn.Core
 open LeanFzn LeanFzn.Engine LeanFzn.Semantics LeanFzn.Compiler
 open LeanFzn.Solver.Core LeanFzn.Solver.Propagation
 open LeanFzn.Solver.Propagation.DomainFiltering LeanFzn.Integration
+open LeanFzn.Semantics.Globals
 
 /-- Clock origin for one `--phase-stats` run. -/
 structure PhaseCtx where
@@ -57,42 +57,66 @@ def PhaseCtx.report (ps : PhaseCtx) (name : String) (t0 : Nat) : IO Unit := do
   let (rss, hwm) ← readMemKB
   IO.eprintln s!"leanfzn: phase {name} ms={t1 - t0} wall_ms={t1 - ps.startMs} rss_kb={rss} hwm_kb={hwm}"
 
-/-- Time a pure phase.  The value is forced through `pure` before the
-    clock is read, so a lazily floated pure computation cannot move its work
-    past the phase boundary. -/
-private def timedVal (ps : PhaseCtx) (name : String) (act : Unit → α) : IO α := do
-  let t0 ← IO.monoMsNow
-  let v ← pure (act ())
-  ps.report name t0
-  return v
+/-- The pure value calculated by the phased compiler, including its
+    historically distinct array diagnostic. -/
+def compileModelFullPhaseValue (m : Model) : Except String (CompiledProblem DomConstraint) :=
+  if !arraysOkB m then .error "unsupported array declaration or array argument"
+  else
+    match shapeExpandModel (normalizeFull m) with
+    | none => .error "unsupported set shape"
+    | some sh =>
+      match setExpandModel sh.model with
+      | none => .error "unsupported set variable shape"
+      | some se =>
+        match boundsModel se.model with
+        | none => .error "unbounded integer variable without certified bounds"
+        | some mb =>
+          match compileModel mb with
+          | .error e => .error e
+          | .ok p => .ok (relabel m se p)
 
-/-- `compileModelFull` with the four source-level stages reported:
-    normalize, set-shape, set-expand, bounds, then `compileModel`
-    (`relabel` runs after the last timed boundary). -/
+/-- Timed calculation with an erased proof of the returned value. -/
+private def timedValChecked {α : Type} (ps : PhaseCtx) (name : String) (act : Unit → α) :
+    IO {v : α // v = act ()} := do
+  let t0 ← IO.monoMsNow
+  let ⟨v, hv⟩ ← (pure ⟨act (), rfl⟩ : IO {v // v = act ()})
+  ps.report name t0
+  return ⟨v, hv⟩
+
+/-- The timed compiler returns the value of its explicit pure model. -/
+def compileModelFullPhasedChecked (ps : PhaseCtx) (m : Model) :
+    IO {v // v = compileModelFullPhaseValue m} := do
+  if ha : !arraysOkB m then
+    return ⟨.error "unsupported array declaration or array argument", by
+      simp [compileModelFullPhaseValue, ha]⟩
+  else
+    let ⟨m1, hm1⟩ ← timedValChecked ps "normalize" (fun _ => normalizeFull m)
+    let ⟨sh?, hsh⟩ ← timedValChecked ps "set-shape" (fun _ => shapeExpandModel m1)
+    match hs : sh? with
+    | none => return ⟨.error "unsupported set shape", by
+        simp [compileModelFullPhaseValue, ha, ← hm1, ← hsh, hs]⟩
+    | some sh =>
+      let ⟨se?, hse⟩ ← timedValChecked ps "set-expand" (fun _ => setExpandModel sh.model)
+      match he : se? with
+      | none => return ⟨.error "unsupported set variable shape", by
+          simp [compileModelFullPhaseValue, ha, ← hm1, ← hsh, hs, ← hse, he]⟩
+      | some se =>
+        let ⟨mb?, hmb⟩ ← timedValChecked ps "bounds" (fun _ => boundsModel se.model)
+        match hb : mb? with
+        | none => return ⟨.error "unbounded integer variable without certified bounds", by
+            simp [compileModelFullPhaseValue, ha, ← hm1, ← hsh, hs, ← hse, he, ← hmb, hb]⟩
+        | some mb =>
+          let ⟨p?, hp⟩ ← timedValChecked ps "compile" (fun _ => compileModel mb)
+          match hc : p? with
+          | .error e => return ⟨.error e, by
+              simp [compileModelFullPhaseValue, ha, ← hm1, ← hsh, hs, ← hse, he, ← hmb, hb, ← hp, hc]⟩
+          | .ok p => return ⟨.ok (relabel m se p), by
+              simp [compileModelFullPhaseValue, ha, ← hm1, ← hsh, hs, ← hse, he, ← hmb, hb, ← hp, hc]⟩
+
+/-- Compile while retaining the existing timed phase lines. -/
 def compileModelFullPhased (ps : PhaseCtx) (m : Model) :
     IO (Except String (CompiledProblem DomConstraint)) := do
-  -- Source admission is decided by `gate`; the phased wrapper only ever runs on
-  -- a `GatedModel`, so it does not keep a second, independent copy of that
-  -- check.  Array declarations remain a compile-stage concern.
-  if !arraysOkB m then
-    return .error "unsupported array declaration or array argument"
-  let m1 ← timedVal ps "normalize" (fun _ => normalizeFull m)
-  let sh? ← timedVal ps "set-shape" (fun _ => shapeExpandModel m1)
-  match sh? with
-  | none => return .error "unsupported set shape"
-  | some sh =>
-      let se? ← timedVal ps "set-expand" (fun _ => setExpandModel sh.model)
-      match se? with
-      | none => return .error "unsupported set variable shape"
-      | some se =>
-          let mb? ← timedVal ps "bounds" (fun _ => boundsModel se.model)
-          match mb? with
-          | none => return .error "unbounded integer variable without certified bounds"
-          | some mb =>
-              let p? ← timedVal ps "compile" (fun _ => compileModel mb)
-              match p? with
-              | .error e => return .error e
-              | .ok p => return .ok (relabel m se p)
+  return (← compileModelFullPhasedChecked ps m).val
 
 /-- `compileModelOpt` with the same compile-phase lines; the objective
     index lookup is part of `compile`. -/
@@ -120,24 +144,22 @@ private def domCardBound (d : Dom) : Nat :=
   | .holes lo hi _ => if hi < lo then 0 else (hi - lo + 1).toNat
   | .general vs => vs.length
 
-/-- The state-construction / search split of `coreSolveFullWith`.  The
-    initial state (domain conversion, propagator registration, the initial
-    queue, saved-phase seeding and the priority/order arrays) is timed as
-    `initState`; `search-start` is a zero-width boundary marker before the
-    entry CDCL loop, whose total is the following line (`search` for one
-    solve, `search-end` for a whole optimization run).  The first decision
-    is inside the loop and is merged into the search total (see the design
-    note); the certified search path is not modified to observe it. -/
-def coreSolveFullWithPhased (ps : PhaseCtx) (tag : String)
+/-- The measured search returns the certified preprocessed search result;
+    equality witnesses are erased and never allocated in the search loop. -/
+def coreSolveFullWithPhasedChecked (ps : PhaseCtx) (tag : String)
     (p : CompiledProblem DomConstraint) (o : SearchConfig)
-    (prev : Option (List Value)) (fuel : Nat) : IO (CoreResult × EngineStats) := do
+    (prev : Option (List Value)) (fuel : Nat) :
+    IO {v // v = coreSolveFullPre p o prev fuel} := do
   let q := presolveProblem o p
   let T : LitTable := {}
   let t0 ← IO.monoMsNow
   match hinit : initState q T with
   | none =>
       ps.report s!"{tag}initState" t0
-      return (.gaveUp, { gaveUp := 1, gaveUpCause := "entry guard or domain conversion failed" })
+      return ⟨(.gaveUp, { gaveUp := 1, gaveUpCause := "entry guard or domain conversion failed" }), by
+        change initState (presolveProblem o p) {} = none at hinit
+        unfold coreSolveFullPre coreSolveFullWith initStateBundled
+        split <;> simp_all [coreSolveFullWithBundled]⟩
   | some st0 =>
       let stSeed := seedPhases st0 prev
       let prio := annotPrioArray q
@@ -145,28 +167,96 @@ def coreSolveFullWithPhased (ps : PhaseCtx) (tag : String)
       ps.report s!"{tag}initState" t0
       let t1 ← IO.monoMsNow
       ps.report s!"{tag}search-start" t1
-      let res ← pure (coreSolveFrom q T o stSeed
+      let res := coreSolveFrom q T o stSeed
         ((seedPhases_rootInv (initState_rootInv hinit LitTable.inv_empty) prev).init_congr
           (seedPhases_doms st0 prev))
         ((initState_propsSound hinit).congr (seedPhases_props st0 prev))
-        prio orders fuel)
+        prio orders fuel
+      let ⟨r, hr⟩ ← (pure ⟨res, rfl⟩ : IO {v // v = res})
       ps.report s!"{tag}search-end" t1
-      return res
+      return ⟨r, by
+        rw [hr]
+        change initState (presolveProblem o p) {} = some st0 at hinit
+        unfold coreSolveFullPre coreSolveFullWith initStateBundled
+        split
+        · simp_all
+        · rename_i st hst
+          have heq : st0 = st := Option.some.inj (hinit.symm.trans hst)
+          subst st
+          rfl⟩
+
+/-- Search while retaining the existing timed phase lines. -/
+def coreSolveFullWithPhased (ps : PhaseCtx) (tag : String)
+    (p : CompiledProblem DomConstraint) (o : SearchConfig)
+    (prev : Option (List Value)) (fuel : Nat) : IO (CoreResult × EngineStats) := do
+  return (← coreSolveFullWithPhasedChecked ps tag p o prev fuel).val
+
+/-- The deterministic result of the phased satisfaction route. -/
+def solveCompiledPhaseValue (compiled : Except String (CompiledProblem DomConstraint))
+    (o : SearchConfig) (fuel : Nat) : Result × EngineStats :=
+  match compiled with
+  | .error e => (.unsupported e, {})
+  | .ok p =>
+      if gateOkFast (propagationProblem p) then
+        let (r, st) := coreSolveFullPre p o none fuel
+        match r with
+        | .sat a => (.sat (p.toStore a), st)
+        | .unsat => (.unsat, st)
+        | .gaveUp => (.unknown (giveUpReason st), st)
+      else (.unsupported "Core requires nonempty finite integer/Boolean domains", {})
+
+/-- The only difference from the certified pure route is the phased
+    array-rejection diagnostic; both routes retain their existing messages. -/
+theorem solveModelPhaseValue_eq (g : GatedModel) (o : SearchConfig) (fuel : Nat) :
+    solveCompiledPhaseValue (compileModelFullPhaseValue g.model) o fuel =
+      if arraysOkB g.model then gatedSolveModelWithStats g o fuel
+      else (.unsupported "unsupported array declaration or array argument", {}) := by
+  have ha := (LeanFzn.Semantics.Admission.admittedB_iff g.model).mpr g.admitted
+  unfold solveCompiledPhaseValue gatedSolveModelWithStats solveModelWithStats
+  cases h : arraysOkB g.model <;>
+    simp [compileModelFullPhaseValue, compileModelFull, ha, h]
+  cases hs : shapeExpandModel (normalizeFull g.model) with
+  | none => simp
+  | some sh =>
+    cases he : setExpandModel sh.model with
+    | none => simp [he]
+    | some se =>
+      cases hb : boundsModel se.model with
+      | none => simp [he, hb]
+      | some mb =>
+        cases hc : compileModel mb with
+        | error e => simp [he, hb, hc]
+        | ok p =>
+          simp only [he, hb, hc]
+          cases hg : gateOkFast (propagationProblem (relabel g.model se p)) <;> simp
+          cases hr : coreSolveFullPre (relabel g.model se p) o none fuel with
+          | mk r st => cases r <;> rfl
+
+/-- The measured satisfaction calculation returns its deterministic result. -/
+def solveModelWithPhaseStatsChecked (ps : PhaseCtx) (m : Model)
+    (o : SearchConfig := {}) (fuel : Nat := coreFuel) :
+    IO {v // v = solveCompiledPhaseValue (compileModelFullPhaseValue m) o fuel} := do
+  let ⟨compiled, hc⟩ ← compileModelFullPhasedChecked ps m
+  match he : compiled with
+  | .error e => return ⟨(.unsupported e, {}), by simp [solveCompiledPhaseValue, ← hc, he]⟩
+  | .ok p =>
+    if hg : gateOkFast (propagationProblem p) then
+      let ⟨result, hr⟩ ← coreSolveFullWithPhasedChecked ps "" p o none fuel
+      match hres : result with
+      | (.sat a, st) => return ⟨(.sat (p.toStore a), st), by
+          simp [solveCompiledPhaseValue, ← hc, he, hg, ← hr, hres]⟩
+      | (.unsat, st) => return ⟨(.unsat, st), by
+          simp [solveCompiledPhaseValue, ← hc, he, hg, ← hr, hres]⟩
+      | (.gaveUp, st) => return ⟨(.unknown (giveUpReason st), st), by
+          simp [solveCompiledPhaseValue, ← hc, he, hg, ← hr, hres]⟩
+    else return ⟨(.unsupported "Core requires nonempty finite integer/Boolean domains", {}), by
+      simp [solveCompiledPhaseValue, ← hc, he, hg]⟩
 
 /-- `solveModelWithStats` with compile/initState/search phase lines. -/
 def solveModelWithPhaseStats (ps : PhaseCtx) (m : Model)
     (o : SearchConfig := {}) (fuel : Nat := coreFuel) :
     IO (Result × EngineStats) := do
-  match ← compileModelFullPhased ps m with
-  | .error e => return (.unsupported e, {})
-  | .ok p =>
-      if gateOkFast (propagationProblem p) then
-        let (r, st) ← coreSolveFullWithPhased ps "" p o none fuel
-        match r with
-        | .sat a => return (.sat (p.toStore a), st)
-        | .unsat => return (.unsat, st)
-        | .gaveUp => return (.unknown (giveUpReason st), st)
-      else return (.unsupported "Core requires nonempty finite integer/Boolean domains", {})
+  return (← solveModelWithPhaseStatsChecked ps m o fuel).val
 
 /-- One optimization round with the per-round `initState`/search split.
     `coreSolveStatsWith prev p o fuel` is `coreSolveFullPre` on
@@ -218,18 +308,24 @@ def optLoopPhased {α : Type} (ps : PhaseCtx) (o : SearchConfig) (fuel : Nat)
           | _ => pure (⟨[], false, bo⟩, [], st)
 
 /-- Prepared entry with the same phase split as `coreSolveFullWithPhased`. -/
-def coreSolveFullWithPreparedPhased (ps : PhaseCtx) (tag : String)
+def coreSolveFullWithPreparedPhasedChecked (ps : PhaseCtx) (tag : String)
     (p : CompiledProblem DomConstraint) (o : SearchConfig)
     (prev : Option (List Value)) (fuel : Nat) (doms : Array DomC)
     (hconv : convertDomains (presolveProblem o p).domains = some doms) :
-    IO (CoreResult × EngineStats) := do
+    IO {v // v = coreSolveFullPre p o prev fuel} := do
   let q := presolveProblem o p
   let T : LitTable := {}
   let t0 ← IO.monoMsNow
   match hinit : initStatePrepared q T doms hconv with
   | none =>
       ps.report s!"{tag}initState" t0
-      return (.gaveUp, { gaveUp := 1, gaveUpCause := "entry guard or domain conversion failed" })
+      have hinit' : initState q T = none := by
+        rw [← initStatePrepared_eq hconv]
+        exact hinit
+      return ⟨(.gaveUp, { gaveUp := 1, gaveUpCause := "entry guard or domain conversion failed" }), by
+        change initState (presolveProblem o p) {} = none at hinit'
+        unfold coreSolveFullPre coreSolveFullWith initStateBundled
+        split <;> simp_all [coreSolveFullWithBundled]⟩
   | some st0 =>
       let hinit' : initState q T = some st0 := by
         rw [← initStatePrepared_eq hconv]
@@ -240,13 +336,31 @@ def coreSolveFullWithPreparedPhased (ps : PhaseCtx) (tag : String)
       ps.report s!"{tag}initState" t0
       let t1 ← IO.monoMsNow
       ps.report s!"{tag}search-start" t1
-      let res ← pure (coreSolveFrom q T o stSeed
+      let res := coreSolveFrom q T o stSeed
         ((seedPhases_rootInv (initState_rootInv hinit' LitTable.inv_empty) prev).init_congr
           (seedPhases_doms st0 prev))
         ((initState_propsSound hinit').congr (seedPhases_props st0 prev))
-        prio orders fuel)
+        prio orders fuel
+      let ⟨r, hr⟩ ← (pure ⟨res, rfl⟩ : IO {v // v = res})
       ps.report s!"{tag}search-end" t1
-      return res
+      return ⟨r, by
+        rw [hr]
+        change initState (presolveProblem o p) {} = some st0 at hinit'
+        unfold coreSolveFullPre coreSolveFullWith initStateBundled
+        split
+        · simp_all
+        · rename_i st hst
+          have heq : st0 = st := Option.some.inj (hinit'.symm.trans hst)
+          subst st
+          rfl⟩
+
+/-- Prepared measured search projected from its erased equality witness. -/
+def coreSolveFullWithPreparedPhased (ps : PhaseCtx) (tag : String)
+    (p : CompiledProblem DomConstraint) (o : SearchConfig)
+    (prev : Option (List Value)) (fuel : Nat) (doms : Array DomC)
+    (hconv : convertDomains (presolveProblem o p).domains = some doms) :
+    IO (CoreResult × EngineStats) := do
+  return (← coreSolveFullWithPreparedPhasedChecked ps tag p o prev fuel doms hconv).val
 
 /-- One optimization round using the converted domains prepared for the run. -/
 def coreSolveRoundPreparedPhased (ps : PhaseCtx) (tag : String)
@@ -325,17 +439,61 @@ def optimizeStreamCoreStatsPhased (ps : PhaseCtx) (o : SearchConfig) (m : Model)
 
 The phased routes exist only for `--phase-stats`.  They take the `GatedModel`
 so the admission and well-formedness facts come from `gate`, never from a
-second check.  `solveModelWithPhaseStats`/`optimizeStreamCoreStatsPhased`
-reproduce the unphased pipeline stage by stage; the verdict correspondence is
-recorded in `audits/STATUS.md` as the timing-wrapper trust assumption (the
-phase lines are observations, and the differential shell check in the design
-note compares the outputs). -/
+second check. Satisfaction returns an erased proof of the computed result;
+optimization correspondence remains an open obligation. -/
+
+/-- The gated timed calculation returns the pure solver's exact result,
+    except for the pre-existing phased array diagnostic. -/
+def solveGatedModelWithPhaseStatsChecked (ps : PhaseCtx) (g : GatedModel)
+    (o : SearchConfig := {}) (fuel : Nat := coreFuel) :
+    IO {v // v = if arraysOkB g.model then gatedSolveModelWithStats g o fuel
+      else (.unsupported "unsupported array declaration or array argument", {})} := do
+  let ⟨v, hv⟩ ← solveModelWithPhaseStatsChecked ps g.model o fuel
+  return ⟨v, hv.trans (solveModelPhaseValue_eq g o fuel)⟩
+
+/-- A SAT result produced by the checked phased route is a satisfying store. -/
+theorem phasedSatisfaction_sat_correct {g : GatedModel} {o : SearchConfig} {fuel : Nat}
+    (v : {v // v = if arraysOkB g.model then gatedSolveModelWithStats g o fuel
+      else (.unsupported "unsupported array declaration or array argument", {})})
+    {store : Store} (h : v.val.1 = .sat store) :
+    LeanFzn.Semantics.Admission.Admitted g.model ∧
+      WellFormed fullSig g.model ∧ Satisfies fullSig fullInterp g.model store ∧
+      (g.model.variables.all fun d => LeanFzn.Parser.Lexer.printableSolutionNameB d.name.name) = true := by
+  have hv := v.property
+  cases ha : arraysOkB g.model with
+  | false => simp [ha] at hv; rw [hv] at h; cases h
+  | true =>
+    simp [ha] at hv
+    apply gatedSolveModel_sat_correct
+    change (gatedSolveModelWithStats g o fuel).1 = .sat store
+    rw [← hv]
+    exact h
+
+/-- An UNSAT result produced by the checked phased route excludes each
+    parameter-honest satisfying store. -/
+theorem phasedSatisfaction_unsat_correct {g : GatedModel} {o : SearchConfig} {fuel : Nat}
+    (v : {v // v = if arraysOkB g.model then gatedSolveModelWithStats g o fuel
+      else (.unsupported "unsupported array declaration or array argument", {})})
+    (h : v.val.1 = .unsat) :
+    LeanFzn.Semantics.Admission.Admitted g.model ∧
+      WellFormed fullSig g.model ∧
+      ¬ ∃ store, Satisfies fullSig fullInterp g.model store ∧
+        LeanFzn.Semantics.ParamHonest g.model store := by
+  have hv := v.property
+  cases ha : arraysOkB g.model with
+  | false => simp [ha] at hv; rw [hv] at h; cases h
+  | true =>
+    simp [ha] at hv
+    apply gatedSolveModel_unsat_correct
+    change (gatedSolveModelWithStats g o fuel).1 = .unsat
+    rw [← hv]
+    exact h
 
 /-- The gated phase-instrumented satisfaction route. -/
 def solveGatedModelWithPhaseStats (ps : PhaseCtx) (g : GatedModel)
     (o : SearchConfig := {}) (fuel : Nat := coreFuel) :
     IO (Result × EngineStats) :=
-  solveModelWithPhaseStats ps g.model o fuel
+  (solveGatedModelWithPhaseStatsChecked ps g o fuel).map Subtype.val
 
 /-- The gated phase-instrumented optimization route. -/
 def optimizeStreamGatedCoreStatsPhased (ps : PhaseCtx) (o : SearchConfig)

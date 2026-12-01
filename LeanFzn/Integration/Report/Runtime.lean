@@ -46,6 +46,32 @@ structure ReportSinkState where
   failed : Bool := false
   deriving Inhabited
 
+/-- The state recorded after writing the solution bearing `nextId`.  The
+    update is the existing sink-state allocation, with no extra event list. -/
+def ReportSinkState.recordSolution (st : ReportSinkState) : ReportSinkState :=
+  { st with
+    nextId := st.nextId + 1
+    lastId := some st.nextId
+    emitted := st.emitted + 1 }
+
+/-- The recorded last ID is exactly the ID assigned to the emitted solution. -/
+theorem ReportSinkState.recordSolution_lastId (st : ReportSinkState) :
+    st.recordSolution.lastId = some st.nextId := rfl
+
+/-- A successful solution advances the number of emitted solutions once. -/
+theorem ReportSinkState.recordSolution_emitted (st : ReportSinkState) :
+    st.recordSolution.emitted = st.emitted + 1 := rfl
+
+/-- After successful writes for a prefix and then `w`, the recorded ID is
+    the one assigned to `w`, which is the final witness in that sequence.
+    The fold is a proof model only; the runtime does not build it. -/
+theorem ReportSinkState.recordSolutions_last {α : Type} (st : ReportSinkState)
+    (earlier : List α) (w : α) :
+    let before := earlier.foldl (fun state _ => state.recordSolution) st
+    let after := (earlier ++ [w]).foldl (fun state _ => state.recordSolution) st
+    after.lastId = some before.nextId ∧ (earlier ++ [w]).getLast? = some w := by
+  simp [List.foldl_append, ReportSinkState.recordSolution_lastId]
+
 /-- The driver's report sink.  One sink is shared by all workers of a route. -/
 structure ReportSink where
   mode : ReportMode
@@ -110,10 +136,7 @@ def solution (s : ReportSink) (m : Model) (store : Store) : IO Bool := do
             (← IO.getStdout).flush
         | .jsonlV1 =>
             writeEvent (.solution id pairs objective)
-        s.state.set { st with
-          nextId := id + 1
-          lastId := some id
-          emitted := st.emitted + 1 }
+        s.state.set st.recordSolution
         return true
   catch _ =>
     s.markFailed

@@ -437,6 +437,14 @@ theorem optimizationTerminal_optimal_class {run : OptRun} {failed : Bool}
   | unsat => cases failed <;> simp_all [optimizationTerminal] <;> split at h <;> simp_all
   | incomplete => cases failed <;> simp_all [optimizationTerminal]
 
+/-- An optimal terminal refers to the sink's recorded last ID. -/
+theorem optimizationTerminal_optimal_last {run : OptRun} {failed : Bool}
+    {emitted : Nat} {last : Option Nat} {id : Nat}
+    (h : optimizationTerminal run failed emitted last = .optimal id) :
+    last = some id := by
+  cases hc : classifyOptimization run <;> cases failed <;> cases last <;>
+    simp_all [optimizationTerminal] <;> split at h <;> simp_all
+
 /-- An ordinary optimizer terminal UNSAT action is semantically sound. -/
 theorem optimizationTerminal_unsat_sound {m : Model} {o : SearchConfig} {fuel : Nat}
     {p : CompiledProblem DomConstraint} {run : OptRun} {failed : Bool}
@@ -481,6 +489,44 @@ theorem lnsTerminal_unsat_sound {o : SearchConfig} {m : Model}
     ¬ ∃ store, Satisfies fullSig fullInterp m store ∧
       LeanFzn.Semantics.ParamHonest m store :=
   lns_unsat_sound h hwf (optimizationTerminal_unsat_class ht)
+
+/-- A seeded stream emits exactly the stores of the pure seeded result,
+    then returns that same result. -/
+theorem seed_stream_event_trace (o : SearchConfig) (m : Model)
+    (emit : Store → IO Unit) :
+    LeanFzn.Core.optimizeStreamCoreSeed o m emit =
+      (match LeanFzn.Core.optimizeCoreSeed o m with
+       | .error e => pure (.error e)
+       | .ok summary =>
+           emitAll emit (summary.run.sols.map (fun s => summary.p.toStore s.1)) >>=
+             fun _ => pure (.ok summary)) := by
+  rw [LeanFzn.Core.optimizeStreamCoreSeed_eq]
+  unfold LeanFzn.Core.optimizeCoreSeed
+  cases compileModelOpt m <;> rfl
+
+/-- A seeded optimal terminal has a source-level optimal witness. -/
+theorem seedTerminal_optimal_sound {o : SearchConfig} {m : Model}
+    {p : CompiledProblem DomConstraint} {run : OptRun} {seeds : List Nat}
+    {failed : Bool} {emitted : Nat} {last : Option Nat} {id : Nat}
+    (h : LeanFzn.Core.optimizeCoreSeed o m = .ok ⟨p, run, seeds⟩)
+    (hwf : WellFormed fullSig m)
+    (ht : optimizationTerminal run failed emitted last = .optimal id) :
+    ∃ s, classifyOptimization run = .optimal s ∧
+      IsSolution fullSig fullInterp m (p.toStore s.1) := by
+  obtain ⟨s, hs⟩ := optimizationTerminal_optimal_class ht
+  exact ⟨s, hs, seed_optimal_sound h hwf hs⟩
+
+/-- An LNS optimal terminal has a source-level optimal witness. -/
+theorem lnsTerminal_optimal_sound {o : SearchConfig} {m : Model}
+    {p : CompiledProblem DomConstraint} {run : OptRun}
+    {failed : Bool} {emitted : Nat} {last : Option Nat} {id : Nat}
+    (h : LeanFzn.Core.optimizeCoreLns o m = .ok (p, run))
+    (hwf : WellFormed fullSig m)
+    (ht : optimizationTerminal run failed emitted last = .optimal id) :
+    ∃ s, classifyOptimization run = .optimal s ∧
+      IsSolution fullSig fullInterp m (p.toStore s.1) := by
+  obtain ⟨s, hs⟩ := optimizationTerminal_optimal_class ht
+  exact ⟨s, hs, lns_optimal_sound h hwf hs⟩
 
 /-- The seeded optimizer's terminal plan is truthful for its pure run. -/
 theorem seed_report_truthful {o : SearchConfig} {m : Model}
