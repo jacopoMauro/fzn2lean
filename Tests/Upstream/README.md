@@ -133,10 +133,10 @@ the same way is still a disagreement, and a name the solver does not rewrite is
 never confirmed — so a real disagreement cannot hide behind the rewrite.  This
 is a *harness* limitation and is never listed in `documented_findings.json`.
 
-The quick gate run reports 411 agree, 0 disagreements, 8 findings, 101
-`upstream_shape` (the confirmed solver rewrites of `fzn_sum_set` and
-`fzn_cumulative`, plus the decompositions that refuse the shape), 76
-`empty-edge` and 13 uncovered.  `fzn_sum_set`'s own compared instances are the
+The C7 quick run with seed `20261120` and four random instances per
+predicate reports 477 agreements, zero disagreements, eight documented
+findings, 79 `upstream_shape` skips, 86 `empty-edge` skips, and zero
+uncovered names.  `fzn_sum_set`'s own compared instances are the
 subset of `1..n` and the plain-set group (`value_indexed_instances`), and they
 agree; the plain-set witness is the confirmed skip above.
 
