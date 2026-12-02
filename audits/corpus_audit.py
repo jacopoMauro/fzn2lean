@@ -96,8 +96,15 @@ def main() -> int:
             n = len(blocks)
             outcome = matrix.outcome_of(rc if rc is not None else -9, rc is None,
                                         stdout, n)
-            unsat = "=====UNSATISFIABLE=====" in stdout.splitlines()
-            optimum = "==========" in stdout.splitlines() and bool(blocks)
+            stripped = [line.strip() for line in stdout.splitlines()]
+            non_empty = [line for line in stripped if line]
+            marker_lines = set(stripped)
+            unsat = "=====UNSATISFIABLE=====" in marker_lines
+            optimum = "==========" in marker_lines and bool(blocks)
+            if unsat and non_empty != ["=====UNSATISFIABLE====="]:
+                outcome = "error"
+            if rc == 3 and n > 0:
+                outcome = "error"
             row = {"file": str(path), "config": "default", "outcome": outcome,
                    "n_solutions": str(n), "_index": i}
             rec = {"row": row, "best": best, "unsat": unsat,
@@ -111,7 +118,12 @@ def main() -> int:
             if optimum and not kind and re.search(r"(?ms)^\s*solve\b[^;]*?\b(?:minimize|maximize)\b", path.read_text(errors="replace")):
                 comparison = "objective kind unavailable"
             comparisons[comparison] += 1
-            bad = bool(problems) or any(c["exit_code"] != 0 for c in checks) or outcome == "error"
+            bad = (
+                bool(problems)
+                or any(c["exit_code"] != 0 for c in checks)
+                or outcome in ("error", "none")
+                or (rc == 0 and n == 0)
+            )
             failures += int(bad)
             record = {"file": str(path), "exit_code": rc, "outcome": outcome,
                       "unsupported_reason": reason, "witness_checks": checks,

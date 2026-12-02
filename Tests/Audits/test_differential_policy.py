@@ -507,6 +507,62 @@ class SolverVerdictTests(unittest.TestCase):
             True, mzn, "#!/bin/sh\necho 'parse error' >&2\nexit 2\n")
         self.assertEqual(len(t_err.solver_error), 1)
 
+    def test_contradictory_witness_and_unsat_exit_0_is_solver_error(self):
+        mzn = "#!/bin/sh\necho '----------'\nexit 0\n"
+        lf = ("#!/bin/sh\n"
+              "if [ \"$1\" = solve ]; then\n"
+              "  echo 'v0 = 1;'\n  echo '----------'\n  echo '=====UNSATISFIABLE====='\n  exit 0\n"
+              "elif [ \"$1\" = check ]; then\n"
+              "  exit 0\n"
+              "fi\n")
+        tally = self._run_compare(True, mzn, lf)
+        self.assertEqual(len(tally.solver_error), 1)
+        self.assertEqual(tally.solver_agree, 0)
+        self.assertEqual(tally.solver_witnesses_checked, 0)
+        st, _ = self.decide(
+            {"compared": 1, "agree": 1, "solver_error": 1, "solver_checked": 0},
+            allow_documented=True,
+            require_solver_checks=True)
+        self.assertEqual(st, 1)
+
+    def test_contradictory_witness_and_unsat_exit_1_is_solver_error(self):
+        mzn = "#!/bin/sh\necho '=====UNSATISFIABLE====='\nexit 0\n"
+        lf = ("#!/bin/sh\n"
+              "if [ \"$1\" = solve ]; then\n"
+              "  echo 'v0 = 1;'\n  echo '----------'\n  echo '=====UNSATISFIABLE====='\n  exit 1\n"
+              "elif [ \"$1\" = check ]; then\n"
+              "  exit 1\n"
+              "fi\n")
+        tally = self._run_compare(False, mzn, lf)
+        self.assertEqual(len(tally.solver_error), 1)
+        self.assertEqual(tally.solver_agree, 0)
+        self.assertEqual(tally.solver_witnesses_checked, 0)
+        st, _ = self.decide(
+            {"compared": 1, "agree": 1, "solver_error": 1, "solver_checked": 0},
+            allow_documented=True,
+            require_solver_checks=True)
+        self.assertEqual(st, 1)
+
+    def test_exit_1_extra_output_and_exit_3_4_proof_markers_are_solver_error(self):
+        mzn = "#!/bin/sh\necho '----------'\nexit 0\n"
+        t_exit1_extra = self._run_compare(
+            True, mzn,
+            "#!/bin/sh\necho 'v0 = 1;'\necho '=====UNSATISFIABLE====='\nexit 1\n")
+        self.assertEqual(len(t_exit1_extra.solver_error), 1)
+        self.assertEqual(t_exit1_extra.solver_agree, 0)
+
+        t_exit3_unsat = self._run_compare(
+            True, mzn,
+            "#!/bin/sh\necho '=====UNSATISFIABLE====='\nexit 3\n")
+        self.assertEqual(len(t_exit3_unsat.solver_error), 1)
+        self.assertEqual(len(t_exit3_unsat.solver_unsupported), 0)
+
+        t_exit4_opt = self._run_compare(
+            True, mzn,
+            "#!/bin/sh\necho '=========='\nexit 4\n")
+        self.assertEqual(len(t_exit4_opt.solver_error), 1)
+        self.assertEqual(len(t_exit4_opt.solver_unknown), 0)
+
     def test_missing_leanfzn_fails_in_solver_verdict_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = subprocess.run(

@@ -223,7 +223,7 @@ def last_solution(stdout: str) -> list[str]:
 
 
 def outcome_of(rc: int, timed_out: bool, stdout: str, n_solutions: int) -> str:
-    lines = set(stdout.splitlines())
+    lines = {line.strip() for line in stdout.splitlines()}
     optimum = "==========" in lines
     unsat = "=====UNSATISFIABLE=====" in lines
     killed = timed_out and rc in (-9, 124, 137)
@@ -239,8 +239,6 @@ def outcome_of(rc: int, timed_out: bool, stdout: str, n_solutions: int) -> str:
         return "unsupported"
     if rc == 0 and n_solutions > 0:
         return "sat-incumbent"
-    if rc == 0:
-        return "none"
     return "error"
 
 

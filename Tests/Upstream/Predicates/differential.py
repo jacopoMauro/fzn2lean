@@ -879,6 +879,17 @@ def run_leanfzn_solve(fzn_path: Path, leanfzn: Path, timeout: int) -> SolverResu
 
     out = p.stdout or ""
     err = p.stderr or ""
+    stripped_lines = [ln.strip() for ln in out.splitlines()]
+    non_empty_lines = [ln for ln in stripped_lines if ln]
+    status_markers = {
+        ln for ln in stripped_lines
+        if ln.startswith("=====") and ln.endswith("=====") and len(ln) > 10
+    }
+    has_unsat = ("=====UNSATISFIABLE=====" in status_markers
+                 or "=====UNSATISFIABLE=====" in out)
+    has_optimum = "==========" in stripped_lines
+    blocks, saw_sep = split_solution_blocks(out)
+
     if p.returncode < 0:
         return SolverResult(
             "error",
@@ -886,7 +897,12 @@ def run_leanfzn_solve(fzn_path: Path, leanfzn: Path, timeout: int) -> SolverResu
             returncode=p.returncode,
         )
     if p.returncode == 0:
-        blocks, saw_sep = split_solution_blocks(out)
+        if has_unsat or status_markers:
+            return SolverResult(
+                "error",
+                detail=f"exit 0 with contradictory status marker: {out.strip()[:200]}",
+                returncode=0,
+            )
         if not saw_sep or not blocks:
             return SolverResult(
                 "error",
@@ -895,16 +911,32 @@ def run_leanfzn_solve(fzn_path: Path, leanfzn: Path, timeout: int) -> SolverResu
             )
         return SolverResult("sat", witnesses=blocks, returncode=0)
     if p.returncode == 1:
-        if "=====UNSATISFIABLE=====" not in out:
+        if (saw_sep or blocks or has_optimum
+                or non_empty_lines != ["=====UNSATISFIABLE====="]):
             return SolverResult(
                 "error",
-                detail=f"exit 1 without =====UNSATISFIABLE=====: {(out + err).strip()[:200]}",
+                detail=(
+                    "exit 1 protocol violation (expected only =====UNSATISFIABLE=====): "
+                    f"{(out + err).strip()[:200]}"
+                ),
                 returncode=1,
             )
         return SolverResult("unsat", returncode=1)
     if p.returncode == 3:
+        if has_unsat or has_optimum or saw_sep or blocks:
+            return SolverResult(
+                "error",
+                detail=f"exit 3 with contradictory stdout marker/witness: {out.strip()[:200]}",
+                returncode=3,
+            )
         return SolverResult("unsupported", detail=err.strip()[:200], returncode=3)
     if p.returncode == 4:
+        if has_unsat or has_optimum:
+            return SolverResult(
+                "error",
+                detail=f"exit 4 with contradictory proof marker: {out.strip()[:200]}",
+                returncode=4,
+            )
         return SolverResult("unknown", detail=(err or out).strip()[:200], returncode=4)
     return SolverResult(
         "error",

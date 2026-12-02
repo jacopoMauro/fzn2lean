@@ -3,15 +3,19 @@
 `strategy_matrix.outcome_of` must keep timeouts, give-ups (exit 4, with and
 without a retained incumbent) and completed runs apart.
 """
+import json
 from pathlib import Path
 import runpy
+import subprocess
+import sys
+import tempfile
 import unittest
 
-TOOLS = runpy.run_path(
-    str(Path(__file__).resolve().parents[2] / 'audits/strategy_matrix.py'))
+ROOT = Path(__file__).resolve().parents[2]
+TOOLS = runpy.run_path(str(ROOT / 'audits/strategy_matrix.py'))
 outcome_of = TOOLS['outcome_of']
-FUZZ_TOOLS = runpy.run_path(
-    str(Path(__file__).resolve().parents[2] / 'audits/coverage_fuzz.py'))
+FUZZ_TOOLS = runpy.run_path(str(ROOT / 'audits/coverage_fuzz.py'))
+CORPUS_AUDIT = ROOT / 'audits/corpus_audit.py'
 
 
 class StrategyOutcomes(unittest.TestCase):
@@ -43,7 +47,7 @@ class StrategyOutcomes(unittest.TestCase):
                          'timeout_with_incumbent')
 
     def test_completed_runs(self):
-        self.assertEqual(outcome_of(0, False, '', 0), 'none')
+        self.assertEqual(outcome_of(0, False, '', 0), 'error')
         self.assertEqual(outcome_of(0, False, '----------\n', 1), 'sat-incumbent')
         self.assertEqual(outcome_of(0, False, '==========\n', 1), 'proved')
         self.assertEqual(outcome_of(1, False, '=====UNSATISFIABLE=====\n', 0),
@@ -55,6 +59,77 @@ class StrategyOutcomes(unittest.TestCase):
     def test_unsupported_and_error(self):
         self.assertEqual(outcome_of(3, False, '', 0), 'unsupported')
         self.assertEqual(outcome_of(2, False, '', 0), 'error')
+
+
+class CorpusAuditTests(unittest.TestCase):
+    def _run_corpus_audit(self, solver_body):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            challenge = base / 'minizinc-challenge'
+            (challenge / '2025fzn' / 'toy').mkdir(parents=True)
+            (challenge / '2026fzn').mkdir(parents=True)
+            (challenge / 'challengeResults2025.csv').write_text(
+                'problem,instance,status,problem_kind,objective\n'
+                'toy,case,S,,\n',
+                encoding='utf-8')
+            (challenge / 'challengeResults2026.csv').write_text(
+                'problem,instance,status,problem_kind,objective\n',
+                encoding='utf-8')
+            fzn = challenge / '2025fzn' / 'toy' / 'case.fzn'
+            fzn.write_text('var 1..2: x; solve satisfy;\n', encoding='utf-8')
+            solver = base / 'leanfzn'
+            solver.write_text('#!/bin/sh\n' + solver_body, encoding='utf-8')
+            solver.chmod(0o755)
+            out = base / 'out'
+            res = subprocess.run(
+                [sys.executable, str(CORPUS_AUDIT),
+                 '--challenge-dir', str(challenge),
+                 '--binary', str(solver),
+                 '--out', str(out),
+                 '--cap', '10'],
+                capture_output=True, text=True, timeout=20)
+            summary = json.loads((out / 'summary.json').read_text(encoding='utf-8'))
+            records = [
+                json.loads(line)
+                for line in (out / 'instances.jsonl').read_text(encoding='utf-8').splitlines()
+            ]
+            return res, summary, records
+
+    def test_exit_0_empty_stdout_fails_audit(self):
+        res, summary, records = self._run_corpus_audit(
+            'if [ "$1" = solve ]; then exit 0; fi\nexit 0\n')
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertEqual(summary['failed_instances'], 1)
+        self.assertEqual(records[0]['outcome'], 'error')
+
+    def test_contradictory_witness_and_unsat_fails_audit(self):
+        for code in (0, 1):
+            with self.subTest(exit_code=code):
+                res, summary, records = self._run_corpus_audit(
+                    'if [ "$1" = solve ]; then\n'
+                    '  echo "x = 1;"\n'
+                    '  echo "----------"\n'
+                    '  echo "=====UNSATISFIABLE====="\n'
+                    f'  exit {code}\n'
+                    'fi\n'
+                    'exit 0\n')
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertEqual(summary['failed_instances'], 1)
+                self.assertEqual(records[0]['outcome'], 'error')
+
+    def test_valid_witness_passes_audit(self):
+        res, summary, records = self._run_corpus_audit(
+            'if [ "$1" = solve ]; then\n'
+            '  echo "x = 1;"\n'
+            '  echo "----------"\n'
+            '  exit 0\n'
+            'elif [ "$1" = check ]; then\n'
+            '  echo "solution accepted"\n'
+            '  exit 0\n'
+            'fi\n')
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(summary['failed_instances'], 0)
+        self.assertEqual(records[0]['outcome'], 'sat-incumbent')
 
 
 if __name__ == '__main__':
