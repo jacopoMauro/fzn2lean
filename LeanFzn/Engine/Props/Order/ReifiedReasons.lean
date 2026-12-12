@@ -303,7 +303,7 @@ def leReifPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
   let htrue := leReif_true_sem p i j r hmem
   let hfalse := leReif_false_sem p i j r hmem
   { vars := (dcSlotsFull (DomConstraint.leReifSlot i j r)).toArray
-    events := #[(i, .bounds), (j, .bounds), (r, .fix), (i, .fix), (j, .fix)]
+    events := #[(i, .bounds), (j, .bounds), (r, .fix)]
     run := fun view =>
       let di := view.doms.getD i DomC.empty
       let dj := view.doms.getD j DomC.empty

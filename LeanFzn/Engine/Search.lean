@@ -373,12 +373,15 @@ def propsOfBase (p : CompiledProblem DomConstraint) (T : LitTable) (init : Array
     | .setInReifSlot i s r =>
         setInReifPropWith p T i s r
           (by simpa [hx] using List.mem_toArray.mp x.2)
-    | dc =>
-        propCheckV2With p T dc init
+    | .constEq i v =>
+        constEqPropWith p T init i v
           (by
             have h := hinit x.1 (List.mem_toArray.mp x.2)
             rw [hx] at h
             exact h)
+          (by simpa [hx] using List.mem_toArray.mp x.2)
+    | .setInSlot i s =>
+        setInPropWith p T i s
           (by simpa [hx] using List.mem_toArray.mp x.2)
 
 /-- Every propagator registered by `propsOfBase` satisfies the pruning
@@ -490,14 +493,16 @@ theorem propsOfBase_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable
   case h_40 i s r heq =>
     exact setInReifPropWith_pruneSound p T i s r
       (heq ▸ List.mem_toArray.mp x.2)
-  case h_41 =>
-    exact propCheckV2With_pruneSound p T x.val init
-      (hinit x.val (List.mem_toArray.mp x.2)) (List.mem_toArray.mp x.2)
+  case h_41 i v heq =>
+    exact constEqPropWith_pruneSound p T init i v _
+      (heq ▸ List.mem_toArray.mp x.2)
+  case h_42 i s heq =>
+    exact setInPropWith_pruneSound p T i s
+      (heq ▸ List.mem_toArray.mp x.2)
 
 /-- The fixed propagation table: one propagator per compiled constraint
-(`propsOfBase`), followed by the redundant linear budgets implied by the
-n-ary extremes (`extremePropsOf`), so `maxGen`/`minGen` bounds propagate
-while their exact value is checked at complete assignments. -/
+(`propsOfBase`), followed by the redundant linear budgets and upper/lower
+bound propagators implied by the n-ary extremes (`extremePropsOf`). -/
 def propsOf (p : CompiledProblem DomConstraint) (T : LitTable) (init : Array DomC)
     (hinit : ∀ dc ∈ p.constraints, ∀ s ∈ dcSlotsFull dc,
       DomC.ofDom? (p.domains.getD s Dom.empty) = some (init.getD s DomC.empty)) :
@@ -505,14 +510,8 @@ def propsOf (p : CompiledProblem DomConstraint) (T : LitTable) (init : Array Dom
   propsOfBase p T init hinit ++ extremePropsOf p T
 
 theorem extremePropsOf_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable) :
-    ∀ pr ∈ extremePropsOf p T, PropV2.PruneSound pr := by
-  intro pr hpr
-  unfold extremePropsOf at hpr
-  rw [List.mem_toArray, List.mem_flatMap] at hpr
-  obtain ⟨x, _, hx⟩ := hpr
-  rw [List.mem_map] at hx
-  obtain ⟨q, _, rfl⟩ := hx
-  exact linLePropWith_pruneSound _ _ _ _
+    ∀ pr ∈ extremePropsOf p T, PropV2.PruneSound pr :=
+  extremePropsOf_mem_pruneSound p T
 
 /-- Every propagator registered by `propsOf` satisfies the pruning
 contract. -/
@@ -760,7 +759,7 @@ def initStateBase (p : CompiledProblem DomConstraint) (T : LitTable)
     subs := #[]
     queueHigh := #[]
     queueLow := #[]
-    inQueue := ByteArray.empty
+    inQueue := ByteArray.mk (Array.replicate props.size 0)
     activity := ⟨Array.replicate doms.size (0.0 : Float)⟩
     activityInc := 1.0
     activityHeap := #[]
@@ -803,16 +802,49 @@ def initState (p : CompiledProblem DomConstraint) (T : LitTable) :
           some (initStateCore p T doms props)
         else none
 
+/-- Fast O(1)-per-slot range check equivalent to `initReady p doms` whenever
+    `convertDomains p.domains = some doms` (no domain re-conversion). -/
+def initSlotsInRange (p : CompiledProblem DomConstraint) (n : Nat) : Bool :=
+  p.constraints.toArray.all fun dc =>
+    (dcSlotsFull dc).toArray.all fun s => decide (s < n)
+
+private theorem slotReadyB_eq_lt_of_convertDomains {p : CompiledProblem DomConstraint}
+    {doms : Array DomC} (hconv : convertDomains p.domains = some doms) (s : Nat) :
+    slotReadyB p doms s = decide (s < doms.size) := by
+  have hsize : doms.size = p.domains.length := (convertDomains_spec hconv).1
+  unfold slotReadyB
+  by_cases hs : s < doms.size
+  · have hlt : s < p.domains.length := by omega
+    have hspec := (convertDomains_spec hconv).2 s hlt
+    rw [hspec, decide_eq_true rfl, decide_eq_true hs]
+  · have hge : p.domains.length ≤ s := by omega
+    have hpd : p.domains.getD s Dom.empty = Dom.empty := by
+      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none hge]; rfl
+    rw [hpd, DomC.ofDom?_empty, decide_eq_false (by simp), decide_eq_false hs]
+
+theorem initReady_eq_initSlotsInRange {p : CompiledProblem DomConstraint}
+    {doms : Array DomC} (hconv : convertDomains p.domains = some doms) :
+    initReady p doms = initSlotsInRange p doms.size := by
+  unfold initReady initSlotsInRange
+  dsimp only
+  congr 1
+  funext dc
+  congr 1
+  funext s
+  rw [slotReadyConvB_convertedDomains, slotReadyB_eq_lt_of_convertDomains hconv]
+
 /-- Build the initial state from an already converted domain array.  This is
-`initState` with the conversion match supplied by the caller.  The conversion
-equality is a proof argument only; the executable path still runs the entry
-gate and the `initReady` guard. -/
+`initState` with the conversion match supplied by the caller; `initReady` is
+replaced by the equivalent O(1)-per-slot range check `initSlotsInRange` so
+repeated optimization rounds never re-convert `p.domains`. -/
 def initStatePrepared (p : CompiledProblem DomConstraint) (T : LitTable)
-    (doms : Array DomC) (_hconv : convertDomains p.domains = some doms) :
+    (doms : Array DomC) (hconv : convertDomains p.domains = some doms) :
     Option (EngineState p T) :=
   if !gateOkFast (propagationProblem p) then none
   else
-    if hready : initReady p doms = true then
+    if hrange : initSlotsInRange p doms.size = true then
+      let hready : initReady p doms = true := by
+        rw [initReady_eq_initSlotsInRange hconv]; exact hrange
       let hinitAll := initReady_spec hready
       let props := propsOf p T doms hinitAll
       some (initStateCore p T doms props)
@@ -825,6 +857,7 @@ theorem initStatePrepared_eq {p : CompiledProblem DomConstraint} {T : LitTable}
     initStatePrepared p T doms hconv = initState p T := by
   unfold initStatePrepared initState
   rw [hconv]
+  simp only [initReady_eq_initSlotsInRange hconv]
 
 theorem initStateBase_table (p : CompiledProblem DomConstraint) (T : LitTable)
     (doms : Array DomC) (props : Array (PropV2 p T)) :
@@ -1306,7 +1339,7 @@ def activityScaleDown : Float := Float.ofBits 0x2B2BFF2EE48E0530
 
 /-- Activity of a slot, or `0` outside the array. -/
 def activityGet (st : EngineState p T) (s : Nat) : Float :=
-  (st.activity.get? s).getD 0.0
+  if h : s < st.activity.size then st.activity.get s h else 0.0
 
 /-- The bump contributed by one occurrence of slot `s`: `1` under `act` and
 `1 / |dom(s)|` under `domwdeg`. -/
@@ -1371,7 +1404,10 @@ first prefer the higher `prio` tier (`configPrio`: slots that are not
 take the highest activity and break ties by `minc` (smallest domain, then
 lowest index); `wdeg` minimises `size / (weight + 1)`, tie-breaking by
 smallest domain and then lowest index.  The scan only ever considers
-unfixed, nonempty slots. -/
+unfixed, nonempty slots.  Under `minc` it stops at the first size-2 slot in
+tier `1`, which no later slot can beat when every tier is `0` or `1` (as
+`configPrio` guarantees outside `annot`); with an empty `prio` it scans
+every slot as before. -/
 def selectSlot (p : CompiledProblem DomConstraint) (st : EngineState p T)
     (o : SearchConfig) (prio : Array Nat) : Option Nat :=
   let rec go (i : Nat) (best : Option Nat) (bestSize : Nat) (bestAct : Float)
@@ -1402,6 +1438,11 @@ def selectSlot (p : CompiledProblem DomConstraint) (st : EngineState p T)
                 else decide (sz < bestSize)
               else decide (sz < bestSize)
         if better then
+          -- Exact early exit for `minc`: an unfixed slot has at least two
+          -- values, and outside `annot` the tiers are `definedTier` values
+          -- (`0` or `1`), so a size-2 slot in tier `1` cannot be beaten.
+          if o.var == .minc && sz == 2 && 1 ≤ prio.getD i 0 then some i
+          else
           go (i + 1) (some i) sz (activityGet st i) (prio.getD i 0)
             (if o.var == .wdeg then weightGet st i else bestWeight)
         else go (i + 1) best bestSize bestAct bestPrio bestWeight

@@ -148,7 +148,7 @@ def setInReifFixedPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (hmem : DomConstraint.setInReifSlot i s r ∈ p.constraints) :
     PropV2 p T :=
   { vars := (dcSlotsFull (DomConstraint.setInReifSlot i s r)).toArray
-    events := #[(i, .bounds), (i, .fix), (r, .fix)]
+    events := #[(i, .bounds), (r, .fix)]
     run := fun view =>
       let di := view.doms.getD i DomC.empty
       let dr := view.doms.getD r DomC.empty
@@ -475,7 +475,7 @@ def setInReifIntervalPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (hmem : DomConstraint.setInReifSlot i (.interval lo hi) r ∈ p.constraints) :
     PropV2 p T :=
   { vars := (dcSlotsFull (DomConstraint.setInReifSlot i (.interval lo hi) r)).toArray
-    events := #[(i, .bounds), (i, .fix), (r, .fix)]
+    events := #[(i, .bounds), (r, .fix)]
     run := fun view =>
       let di := view.doms.getD i DomC.empty
       let dr := view.doms.getD r DomC.empty
@@ -936,7 +936,7 @@ def setInReifPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (hmem : DomConstraint.setInReifSlot i s r ∈ p.constraints) :
     PropV2 p T :=
   { vars := (dcSlotsFull (DomConstraint.setInReifSlot i s r)).toArray
-    events := #[(i, .bounds), (i, .fix), (r, .fix)]
+    events := #[(i, .bounds), (r, .fix)]
     run := fun view =>
       match hs : s with
       | .interval lo hi =>
@@ -1079,5 +1079,283 @@ theorem setInReifPropWith_pruneSound (p : CompiledProblem DomConstraint)
     hWF.dom_wf (s := r) (by simp [setInReifPropWith, dcSlotsFull])
   exact ⟨(setInReifPropWith_prune_lit_none p T i s r hmem view hWFi hWFr hrun hq).1,
     (setInReifPropWith_prune_lit_none p T i s r hmem view hWFi hWFr hrun hq).2⟩
+
+/-! ## Unary constant-equality and constant-set membership propagators -/
+
+/-- Generic unit-literal propagator: given an entailed literal `l`, prunes `l`
+    immediately or emits a unit conflict if `l` is already falsified. -/
+def unitLitPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
+    (l : Literal) (hent : Entailed p [l]) : PropV2 p T :=
+  let s := atomSlot l.atom
+  { vars := #[s]
+    events := #[(s, .bounds)]
+    run := fun view =>
+      match (view.doms.getD s DomC.empty).evalLit l with
+      | some true => .fix
+      | some false => .conflict (EClause.ofLiterals p T [l] hent)
+      | none => .prune #[(pLit l, EClause.ofLiterals p T [l] hent)] }
+
+theorem unitLitPropWith_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable)
+    (l : Literal) (hent : Entailed p [l]) :
+    (unitLitPropWith p T l hent).PruneSound := by
+  intro view ps _hWF hrun q hq
+  unfold unitLitPropWith at hrun
+  dsimp only at hrun
+  split at hrun
+  · cases hrun
+  · cases hrun
+  · rename_i hev
+    cases hrun
+    have hq' : q = (pLit l, EClause.ofLiterals p T [l] hent) := by simpa using hq
+    subst hq'
+    refine ⟨hev, ?_⟩
+    intro q' hmem hne
+    change q' ∈ T.decodeClause ([l].toArray.map pLit) at hmem
+    rw [LitTable.decodeClause_map_pLit] at hmem
+    simp only [List.mem_singleton] at hmem
+    exact absurd hmem hne
+
+private theorem constEq_int_entailed (p : CompiledProblem DomConstraint)
+    {i : Nat} {k : Int} (hmem : DomConstraint.constEq i (.int k) ∈ p.constraints) :
+    Entailed p [negNe i k] := by
+  intro a _ha hacc
+  have hsat : DomConstraint.satisfiedB (.constEq i (.int k)) a = true :=
+    List.all_eq_true.mp hacc _ hmem
+  have hi : a[i]? = some (.int k) := (DomConstraint.satisfiedB_iff _ a).mp hsat
+  exact ⟨negNe i k, by simp,
+    (eval_negNe_iff a i k).mpr ⟨k, by simp [slotInt, hi, Value.intView], rfl⟩⟩
+
+private theorem constEq_bool_entailed (p : CompiledProblem DomConstraint)
+    {i : Nat} {b : Bool} (hmem : DomConstraint.constEq i (.bool b) ∈ p.constraints) :
+    Entailed p [posBool i b] := by
+  intro a _ha hacc
+  have hsat : DomConstraint.satisfiedB (.constEq i (.bool b)) a = true :=
+    List.all_eq_true.mp hacc _ hmem
+  have hi : a[i]? = some (.bool b) := (DomConstraint.satisfiedB_iff _ a).mp hsat
+  exact ⟨posBool i b, by simp, (eval_posBool_iff a i b).mpr hi⟩
+
+/-- Unary propagator for `constEq i v`: immediately fixes integer/Boolean
+    slots to `v` (or conflicts if `v` is not in the domain) without waiting
+    for a complete assignment. -/
+def constEqPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) (i : Nat) : (v : Value) →
+    (hinit : ∀ s ∈ dcSlotsFull (.constEq i v),
+      DomC.ofDom? (p.domains.getD s Dom.empty) = some (init.getD s DomC.empty)) →
+    (hmem : DomConstraint.constEq i v ∈ p.constraints) → PropV2 p T
+  | .int k, _, hmem => unitLitPropWith p T (negNe i k) (constEq_int_entailed p hmem)
+  | .bool b, _, hmem => unitLitPropWith p T (posBool i b) (constEq_bool_entailed p hmem)
+  | .setOfInt s, hinit, hmem => propCheckV2With p T (.constEq i (.setOfInt s)) init hinit hmem
+  | .array vs, hinit, hmem => propCheckV2With p T (.constEq i (.array vs)) init hinit hmem
+
+theorem constEqPropWith_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) (i : Nat) (v : Value)
+    (hinit : ∀ s ∈ dcSlotsFull (.constEq i v),
+      DomC.ofDom? (p.domains.getD s Dom.empty) = some (init.getD s DomC.empty))
+    (hmem : DomConstraint.constEq i v ∈ p.constraints) :
+    (constEqPropWith p T init i v hinit hmem).PruneSound := by
+  cases v with
+  | int k => exact unitLitPropWith_pruneSound p T _ _
+  | bool b => exact unitLitPropWith_pruneSound p T _ _
+  | setOfInt s => exact propCheckV2With_pruneSound p T (.constEq i (.setOfInt s)) init hinit hmem
+  | array vs => exact propCheckV2With_pruneSound p T (.constEq i (.array vs)) init hinit hmem
+
+private theorem setInSlot_sem (p : CompiledProblem DomConstraint) {i : Nat}
+    {s : IntSetValue} (hmem : DomConstraint.setInSlot i s ∈ p.constraints) :
+    ∀ a, a ∈ allAssigns p.domains → accepts p a = true →
+      ∃ pv : Int, a[i]? = some (.int pv) ∧ s.Contains pv := by
+  intro a _ha hacc
+  have hsat : DomConstraint.satisfiedB (.setInSlot i s) a = true :=
+    List.all_eq_true.mp hacc _ hmem
+  exact (DomConstraint.satisfiedB_iff _ a).mp hsat
+
+private theorem setInSlot_empty_entailed (p : CompiledProblem DomConstraint) {i : Nat}
+    {s : IntSetValue} (hmem : DomConstraint.setInSlot i s ∈ p.constraints)
+    (hempty : ∀ x : Int, ¬ s.Contains x) :
+    Entailed p [] := by
+  intro a ha hacc
+  obtain ⟨pv, _, hc⟩ := setInSlot_sem p hmem a ha hacc
+  exact absurd hc (hempty pv)
+
+private theorem setInSlot_ge_entailed (p : CompiledProblem DomConstraint) {i : Nat}
+    {s : IntSetValue} {lo : Int}
+    (hmem : DomConstraint.setInSlot i s ∈ p.constraints)
+    (hlo : ∀ x : Int, s.Contains x → lo ≤ x) :
+    Entailed p [negLe i (lo - 1)] := by
+  intro a ha hacc
+  obtain ⟨pv, hi, hc⟩ := setInSlot_sem p hmem a ha hacc
+  have hge := hlo pv hc
+  exact ⟨negLe i (lo - 1), by simp,
+    (eval_negLe_iff a i (lo - 1)).mpr ⟨pv, by simp [slotInt, hi, Value.intView], by omega⟩⟩
+
+private theorem setInSlot_le_entailed (p : CompiledProblem DomConstraint) {i : Nat}
+    {s : IntSetValue} {hi : Int}
+    (hmem : DomConstraint.setInSlot i s ∈ p.constraints)
+    (hhi : ∀ x : Int, s.Contains x → x ≤ hi) :
+    Entailed p [posLe i hi] := by
+  intro a ha hacc
+  obtain ⟨pv, hia, hc⟩ := setInSlot_sem p hmem a ha hacc
+  have hle := hhi pv hc
+  exact ⟨posLe i hi, by simp,
+    (eval_posLe_iff a i hi).mpr ⟨pv, by simp [slotInt, hia, Value.intView], hle⟩⟩
+
+private theorem setInSlot_ne_entailed (p : CompiledProblem DomConstraint) {i : Nat}
+    {s : IntSetValue} {k : Int}
+    (hmem : DomConstraint.setInSlot i s ∈ p.constraints)
+    (hk : ¬ s.Contains k) :
+    Entailed p [posNe i k] := by
+  intro a ha hacc
+  obtain ⟨pv, hia, hc⟩ := setInSlot_sem p hmem a ha hacc
+  have hne : pv ≠ k := fun h => hk (h ▸ hc)
+  exact ⟨posNe i k, by simp,
+    (eval_posNe_iff a i k).mpr ⟨pv, by simp [slotInt, hia, Value.intView], hne⟩⟩
+
+/-- Unary propagator for `setInSlot i s`: enforces interval bounds `[min s, max s]`
+    and rejects fixed values outside `s` immediately with unit reasons. -/
+def setInPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
+    (i : Nat) : (s : IntSetValue) →
+    (hmem : DomConstraint.setInSlot i s ∈ p.constraints) → PropV2 p T
+  | .interval lo hi, hmem =>
+      { vars := #[i]
+        events := #[(i, .bounds)]
+        run := fun view =>
+          let d := view.doms.getD i DomC.empty
+          if hlt : hi < lo then
+            .conflict (EClause.ofLiterals p T [] (setInSlot_empty_entailed p hmem
+              (fun x hx => by simp [IntSetValue.Contains] at hx; omega)))
+          else
+            let lLo := negLe i (lo - 1)
+            let lHi := posLe i hi
+            let hLo : Entailed p [lLo] :=
+              setInSlot_ge_entailed p hmem (fun x hx => hx.1)
+            let hHi : Entailed p [lHi] :=
+              setInSlot_le_entailed p hmem (fun x hx => hx.2)
+            match d.evalLit lLo with
+            | some false => .conflict (EClause.ofLiterals p T [lLo] hLo)
+            | some true =>
+                match d.evalLit lHi with
+                | some false => .conflict (EClause.ofLiterals p T [lHi] hHi)
+                | some true => .fix
+                | none => .prune #[(pLit lHi, EClause.ofLiterals p T [lHi] hHi)]
+            | none =>
+                match d.evalLit lHi with
+                | some false => .conflict (EClause.ofLiterals p T [lHi] hHi)
+                | some true => .prune #[(pLit lLo, EClause.ofLiterals p T [lLo] hLo)]
+                | none => .prune #[(pLit lLo, EClause.ofLiterals p T [lLo] hLo),
+                                   (pLit lHi, EClause.ofLiterals p T [lHi] hHi)] }
+  | .enumeration xs, hmem =>
+      { vars := #[i]
+        events := #[(i, .bounds)]
+        run := fun view =>
+          let d := view.doms.getD i DomC.empty
+          match hmin : xs.min?, hmax : xs.max? with
+          | some lo, some hi =>
+              let lLo := negLe i (lo - 1)
+              let lHi := posLe i hi
+              let hLo : Entailed p [lLo] :=
+                setInSlot_ge_entailed p hmem
+                  (fun x hx => (List.le_min?_iff hmin).1 (Int.le_refl lo) x hx)
+              let hHi : Entailed p [lHi] :=
+                setInSlot_le_entailed p hmem
+                  (fun x hx => (List.max?_le_iff hmax).1 (Int.le_refl hi) x hx)
+              match d.evalLit lLo with
+              | some false => .conflict (EClause.ofLiterals p T [lLo] hLo)
+              | none => .prune #[(pLit lLo, EClause.ofLiterals p T [lLo] hLo)]
+              | some true =>
+                  match d.evalLit lHi with
+                  | some false => .conflict (EClause.ofLiterals p T [lHi] hHi)
+                  | none => .prune #[(pLit lHi, EClause.ofLiterals p T [lHi] hHi)]
+                  | some true =>
+                      match d.lo?, d.hi? with
+                      | some a, some b =>
+                          if a == b then
+                            if hmemk : (IntSetValue.enumeration xs).Contains a then .fix
+                            else
+                              let lk := posNe i a
+                              let hk : Entailed p [lk] := setInSlot_ne_entailed p hmem hmemk
+                              match d.evalLit lk with
+                              | some false => .conflict (EClause.ofLiterals p T [lk] hk)
+                              | none => .prune #[(pLit lk, EClause.ofLiterals p T [lk] hk)]
+                              | some true => .fix
+                          else .fix
+                      | _, _ => .fix
+          | _, _ =>
+              match hxs : xs with
+              | [] => .conflict (EClause.ofLiterals p T [] (setInSlot_empty_entailed p
+                  (hxs ▸ hmem) (fun x hx => by simp [IntSetValue.Contains, hxs] at hx)))
+              | _ :: _ => .fix }
+
+theorem setInPropWith_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable)
+    (i : Nat) (s : IntSetValue)
+    (hmem : DomConstraint.setInSlot i s ∈ p.constraints) :
+    (setInPropWith p T i s hmem).PruneSound := by
+  have unitOk : ∀ (view : EngineView) {l : Literal} {ec : EClause p T},
+      ec.lits = [l].toArray.map pLit →
+      (view.doms.getD (atomSlot l.atom) DomC.empty).evalLit l = none →
+      (view.doms.getD (atomSlot (pLit l).lit.atom) DomC.empty).evalLit (pLit l).lit = none ∧
+        ∀ q' ∈ T.decodeClause ec.lits, q' ≠ (pLit l).lit →
+          (view.doms.getD (atomSlot q'.atom) DomC.empty).evalLit q' = some false := by
+    intro view l ec hlits hev
+    refine ⟨hev, ?_⟩
+    intro q' hq' hne
+    rw [hlits, LitTable.decodeClause_map_pLit] at hq'
+    simp only [List.mem_singleton] at hq'
+    exact absurd hq' hne
+  intro view ps _hWF hrun q hq
+  cases s with
+  | interval lo hi =>
+      unfold setInPropWith at hrun
+      dsimp only at hrun
+      split at hrun
+      · cases hrun
+      · split at hrun
+        · cases hrun
+        · split at hrun
+          · cases hrun
+          · cases hrun
+          · cases hrun
+            simp only [List.mem_singleton] at hq
+            subst hq
+            exact unitOk view rfl ‹_›
+        · split at hrun
+          · cases hrun
+          · cases hrun
+            simp only [List.mem_singleton] at hq
+            subst hq
+            exact unitOk view rfl ‹_›
+          · cases hrun
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+            rcases hq with rfl | rfl
+            · exact unitOk view rfl ‹_›
+            · exact unitOk view rfl ‹_›
+  | enumeration xs =>
+      unfold setInPropWith at hrun
+      dsimp only at hrun
+      split at hrun
+      · split at hrun
+        · cases hrun
+        · cases hrun
+          simp only [List.mem_singleton] at hq
+          subst hq
+          exact unitOk view rfl ‹_›
+        · split at hrun
+          · cases hrun
+          · cases hrun
+            simp only [List.mem_singleton] at hq
+            subst hq
+            exact unitOk view rfl ‹_›
+          · split at hrun
+            · split at hrun
+              · split at hrun
+                · cases hrun
+                · split at hrun
+                  · cases hrun
+                  · cases hrun
+                    simp only [List.mem_singleton] at hq
+                    subst hq
+                    exact unitOk view rfl ‹_›
+                  · cases hrun
+              · cases hrun
+            · cases hrun
+      · split at hrun <;> cases hrun
 
 end LeanFzn.Engine

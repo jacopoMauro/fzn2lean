@@ -237,6 +237,15 @@ def run : IO UInt32 := do
   checkSparse "sparse three" [-5, 3, 999999]
   checkFits "fit" fitDomains fitAssignments
   checkFits "empty-fit" emptyFitDomains emptyFitAssignments
+  -- M1 regressions: boundsHoles emptiness and multi-word bitset enumeration.
+  check "M1 boundsHoles all-holes singleton"
+    (DomC.isEmpty (.boundsHoles 2 2 #[2]) == true)
+  check "M1 boundsHoles all-holes range"
+    (DomC.isEmpty (.boundsHoles 1 3 #[1, 2, 3]) == true)
+  check "M1 boundsHoles partial holes"
+    (DomC.isEmpty (.boundsHoles 1 3 #[1, 3]) == false)
+  check "M1 multi-word bitset toValueList"
+    (DomC.toValueList (.bitset 10 #[0, 1]) == [.int 74])
   IO.println "DomTest: OK"
   return 0
 

@@ -144,7 +144,7 @@ def eqReifPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
   let htrue := eqReif_true_sem p i j r hmem
   let hfalse := eqReif_false_sem p i j r hmem
   { vars := (dcSlotsFull (DomConstraint.eqReifSlot i j r)).toArray
-    events := #[(i, .bounds), (j, .bounds), (r, .fix), (i, .fix), (j, .fix)]
+    events := #[(i, .bounds), (j, .bounds), (r, .fix)]
     run := fun view =>
       let di := view.doms.getD i DomC.empty
       let dj := view.doms.getD j DomC.empty
@@ -237,7 +237,7 @@ def neReifPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
   let htrue := neReif_true_sem p i j r hmem
   let hfalse := neReif_false_sem p i j r hmem
   { vars := (dcSlotsFull (DomConstraint.neReifSlot i j r)).toArray
-    events := #[(i, .bounds), (j, .bounds), (r, .fix), (i, .fix), (j, .fix)]
+    events := #[(i, .bounds), (j, .bounds), (r, .fix)]
     run := fun view =>
       let di := view.doms.getD i DomC.empty
       let dj := view.doms.getD j DomC.empty

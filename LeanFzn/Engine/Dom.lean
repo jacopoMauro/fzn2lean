@@ -40,11 +40,21 @@ def u64maskLe (k : Nat) : UInt64 :=
 /-- The canonical empty domain. -/
 def DomC.empty : DomC := .bounds 1 0
 
+/-- Whether every integer in `[v, hi]` is covered by consecutive entries of
+    `holes` starting at index `k`.  O(1) when `lo` is not a hole. -/
+def boundsHolesCovered (hi : Int) (holes : Array Int) (v : Int) (k : Nat) : Bool :=
+  if hk : k < holes.size then
+    match holes[k]? with
+    | some h => if h == v then boundsHolesCovered hi holes (v + 1) (k + 1) else false
+    | none => false
+  else decide (hi < v)
+termination_by holes.size - k
+
 def DomC.isEmpty : DomC → Bool
   | .bool bits => bits &&& 3 == 0
   | .bounds lo hi => decide (hi < lo)
   | .bitset _ words => words.all (fun w => w == 0)
-  | .boundsHoles lo hi _ => decide (hi < lo)
+  | .boundsHoles lo hi holes => decide (hi < lo) || boundsHolesCovered hi holes lo 0
   | .sparse values => values.isEmpty
 
 /-! ## Membership -/
@@ -945,15 +955,15 @@ def DomC.toValueList : DomC → List Value
   | .bounds lo hi =>
       (List.range (if hi < lo then 0 else (hi - lo + 1).toNat)).map (fun (k : Nat) => Value.int (lo + (k : Int)))
   | .bitset lo words =>
-      let rec wordVals (i : Nat) (w : UInt64) (acc : List Value) : List Value :=
+      let rec wordVals (base : Int) (i : Nat) (w : UInt64) (acc : List Value) : List Value :=
         if i ≥ 64 then acc
-        else if w.toNat.testBit i then wordVals (i + 1) w (.int (lo + (i : Int)) :: acc)
-        else wordVals (i + 1) w acc
+        else if w.toNat.testBit i then wordVals base (i + 1) w (.int (base + (i : Int)) :: acc)
+        else wordVals base (i + 1) w acc
       termination_by 64 - i
       let rec goWords (i : Nat) (acc : List Value) : List Value :=
         if h : i < words.size then
           match words[i]? with
-          | some w => goWords (i + 1) (wordVals 0 w acc)
+          | some w => goWords (i + 1) (wordVals (lo + ((i * 64 : Nat) : Int)) 0 w acc)
           | none => acc
         else acc
       termination_by words.size - i

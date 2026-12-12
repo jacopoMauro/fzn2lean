@@ -67,15 +67,6 @@ namespace LeanFzn.Compiler
 open LeanFzn.Solver.Propagation.DomainFiltering
 open LeanFzn LeanFzn.Semantics LeanFzn.Semantics.Evaluation
 
-/-! The predicate-declaration gate compares parameter-type lists for
-    equality; the syntax types do not derive `DecidableEq` globally (to
-    keep the parser's dependency surface small), so the instances are
-    derived here, where the gate lives. -/
-deriving instance DecidableEq for LeanFzn.BasicVarType
-deriving instance DecidableEq for LeanFzn.BasicPredParamType
-deriving instance DecidableEq for LeanFzn.PredIndexSet
-deriving instance DecidableEq for LeanFzn.PredParamType
-
 /-- A parameter array's definition: its literals as expressions. -/
 def parArrayDef : ParDeclItem → Option (Ident × List BasicExpr)
   | .array _ _ n lits => some (n, lits.map BasicExpr.lit)
@@ -371,6 +362,36 @@ def fullStore (defs : List (Ident × List BasicExpr)) (s : Store) : Store :=
     | some v => some v
     | none => s x
 
+/-- Hash-map index of array definitions (first entry wins, matching `lookupIdent`). -/
+def arrayDefsMap (defs : List (Ident × List BasicExpr)) :
+    Std.HashMap String (List BasicExpr) :=
+  defs.foldr (fun kv acc => acc.insert kv.1.name kv.2) {}
+
+private theorem arrayDefsMap_getElem? (defs : List (Ident × List BasicExpr)) (x : Ident) :
+    (arrayDefsMap defs)[x.name]? = lookupIdent x defs := by
+  induction defs with
+  | nil => simp [arrayDefsMap, lookupIdent]
+  | cons kv rest ih =>
+      simp only [arrayDefsMap, List.foldr_cons, lookupIdent] at ih ⊢
+      rw [Std.HashMap.getElem?_insert]
+      by_cases heq : kv.1.name = x.name
+      · simp [heq]
+      · have hxy : x.name ≠ kv.1.name := fun h' => heq h'.symm
+        simp [heq, hxy, ih]
+
+/-- Fast compiled twin of `fullStore`: builds the array-definition hash map
+    once per store instead of linearly scanning `defs` on every variable lookup. -/
+def fullStoreFast (defs : List (Ident × List BasicExpr)) (s : Store) : Store :=
+  let mp := arrayDefsMap defs
+  fun x =>
+    match (mp[x.name]?).bind (fun es => (es.mapM (BasicExpr.eval s)).map Value.array) with
+    | some v => some v
+    | none => s x
+
+@[csimp] theorem fullStore_eq_fast : @fullStore = @fullStoreFast := by
+  funext defs s x
+  simp only [fullStore, fullStoreFast, arrayValue, arrayDefsMap_getElem?]
+
 /-- Find an already-seen table with exactly the given elements.  The
     hash only narrows the candidates; the `==` test is what guarantees
     the returned list equals `xs` (see `findShared_eq`). -/
@@ -460,7 +481,9 @@ def relabel (m : Model) (se : SetExpansion)
   let p' := shareArrays p
   { p' with
     source := m
-    toStore := fun a => fullStore (arrayDefs m) (setStore se' (p'.toStore a)) }
+    toStore := fun a =>
+      let defs := arrayDefs m
+      fullStore defs (setStore se' (p'.toStore a)) }
 
 /-- Compile a model with parameter arrays, variable-array aliases, constant-set
     membership and scalar set variables: expand the declared set variables

@@ -279,7 +279,7 @@ proof of the singleton clause. -/
 def upperBoundPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (i : Nat) (k : Int) (hent : Entailed p [posLe i k]) : PropV2 p T :=
   { vars := #[i]
-    events := #[(i, .bounds), (i, .fix)]
+    events := #[(i, .bounds)]
     run := fun view =>
       let d := view.doms.getD i DomC.empty
       match domBounds d with
@@ -383,7 +383,7 @@ is below `k`. -/
 def lowerBoundPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (i : Nat) (k : Int) (hent : Entailed p [negLe i k]) : PropV2 p T :=
   { vars := #[i]
-    events := #[(i, .bounds), (i, .fix)]
+    events := #[(i, .bounds)]
     run := fun view =>
       let d := view.doms.getD i DomC.empty
       match domBounds d with

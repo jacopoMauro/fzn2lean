@@ -248,4 +248,43 @@ theorem fullInterp_all_different_iff (xs : List Int) :
     subst ys
     exact hy
 
+private theorem valueInts_intVals (xs : List Int) :
+    valueInts (intVals xs) = some xs := by
+  induction xs with
+  | nil => rfl
+  | cons a rest ih => simp [intVals, valueInts, ih]
+
+private theorem oneIntArr_intVals (xs : List Int) :
+    AllDiffCounting.oneIntArr [.array (intVals xs)] = some xs := by
+  simp [AllDiffCounting.oneIntArr, valueInts_intVals]
+
+/-- `fzn_all_different_int` on an integer array. -/
+theorem fullInterp_fzn_all_different_int_iff (xs : List Int) :
+    fullInterp (Ident.mk "fzn_all_different_int") [.array (intVals xs)] ↔
+      UpstreamHolds "fzn_all_different_int" (toVals [.array (intVals xs)]) := by
+  have hg : ("fzn_all_different_int" : String) ∈ globalsNames := by decide
+  have ha : ("fzn_all_different_int" : String) ∈ allDiffNames := by decide
+  have hall : fullInterp (Ident.mk "fzn_all_different_int") [.array (intVals xs)] =
+      AllDiffCounting.allDiffInterp (Ident.mk "fzn_all_different_int") [.array (intVals xs)] := by
+    simp [fullInterp, hg, globalsInterp, ha]
+  rw [hall]
+  simp only [AllDiffCounting.allDiffInterp, oneIntArr_intVals]
+  change (∀ v : Int, intCount xs v ≤ 1) ↔
+    ∃ ys, IsInts (toVals (intVals xs)) ys ∧ AllDifferent ys
+  have hto : ∀ l : List Int, AllDiffCounting.toVals l = intVals l := by
+    intro l
+    induction l with
+    | nil => rfl
+    | cons a rest ih =>
+        change Value.int a :: AllDiffCounting.toVals rest = Value.int a :: intVals rest
+        rw [ih]
+  rw [← AllDiffCounting.intPairwiseDistinctB_iff, hto xs,
+    distinct_intVals, ← allDifferent_iff_nodup]
+  constructor
+  · intro h; exact ⟨xs, isInts_toVals xs, h⟩
+  · rintro ⟨ys, hys, hy⟩
+    have he : ys = xs := (intVals_inj (isInts_toVals_iff.mp hys)).symm
+    subst ys
+    exact hy
+
 end LeanFzn.Specification.UpstreamLink

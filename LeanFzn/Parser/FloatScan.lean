@@ -69,22 +69,21 @@ private def skipComment (cs : List Char) (line col : Nat) :
   | '\n' :: rest => (line + 1, 1, rest)
   | _ :: rest => skipComment rest line (col + 1)
 
-/-- Skip a string literal to just past its closing unescaped quote, or to EOF
-    when it is unterminated (the parse has already failed in that case). -/
+/-- Skip a string literal to just past its closing unescaped quote, stopping
+    at a raw newline or EOF (FlatZinc string literals cannot span raw newlines). -/
 private def skipString (cs : List Char) (line col : Nat) :
     Nat × Nat × List Char :=
   match cs with
   | [] => (line, col, [])
   | '"' :: rest => (line, col + 1, rest)
+  | '\n' :: rest => (line + 1, 1, rest)
   | '\\' :: rest =>
       match rest with
       | [] => (line, col + 1, [])
-      | c :: rest' =>
-          if c = '\n' then skipString rest' (line + 1) 1
-          else skipString rest' line (col + 2)
-  | c :: rest =>
-      if c = '\n' then skipString rest (line + 1) 1
-      else skipString rest line (col + 1)
+      | '\n' :: rest' => (line + 1, 1, rest')
+      | _ :: rest' => skipString rest' line (col + 2)
+  | _ :: rest =>
+      skipString rest line (col + 1)
 
 /-- The exponent suffix `[eE][-+]?[0-9]+`, if present. -/
 private def takeExponent : List Char → Option (List Char × List Char)
@@ -103,6 +102,24 @@ private def takeExponent : List Char → Option (List Char × List Char)
         none
   | [] => none
 
+/-- Whether the remaining input after a candidate float literal is a valid
+    token boundary (not immediately followed by an identifier character or a
+    lone `.`, while allowing the range operator `..` as in `0.0..10.0`). -/
+private def validFloatEnd : List Char → Bool
+  | [] => true
+  | '.' :: '.' :: _ => true
+  | '.' :: _ => false
+  | c :: _ => !isIdentChar c
+
+/-- Whether the next non-whitespace character in `cs` is `'('` (a predicate
+    call or declaration, distinguishing `float_eq(...)` from a variable named
+    `float_x`). -/
+private def followedByLParen : List Char → Bool
+  | [] => false
+  | c :: rest =>
+      if c = ' ' || c = '\t' || c = '\r' || c = '\n' then followedByLParen rest
+      else c = '('
+
 /-- Scan a number starting at a decimal digit.  Returns whether it is a float
     literal, its exact spelling when it is one, the remaining input, and the
     number of characters consumed either way. -/
@@ -117,17 +134,26 @@ private def scanNumber (sign : Bool) (cs : List Char) :
         let (frac, rest'') := takeRun isDigit (d :: rest')
         match takeExponent rest'' with
         | some (e, rest''') =>
-            (true, String.ofList (spelled ++ ['.'] ++ frac ++ e), rest''',
-             base + 1 + frac.length + e.length)
+            if validFloatEnd rest''' then
+              (true, String.ofList (spelled ++ ['.'] ++ frac ++ e), rest''',
+               base + 1 + frac.length + e.length)
+            else
+              (false, "", rest''', base + 1 + frac.length + e.length)
         | none =>
-            (true, String.ofList (spelled ++ ['.'] ++ frac), rest'',
-             base + 1 + frac.length)
+            if validFloatEnd rest'' then
+              (true, String.ofList (spelled ++ ['.'] ++ frac), rest'',
+               base + 1 + frac.length)
+            else
+              (false, "", rest'', base + 1 + frac.length)
       else
         (false, "", rest, base)
   | _ =>
       match takeExponent rest with
       | some (e, rest'') =>
-          (true, String.ofList (spelled ++ e), rest'', base + e.length)
+          if validFloatEnd rest'' then
+            (true, String.ofList (spelled ++ e), rest'', base + e.length)
+          else
+            (false, "", rest'', base + e.length)
       | none => (false, "", rest, base)
 
 /-- Fuel-bounded scan of the source.  Every iteration consumes at least one
@@ -151,8 +177,10 @@ private def scan (fuel : Nat) (cs : List Char) (line col : Nat) :
             let (wordRest, rest') := takeRun isIdentChar rest
             let word := String.ofList (c :: wordRest)
             let (l, co) := advance line col (c :: wordRest)
-            if word = "float" || word = "int2float" ||
-                word.startsWith "float_" || word.startsWith "array_float_" then
+            let isFloatBuiltin :=
+              word = "int2float" || word.startsWith "float_" ||
+              word.startsWith "array_float_" || word.startsWith "array_var_float_"
+            if word = "float" || (isFloatBuiltin && followedByLParen rest') then
               some ⟨line, col, word⟩
             else
               scan fuel rest' l co

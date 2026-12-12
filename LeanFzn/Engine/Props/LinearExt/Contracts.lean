@@ -787,7 +787,7 @@ def linEqReifPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
   let slots := is.toArray
   let hslots := slotsIntB p is
   { vars := (dcSlotsFull dc).toArray
-    events := slots.flatMap (fun s => #[(s, .bounds), (s, .fix)]) ++ #[(r, .fix)]
+    events := slots.map (fun s => (s, .bounds)) ++ #[(r, .fix)]
     run := fun view =>
       if hsize : cs.size = slots.size then
         match hbds : linExtractBounds view.doms slots with
@@ -1171,7 +1171,7 @@ def linNeReifPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
   let slots := is.toArray
   let hslots := slotsIntB p is
   { vars := (dcSlotsFull dc).toArray
-    events := slots.flatMap (fun s => #[(s, .bounds), (s, .fix)]) ++ #[(r, .fix)]
+    events := slots.map (fun s => (s, .bounds)) ++ #[(r, .fix)]
     run := fun view =>
       if hsize : cs.size = slots.size then
         match hbds : linExtractBounds view.doms slots with

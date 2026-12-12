@@ -438,14 +438,21 @@ def UpstreamHolds (n : String) (args : List Val) : Prop :=
       ∃ xs ys, IsBools a xs ∧ IsBools b ys ∧ BoolClause xs ys
   | "array_bool_and", [.array a, .bool b] =>
       ∃ xs, IsBools a xs ∧ ArrayBoolAnd xs b
+  | "array_bool_xor", [.array a] =>
+      ∃ xs, IsBools a xs ∧ ArrayBoolXor xs
   | "array_var_bool_element", [.int i, .array a, .bool y] =>
       ∃ xs, IsBools a xs ∧ ArrayBoolElementAt i xs y
   | "all_different", [.array a] =>
+      ∃ xs, IsInts a xs ∧ AllDifferent xs
+  | "fzn_all_different_int", [.array a] =>
       ∃ xs, IsInts a xs ∧ AllDifferent xs
   | "int_eq_reif", [.int x, .int y, .bool b] => IntEqReif x y b
   | "int_ne_reif", [.int x, .int y, .bool b] => IntNeReif x y b
   | "int_le_reif", [.int x, .int y, .bool b] => IntLeReif x y b
   | "int_lt_reif", [.int x, .int y, .bool b] => IntLtReif x y b
+  | "bool_eq_reif", [.bool x, .bool y, .bool b] => BoolEqReif x y b
+  | "bool_le_reif", [.bool x, .bool y, .bool b] => BoolLeReif x y b
+  | "bool_lt_reif", [.bool x, .bool y, .bool b] => BoolLtReif x y b
   | "int_lin_eq_reif", [.array a, .array x, .int y, .bool b] =>
       ∃ as_ xs, IsInts a as_ ∧ IsInts x xs ∧ IntLinEqReif as_ xs y b
   | "int_lin_le_reif", [.array a, .array x, .int y, .bool b] =>
@@ -469,7 +476,9 @@ def upstreamNames : List String :=
    "array_bool_and", "array_var_bool_element", "int_eq_reif", "int_ne_reif",
    "int_le_reif", "int_lt_reif", "int_lin_eq_reif", "int_lin_le_reif",
    "int_lin_ne_reif", "bool_clause_reif", "all_different", "set_in",
-   "set_in_reif"]
+   "set_in_reif",
+   "array_bool_xor", "bool_eq_reif", "bool_le_reif", "bool_lt_reif",
+   "fzn_all_different_int"]
 
 
 

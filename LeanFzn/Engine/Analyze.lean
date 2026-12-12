@@ -3324,7 +3324,7 @@ decision levels among its items.  The learned clause is built from exactly
 these items, so this is the LBD of the learned clause.  The number is pure
 policy metadata; no soundness argument reads it. -/
 def lbdOfItems (items : Array CItem) : Nat :=
-  (items.toList.map (fun it => it.level)).eraseDups.length
+  (items.foldl (fun (acc : Std.HashSet Nat) it => acc.insert it.level) {}).size
 
 /-- The result of one conflict analysis.  `learned` and `asserting` carry
 placeholder indices; the search re-interns them through the live table

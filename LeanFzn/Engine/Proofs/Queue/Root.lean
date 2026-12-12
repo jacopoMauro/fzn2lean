@@ -483,8 +483,7 @@ theorem pushPropStep_rootInv {p : CompiledProblem DomConstraint} {T : LitTable}
   unfold pushPropStep
   dsimp only
   simp only [hf, Bool.false_eq_true, if_false]
-  exact reasonsPush_rootInv
-    (canonClause_rootInv (canonLit_rootInv h pe.1) pe.2) _
+  exact reasonsPush_rootInv (canonLit_rootInv h pe.1) _
 
 /-- `pushPropPrunes` only grows the intern table and the reason store, so it
 preserves `RootInv`. -/

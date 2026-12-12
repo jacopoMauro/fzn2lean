@@ -47,6 +47,28 @@
   },
   {
    "kind": "csimp",
+   "ref": "LeanFzn.Compiler.fixedModel",
+   "impl": "LeanFzn.Compiler.fixedModelFast",
+   "file": "LeanFzn/Compiler/Fixed.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Compiler.fixedModel_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Compiler.fullStore",
+   "impl": "LeanFzn.Compiler.fullStoreFast",
+   "file": "LeanFzn/Compiler/Normalize.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Compiler.fullStore_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
    "ref": "LeanFzn.Compiler.shapeExpandModelWith",
    "impl": "LeanFzn.Compiler.shapeExpandModelWithFast",
    "file": "LeanFzn/Compiler/SetShape.lean",
@@ -367,7 +389,7 @@
   {
    "kind": "impl_by",
    "ref": "LeanFzn.Checker.completedBoxPrepared",
-   "impl": "LeanFzn.Checker.completedBoxPreparedI",
+   "impl": "LeanFzn.Checker.Internal.completedBoxPreparedI",
    "file": "LeanFzn/Checker/Runtime/Check.lean",
    "guarded": false,
    "guards": [],

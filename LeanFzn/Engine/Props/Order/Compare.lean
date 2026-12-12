@@ -86,7 +86,7 @@ def lePropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (i j : Nat) (hmem : DomConstraint.leSlot i j ∈ p.constraints) : PropV2 p T :=
   let hsem := leSlot_sem hmem
   { vars := (dcSlotsFull (DomConstraint.leSlot i j)).toArray
-    events := #[(i, .bounds), (j, .bounds), (i, .fix), (j, .fix)]
+    events := #[(i, .bounds), (j, .bounds)]
     run := fun view =>
       let di := view.doms.getD i DomC.empty
       let dj := view.doms.getD j DomC.empty
@@ -357,7 +357,7 @@ def ltPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (i j : Nat) (hmem : DomConstraint.ltSlot i j ∈ p.constraints) : PropV2 p T :=
   let hsem := ltSlot_sem hmem
   { vars := (dcSlotsFull (DomConstraint.ltSlot i j)).toArray
-    events := #[(i, .bounds), (j, .bounds), (i, .fix), (j, .fix)]
+    events := #[(i, .bounds), (j, .bounds)]
     run := fun view =>
       let di := view.doms.getD i DomC.empty
       let dj := view.doms.getD j DomC.empty
@@ -865,7 +865,7 @@ def eqPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (hmem : DomConstraint.eqSlot i j ∈ p.constraints) : PropV2 p T :=
   let hsem := eqSlot_sem p init i j hinit hmem
   { vars := (dcSlotsFull (DomConstraint.eqSlot i j)).toArray
-    events := #[(i, .bounds), (j, .bounds), (i, .fix), (j, .fix)]
+    events := #[(i, .bounds), (j, .bounds)]
     run := fun view =>
       let di := view.doms.getD i DomC.empty
       let dj := view.doms.getD j DomC.empty

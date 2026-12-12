@@ -3609,9 +3609,9 @@ theorem compileModelExternal_admitted {m : Model}
     | ok p0 =>
         rw [hcm] at h
         have h0 := compileModelFull_admitted hcm
-        show Admission.Admitted m
-        intro c hc
-        exact h0 c hc
+        refine ⟨fun p hp => Or.inr ?_, fun c hc => h0.2 c hc⟩
+        have hpeq := (externalPredicatesB_iff.mp hgate) p hp
+        simp [hpeq]
   · cases h
 
 /-- A successful external compile implies that the original model's

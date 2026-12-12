@@ -443,8 +443,8 @@ theorem linNePropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : Int)
         dsimp only
         rw [dif_pos hsize]
         split
+        · split <;> rfl
         · rfl
-        · rw [dif_neg hg]
       rw [hfix] at hrun
       cases hrun
     exact linNePropWith_prune_lit_none p T coeffs is b view hmem hsize hWF'

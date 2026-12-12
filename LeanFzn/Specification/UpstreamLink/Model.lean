@@ -656,12 +656,17 @@ private theorem forall2_inv4 {α β : Type} {R : α → β → Prop} {p0 p1 p2 p
   · exact ⟨v0, v1, v2, v3, rfl, h.1, h.2.1, h.2.2.1, h.2.2.2.1⟩
   · cases h.2.2.2.2
 
-private theorem globalsSig_empty_of_upstream :
-    upstreamNames.all (fun n => (globalsSig (Ident.mk n)).isEmpty) = true := rfl
+private theorem globalsSig_empty_of_upstream_std :
+    (upstreamNames.filter (· != "fzn_all_different_int")).all
+      (fun n => (globalsSig (Ident.mk n)).isEmpty) = true := rfl
 
-private theorem fullSig_eq_stdSig_of_upstream {n : String} (hn : n ∈ upstreamNames) :
+private theorem fullSig_eq_stdSig_of_upstream {n : String} (hn : n ∈ upstreamNames)
+    (hne : n ≠ "fzn_all_different_int") :
     fullSig (Ident.mk n) = stdSig (Ident.mk n) := by
-  have hall := List.all_eq_true.mp globalsSig_empty_of_upstream n hn
+  have hmem : n ∈ upstreamNames.filter (· != "fzn_all_different_int") := by
+    rw [List.mem_filter]
+    exact ⟨hn, by simp [hne]⟩
+  have hall := List.all_eq_true.mp globalsSig_empty_of_upstream_std n hmem
   have hnil : globalsSig (Ident.mk n) = [] := by
     cases h : globalsSig (Ident.mk n) with
     | nil => rfl
@@ -673,12 +678,22 @@ private theorem fullInterp_upstream_iff_of_hasParamType
     {params : List PredParamType} (hpar : params ∈ fullSig (Ident.mk n))
     {vs : List Value} (ht : Forall2 valueHasParamType params vs) :
     fullInterp (Ident.mk n) vs ↔ UpstreamHolds n (toVals vs) := by
-  rw [fullSig_eq_stdSig_of_upstream hn] at hpar
+  by_cases hfzn : n = "fzn_all_different_int"
+  · subst hfzn
+    have hsig : fullSig (Ident.mk "fzn_all_different_int") =
+        [[.array .int (.var (.par .int))]] := rfl
+    rw [hsig, List.mem_singleton] at hpar
+    subst hpar
+    obtain ⟨v0, rfl, ht0⟩ := forall2_inv1 ht
+    obtain ⟨xs, rfl, _, hx⟩ := ht0
+    obtain ⟨is, rfl⟩ := intVals_of_forall_hasBaseType hx
+    exact fullInterp_fzn_all_different_int_iff is
+  rw [fullSig_eq_stdSig_of_upstream hn hfzn] at hpar
   simp only [upstreamNames, List.mem_cons, List.not_mem_nil, or_false] at hn
   rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
       rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
       rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-      rfl | rfl | rfl | rfl | rfl
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact fullInterp_int_eq_iff vs
   · exact fullInterp_int_ne_iff vs
   · exact fullInterp_int_le_iff vs
@@ -817,6 +832,11 @@ private theorem fullInterp_upstream_iff_of_hasParamType
     obtain ⟨s, rfl⟩ := hasSetBase_val ht1
     obtain ⟨b, rfl⟩ := hasBoolBase_val ht2
     exact fullInterp_set_in_reif_iff x s b
+  · exact fullInterp_array_bool_xor_iff vs
+  · exact fullInterp_bool_eq_reif_iff vs
+  · exact fullInterp_bool_le_reif_iff vs
+  · exact fullInterp_bool_lt_reif_iff vs
+  · exact absurd rfl hfzn
 
 /-- `ConstraintLinks` holds unconditionally for every well-formed model in
     the `upstreamNames` fragment. -/

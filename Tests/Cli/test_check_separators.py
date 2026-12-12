@@ -80,6 +80,14 @@ class CheckSeparators(unittest.TestCase):
         self.assertAccepted(
             self.check(MODEL, 'x = 1;\n----------\n=====UNKNOWN=====\n'))
 
+    def test_contradictory_trailing_status_after_separator_is_rejected(self):
+        for marker in ['=====ERROR=====', '=====UNSATISFIABLE=====']:
+            with self.subTest(marker=marker):
+                result = self.check(MODEL, f'x = 1;\n----------\n{marker}\n')
+                self.assertEqual(result.returncode, 4,
+                                 result.stdout + result.stderr)
+                self.assertIn('malformed solution', result.stderr)
+
     def test_status_inside_a_candidate_is_rejected(self):
         result = self.check(MODEL, 'x = 1;\n=====UNKNOWN=====\n----------\n')
         self.assertEqual(result.returncode, 4, result.stdout + result.stderr)

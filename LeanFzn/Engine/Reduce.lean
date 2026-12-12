@@ -585,23 +585,24 @@ def ClauseDB.reduceDoomed (thr : Nat) (sc : StoredClause p T) : Bool :=
 
 /-- Certified reduction: keep short and low-LBD clauses; among the remaining
 live clauses, retire the top LBD buckets until at least half are covered.
-With fewer than 100 candidates the database is returned unchanged. -/
+With fewer than 100 candidates the database is returned unchanged (clearing
+`used` flags).  `retireWhere` already compacts watches, so no second
+`compactWatches` pass is needed. -/
 def ClauseDB.reduce (db : ClauseDB p T) : ClauseDB p T :=
   let hist := db.reduceHistogram
   let total := reduceCandidateCount hist
-  if total < 100 then db.clearUsed.compactWatches
+  if total < 100 then db.clearUsed
   else
     let thr := reduceThresholdOf total hist
-    ((db.retireWhere (fun _ sc => ClauseDB.reduceDoomed thr sc)).clearUsed).compactWatches
+    (db.retireWhere (fun _ sc => ClauseDB.reduceDoomed thr sc)).clearUsed
 
 theorem ClauseDB.reduce_clauses_size (db : ClauseDB p T) :
     db.reduce.clauses.size = db.clauses.size := by
   unfold ClauseDB.reduce
   dsimp only
   split
-  · rw [ClauseDB.compactWatches_clauses]
-    exact ClauseDB.clearUsed_clauses_size db
-  · rw [ClauseDB.compactWatches_clauses, ClauseDB.clearUsed_clauses_size]
+  · exact ClauseDB.clearUsed_clauses_size db
+  · rw [ClauseDB.clearUsed_clauses_size]
     exact ClauseDB.retireWhere_clauses_size db _
 
 /-- Reduction preserves the structural database invariant. -/
@@ -609,13 +610,13 @@ theorem ClauseDB.reduce_inv (db : ClauseDB p T) (h : db.Inv) : db.reduce.Inv := 
   unfold ClauseDB.reduce
   dsimp only
   split
-  · exact ClauseDB.compactWatches_inv (db.clearUsed) (ClauseDB.clearUsed_inv db h)
+  · exact ClauseDB.clearUsed_inv db h
   · have hdb : (db.retireWhere (fun _ sc =>
         ClauseDB.reduceDoomed
           (reduceThresholdOf (reduceCandidateCount db.reduceHistogram)
             db.reduceHistogram) sc)).Inv :=
       ClauseDB.retireWhere_inv db _ h
-    exact ClauseDB.compactWatches_inv _ (ClauseDB.clearUsed_inv _ hdb)
+    exact ClauseDB.clearUsed_inv _ hdb
 
 /-- Reduction never increases the live-clause count. -/
 theorem ClauseDB.reduce_live_le (db : ClauseDB p T) (h : db.Inv) :

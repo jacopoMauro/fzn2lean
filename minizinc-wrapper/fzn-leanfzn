@@ -507,7 +507,11 @@ def main():
                     kill_now = True
         if kill_now:
             try:
-                proc.kill()
+                proc.terminate()
+                try:
+                    proc.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
             except OSError:
                 pass
 

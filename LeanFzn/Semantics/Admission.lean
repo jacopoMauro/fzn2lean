@@ -9,6 +9,16 @@ import LeanFzn.Semantics.Globals
 namespace LeanFzn.Semantics.Admission
 open LeanFzn LeanFzn.Semantics.Globals
 
+/-! The predicate-declaration gate compares parameter-type lists for
+    equality; the syntax types do not derive `DecidableEq` globally (to
+    keep the parser's dependency surface small), so the instances are
+    derived here, where both admission and the compiler's external gate
+    live. -/
+deriving instance DecidableEq for LeanFzn.BasicVarType
+deriving instance DecidableEq for LeanFzn.BasicPredParamType
+deriving instance DecidableEq for LeanFzn.PredIndexSet
+deriving instance DecidableEq for LeanFzn.PredParamType
+
 /-- Parameter-only evaluation never invents a value for a decision variable. -/
 def parameterStore (m : Model) : Store := fun x =>
   lookupIdent x (m.parameters.map (fun d => (d.name, d.value)))
@@ -140,7 +150,13 @@ Other names retain the existing well-formedness and name-support obligations. -/
 def ConstraintAdmitted (m : Model) (c : ConstraintItem) : Prop :=
   match c.name.name with
   | "fzn_geost" | "fzn_geost_bb" | "fzn_geost_smallest_bb" |
-    "fzn_mdd_nondet" | "fzn_cost_mdd" => False
+    "fzn_mdd_nondet" | "fzn_cost_mdd" |
+    "fzn_diffn_k" | "fzn_diffn_nonstrict_k" |
+    "fzn_lex2" | "fzn_strict_lex2" |
+    "fzn_lex_chain_less_int" | "fzn_lex_chain_lesseq_int" |
+    "fzn_lex_chain_lesseq_orbitope" |
+    "fzn_lex_chain_greater_int" | "fzn_lex_chain_greatereq_int" |
+    "fzn_lex_chain_greatereq_orbitope" => False
   | "fzn_bin_packing" =>
       match c.args with
       | [cap, bin, weight] =>
@@ -187,9 +203,23 @@ instance (m : Model) (c : ConstraintItem) : Decidable (ConstraintAdmitted m c) :
   unfold ConstraintAdmitted
   split <;> (repeat first | infer_instance | split)
 
-/-- Every restricted call meets the published admission contract. Array lower
-indices are 1 by construction of Syntax.IndexSet; WellFormed checks lengths. -/
-def Admitted (m : Model) : Prop := ∀ c ∈ m.constraints, ConstraintAdmitted m c
+/-- A model predicate declaration may not shadow a known built-in or global
+    predicate with a different parameter signature.  Unused declarations of
+    unknown names remain admissible (any call to an unknown name is caught by
+    `firstUnsupported`). -/
+def PredicateAdmitted (p : PredicateItem) : Prop :=
+  fullSig p.name = [] ∨ p.params.map (·.type) ∈ fullSig p.name
+
+instance (p : PredicateItem) : Decidable (PredicateAdmitted p) := by
+  unfold PredicateAdmitted
+  infer_instance
+
+/-- Every predicate declaration and restricted call meets the published
+    admission contract. Array lower indices are 1 by construction of
+    `Syntax.IndexSet`; `WellFormed` checks lengths. -/
+def Admitted (m : Model) : Prop :=
+  (∀ p ∈ m.predicates, PredicateAdmitted p) ∧
+  (∀ c ∈ m.constraints, ConstraintAdmitted m c)
 
 instance (m : Model) : Decidable (Admitted m) := by
   unfold Admitted
@@ -200,16 +230,39 @@ def admittedB (m : Model) : Bool := decide (Admitted m)
 theorem admittedB_iff (m : Model) : admittedB m = true ↔ Admitted m :=
   decide_eq_true_iff
 
-/-- First failing call, with an unsupported result distinct from falsity. -/
+/-- First failing predicate declaration or call, with an unsupported result
+    distinct from falsity. -/
 def firstFailure (m : Model) : Option String :=
-  (m.constraints.find? (fun c => !decide (ConstraintAdmitted m c))).map
-    (fun c => c.name.name ++ ": outside the admitted FlatZinc fragment")
+  match (m.predicates.find? (fun p => !decide (PredicateAdmitted p))).map
+      (fun p => p.name.name ++ ": predicate declaration shadows built-in with incompatible signature") with
+  | some msg => some msg
+  | none =>
+      (m.constraints.find? (fun c => !decide (ConstraintAdmitted m c))).map
+        (fun c => c.name.name ++ ": outside the admitted FlatZinc fragment")
 
 theorem firstFailure_none_iff (m : Model) : firstFailure m = none ↔ Admitted m := by
-  simp [firstFailure, Admitted, List.find?_eq_none]
+  unfold firstFailure Admitted
+  cases hp : m.predicates.find? (fun p => !decide (PredicateAdmitted p)) with
+  | some p =>
+      simp only [Option.map_some, reduceCtorEq, false_iff, not_and]
+      intro hall _
+      have hmem := List.mem_of_find?_eq_some hp
+      have hsat := List.find?_some hp
+      simp [hall p hmem] at hsat
+  | none =>
+      simp only [Option.map_none]
+      have hp' : ∀ p ∈ m.predicates, PredicateAdmitted p := by
+        intro p hmem
+        have h := (List.find?_eq_none.mp hp) p hmem
+        simpa using h
+      simp [List.find?_eq_none]
+      exact fun _ => hp'
+
+theorem admitted_predicate {m : Model} (h : Admitted m) {p : PredicateItem}
+    (hp : p ∈ m.predicates) : PredicateAdmitted p := h.1 p hp
 
 theorem admitted_constraint {m : Model} (h : Admitted m) {c : ConstraintItem}
-    (hc : c ∈ m.constraints) : ConstraintAdmitted m c := h c hc
+    (hc : c ∈ m.constraints) : ConstraintAdmitted m c := h.2 c hc
 
 theorem admitted_cumulative {m : Model} {c : ConstraintItem}
     (h : ConstraintAdmitted m c) (hn : c.name.name = "fzn_cumulative")

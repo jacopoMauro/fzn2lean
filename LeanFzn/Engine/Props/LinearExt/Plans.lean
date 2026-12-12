@@ -866,7 +866,24 @@ theorem linNeOutWith_run_prune (p : CompiledProblem DomConstraint) (T : LitTable
     linPlanOut_run_prune p T _ _ _ h
   exact ⟨hconf, hq⟩
 
-/-- Membership-explicit bounded linear disequality propagator. -/
+/-- Fast O(1)-exit check: returns `false` as soon as two distinct positions
+    in `slots` are unfixed (`size > 1`), since `linNe` can only conflict or
+    prune when at most one variable remains unfixed. -/
+def linNeAtMostOneUnfixed (doms : Array DomC) (slots : Array Nat) : Bool :=
+  let rec go (i : Nat) (unfixed : Nat) : Bool :=
+    if h : i < slots.size then
+      let s := slots[i]
+      let d := doms.getD s DomC.empty
+      let unfixed' := if d.size > 1 then unfixed + 1 else unfixed
+      if unfixed' > 1 then false
+      else go (i + 1) unfixed'
+    else true
+  termination_by slots.size - i
+  go 0 0
+
+/-- Membership-explicit bounded linear disequality propagator.  Subscribes
+    only to `.fix` events and short-circuits before `linExtractBounds` when
+    two or more variables are still unfixed. -/
 def linNePropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int)
     (hmem : DomConstraint.linNe coeffs is b ∈ p.constraints) : PropV2 p T :=
@@ -874,15 +891,17 @@ def linNePropWith (p : CompiledProblem DomConstraint) (T : LitTable)
   let cs := coeffs.toArray
   let slots := is.toArray
   { vars := (dcSlotsFull dc).toArray
-    events := slots.flatMap fun s => #[(s, .bounds), (s, .fix)]
+    events := slots.map fun s => (s, .fix)
     run := fun view =>
       if hsize : cs.size = slots.size then
-        match hbds : linExtractBounds view.doms slots with
-        | none => .fix
-        | some bds =>
-            if _hguard : viewIntKindB view slots = true then
-              linNeOutWith p T coeffs is b view hmem hsize bds hbds
-            else .fix
+        if linNeAtMostOneUnfixed view.doms slots then
+          match hbds : linExtractBounds view.doms slots with
+          | none => .fix
+          | some bds =>
+              if _hguard : viewIntKindB view slots = true then
+                linNeOutWith p T coeffs is b view hmem hsize bds hbds
+              else .fix
+        else .fix
       else
         .fix }
 
@@ -906,10 +925,9 @@ theorem linNePropWith_run_conflict (p : CompiledProblem DomConstraint) (T : LitT
   by_cases hsize' : coeffs.toArray.size = is.toArray.size
   · rw [dif_pos hsize'] at h
     split at h
-    · cases h
-    · rename_i bds hbds
-      by_cases hguard' : viewIntKindB view is.toArray = true
-      · rw [dif_pos hguard'] at h
+    · split at h
+      · cases h
+      · rename_i bds hbds
         obtain ⟨ls, hls, hdec, hent⟩ :=
           linNeOutWith_run_conflict p T coeffs is b view hmem hsize' bds hbds h
         obtain ⟨hall, hdotlo, hlsEq⟩ := linNePlan_conflict_cases hls
@@ -926,13 +944,12 @@ theorem linNePropWith_run_conflict (p : CompiledProblem DomConstraint) (T : LitT
         have htmem : t.s ∈ is.toArray.toList := by
           have := linTerms_slot_mem_is hsize hbds ht
           simpa using this
-        have hkind := viewIntKindB_spec hguard' htmem
+        have hkind := viewIntKindB_spec hguard htmem
         have hwf := hWF.dom_wf htmem
         obtain ⟨hlo, hhi⟩ := linTerms_mem_bounds hsize hbds ht
         have hfix := linNonFixedIndices_nil_spec hall t ht
         simpa [posNe, atomSlot] using DomC.evalLit_posNe_intKind hwf hkind hlo hhi hfix
-      · rw [dif_neg hguard'] at h
-        cases h
+    · cases h
   · rw [dif_neg hsize'] at h
     cases h
 
@@ -963,10 +980,9 @@ theorem linNePropWith_run_prune (p : CompiledProblem DomConstraint) (T : LitTabl
   by_cases hsize' : coeffs.toArray.size = is.toArray.size
   · rw [dif_pos hsize'] at h
     split at h
-    · cases h
-    · rename_i bds hbds
-      by_cases hguard' : viewIntKindB view is.toArray = true
-      · rw [dif_pos hguard'] at h
+    · split at h
+      · cases h
+      · rename_i bds hbds
         obtain ⟨hconf, hqfacts⟩ :=
           linNeOutWith_run_prune p T coeffs is b view hmem hsize' bds hbds h
         refine ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, ?_⟩
@@ -993,13 +1009,12 @@ theorem linNePropWith_run_prune (p : CompiledProblem DomConstraint) (T : LitTabl
         have humem : u.s ∈ is.toArray.toList := by
           have := linTerms_slot_mem_is hsize hbds hu'
           simpa using this
-        have hkind := viewIntKindB_spec hguard' humem
+        have hkind := viewIntKindB_spec hguard humem
         have hwf := hWF.dom_wf humem
         obtain ⟨hlo, hhi⟩ := linTerms_mem_bounds hsize hbds hu'
         have hfix := linNonFixedIndices_singleton_fixed_erase hnf u hu
         simpa [posNe, atomSlot] using DomC.evalLit_posNe_intKind hwf hkind hlo hhi hfix
-      · rw [dif_neg hguard'] at h
-        cases h
+    · cases h
   · rw [dif_neg hsize'] at h
     cases h
 

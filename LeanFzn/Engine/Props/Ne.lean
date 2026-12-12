@@ -257,7 +257,7 @@ def nePropWith (p : CompiledProblem DomConstraint) (T : LitTable)
       DomC.ofDom? (p.domains.getD s Dom.empty) = some (init.getD s DomC.empty))
     (hmem : DomConstraint.neSlot i j ∈ p.constraints) : PropV2 p T :=
   { vars := #[i, j]
-    events := #[(i, .bounds), (j, .bounds), (i, .fix), (j, .fix)]
+    events := #[(i, .bounds), (j, .bounds)]
     run := fun view =>
       let di := view.doms.getD i DomC.empty
       let dj := view.doms.getD j DomC.empty

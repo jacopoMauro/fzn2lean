@@ -166,10 +166,13 @@ def compileModelOptPhased (ps : PhaseCtx) (m : Model) :
     IO (Except String (CompiledProblem DomConstraint × ObjectiveSpec)) := do
   return (← compileModelOptPhasedChecked ps m).val
 
-/-- Erasing gated external declarations leaves admission unchanged. -/
-private theorem admittedB_eraseExternalPredicates (m : Model) :
-    LeanFzn.Semantics.Admission.admittedB (eraseExternalPredicates m) =
-      LeanFzn.Semantics.Admission.admittedB m := rfl
+/-- Erasing gated external declarations preserves admission. -/
+private theorem admittedB_eraseExternalPredicates_of_true {m : Model}
+    (h : LeanFzn.Semantics.Admission.admittedB m = true) :
+    LeanFzn.Semantics.Admission.admittedB (eraseExternalPredicates m) = true := by
+  have had := (LeanFzn.Semantics.Admission.admittedB_iff m).mp h
+  exact (LeanFzn.Semantics.Admission.admittedB_iff _).mpr
+    ⟨(fun _ hp => nomatch hp), had.2⟩
 
 /-- Erasing gated external declarations leaves the array gate unchanged. -/
 private theorem arraysOkB_eraseExternalPredicates (m : Model) :
@@ -192,9 +195,9 @@ private theorem compileModelFullPhaseValue_eq (m : Model)
     cases hg : externalPredicatesB m with
     | false => simp [compileModelFullPhaseValue, ha, hg]
     | true =>
+      have hade := admittedB_eraseExternalPredicates_of_true had
       simp only [compileModelFullPhaseValue, compileModelExternal, compileModelFull,
-        ha, hg, had, admittedB_eraseExternalPredicates,
-        arraysOkB_eraseExternalPredicates]
+        ha, hg, hade, arraysOkB_eraseExternalPredicates]
       cases hs : shapeExpandModel (normalizeFull (eraseExternalPredicates m)) with
       | none => simp [hs]
       | some sh =>

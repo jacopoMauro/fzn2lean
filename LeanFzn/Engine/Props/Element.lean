@@ -376,6 +376,25 @@ def aieHullBoundsPrunes (di : DomC) (xs : List Int) (lo hi m M : Int)
         [(posLe k M, [posLe k M, posLe i (lo - 1), negLe i hi])]
       else [])
 
+/-- `aieHullBoundsPrunes` with the table length and image span passed in,
+so the propagator computes them once instead of on every wake. -/
+def aieHullBoundsPrunesA (len : Nat) (span : Int) (di : DomC) (lo hi m M : Int)
+    (dk : DomC) (i k : Nat) : List (Literal × Clause) :=
+  if 256 < len || 192 < span ||
+      di.size < (hi - lo + 1).toNat then []
+  else
+    (if dk.evalLit (negLe k (m - 1)) = none then
+        [(negLe k (m - 1), [negLe k (m - 1), posLe i (lo - 1), negLe i hi])]
+      else []) ++
+    (if dk.evalLit (posLe k M) = none then
+        [(posLe k M, [posLe k M, posLe i (lo - 1), negLe i hi])]
+      else [])
+
+theorem aieHullBoundsPrunesA_eq (xs : List Int) (di : DomC) (lo hi m M : Int)
+    (dk : DomC) (i k : Nat) :
+    aieHullBoundsPrunesA xs.length (aieTableSpan xs) di lo hi m M dk i k =
+      aieHullBoundsPrunes di xs lo hi m M dk i k := rfl
+
 /-- Result values inside the image hull but absent from the image are
 removed; the reason names the two index-hull escape literals. -/
 def aieHullValueCandidates (lo hi m M : Int) (es : List Int)
@@ -445,8 +464,9 @@ theorem aieHullBaseA_eq (xs : List Int) (di : DomC) :
   unfold aieHullBaseA aieHullBase
   simp only [aieEntriesA_eq]
 
-/-- `aieHullPrunes` with the table array hoisted. -/
-def aieHullPrunesA (xa : Array Value) (xs : List Int) (di dk : DomC)
+/-- `aieHullPrunes` with the table array, its length and its image span
+hoisted out of the wake. -/
+def aieHullPrunesA (xa : Array Value) (len : Nat) (span : Int) (di dk : DomC)
     (i k : Nat) : List (Literal × Clause) :=
   match dk.fixedValue with
   | some _ => []
@@ -455,15 +475,15 @@ def aieHullPrunesA (xa : Array Value) (xs : List Int) (di dk : DomC)
       | none => []
       | some (lo, hi, m, M, es) =>
           let vps := aieHullValuePrunes lo hi m M es dk i k
-          let bps := aieHullBoundsPrunes di xs lo hi m M dk i k
+          let bps := aieHullBoundsPrunesA len span di lo hi m M dk i k
           safePrunes dk
-            (if xs.length ≤ 16 ∧ 0 < vps.length then vps else bps ++ vps)
+            (if len ≤ 16 ∧ 0 < vps.length then vps else bps ++ vps)
 
 theorem aieHullPrunesA_eq (xs : List Int) (di dk : DomC) (i k : Nat) :
-    aieHullPrunesA (xs.map Value.int).toArray xs di dk i k =
+    aieHullPrunesA (xs.map Value.int).toArray xs.length (aieTableSpan xs) di dk i k =
       aieHullPrunes di dk xs i k := by
   unfold aieHullPrunesA aieHullPrunes
-  simp only [aieHullBaseA_eq]
+  simp only [aieHullBaseA_eq, aieHullBoundsPrunesA_eq]
 
 /-- The base computation exposes the hull endpoints, image bounds, and
 entry list it used. -/
@@ -861,7 +881,8 @@ theorem aieWipeoutA_eq (xs : List Int) (di dk : DomC) (i k : Nat) :
   simp only [aieWipeoutOKA_eq, aieWipeoutClauseA_eq]
 
 /-- `aieOut` with the hoisted table array. -/
-def aieOutA (xa : Array Value) (xs : List Int) (di dk : DomC) (i k : Nat) : AieOut :=
+def aieOutA (xa : Array Value) (len : Nat) (span : Int) (xs : List Int)
+    (di dk : DomC) (i k : Nat) : AieOut :=
   match intPairBounds di dk with
   | none => .fix
   | some _ =>
@@ -879,7 +900,7 @@ def aieOutA (xa : Array Value) (xs : List Int) (di dk : DomC) (i k : Nat) : AieO
       | none =>
           if aieHasGoodA xa di dk then
             let ps := aieBadIndexPrunesA xa di dk i k ++
-              aieHullPrunesA xa xs di dk i k
+              aieHullPrunesA xa len span di dk i k
             if ps.isEmpty then .fix else .prune ps
           else
             match aieWipeoutA xa xs di dk i k with
@@ -887,14 +908,15 @@ def aieOutA (xa : Array Value) (xs : List Int) (di dk : DomC) (i k : Nat) : AieO
             | none => .fix
 
 theorem aieOutA_eq (xs : List Int) (di dk : DomC) (i k : Nat) :
-    aieOutA (xs.map Value.int).toArray xs di dk i k = aieOut di dk xs i k := by
+    aieOutA (xs.map Value.int).toArray xs.length (aieTableSpan xs) xs di dk i k =
+      aieOut di dk xs i k := by
   unfold aieOutA aieOut
   simp only [aieHasGoodA_eq, aieBadIndexPrunesA_eq, aieHullPrunesA_eq,
     aieWipeoutA_eq, valuesGet1A_toArray]
 
 /-- Runtime twin of `aieOut` used by compiled code only. -/
 def aieOutFast (di dk : DomC) (xs : List Int) (i k : Nat) : AieOut :=
-  aieOutA (xs.map Value.int).toArray xs di dk i k
+  aieOutA (xs.map Value.int).toArray xs.length (aieTableSpan xs) xs di dk i k
 
 @[csimp] theorem aieOut_eq_fast : @aieOut = @aieOutFast := by
   funext di dk xs i k
@@ -1443,12 +1465,14 @@ def arrayIntElementPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (xs : List Int) (i k : Nat)
     (hmem : DomConstraint.arrayIntElementSlot xs i k ∈ p.constraints) : PropV2 p T :=
   let xa := (xs.map Value.int).toArray
+  let len := xs.length
+  let span := aieTableSpan xs
   { vars := (dcSlotsFull (.arrayIntElementSlot xs i k)).toArray
-    events := #[(i, .bounds), (k, .bounds), (i, .fix), (k, .fix)]
+    events := #[(i, .bounds), (k, .bounds)]
     run := fun view =>
       let di := view.doms.getD i DomC.empty
       let dk := view.doms.getD k DomC.empty
-      match hout : aieOutA xa xs di dk i k with
+      match hout : aieOutA xa len span xs di dk i k with
       | .fix => .fix
       | .conflict ls =>
           .conflict (EClause.ofLiterals p T ls (by

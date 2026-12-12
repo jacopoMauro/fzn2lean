@@ -275,10 +275,12 @@ def _root_.LeanFzn.BasicPredParamType.baseType : BasicPredParamType → BaseType
 
 /-- Is the predicate parameter a fixed (par) parameter?  Par parameters
     do not accept variable arguments: par-to-var coercion is allowed,
-    var-to-par is not (spec, "Parameter types"). -/
+    var-to-par is not (spec, "Parameter types").  All constructors of
+    `BasicPredParamType` except `.var _` are fixed parameter types
+    (`.par`, `.intRange`, `.intSet`, `.setOfIntRange`, `.setOfIntSet`). -/
 def _root_.LeanFzn.BasicPredParamType.isPar : BasicPredParamType → Bool
-  | .par _ => true
-  | _ => false
+  | .var _ => false
+  | _ => true
 
 /-- Is the predicate parameter a `par` parameter?  Array parameters are
     classified by their element type. -/

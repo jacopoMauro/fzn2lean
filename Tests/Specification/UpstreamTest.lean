@@ -28,7 +28,7 @@ kernel-checked halves that together pin the semantics down:
    witness in the satisfied case, the decoded-shape refutation in the
    violated case).  These are *kernel-checked proofs* that the dispatch maps
    the right arguments to the right relation.
-2. `upstreamNames_satisfiable` is the completeness half: a 38-way case
+2. `upstreamNames_satisfiable` is the completeness half: a 43-way case
    split over the membership disjunction of `upstreamNames`, one `holds_*`
    fact per listed name.  A listed name whose dispatch arm was missing, or
    whose family had become unsatisfiable, falls to the catch-all `False`,
@@ -36,7 +36,7 @@ kernel-checked halves that together pin the semantics down:
    any executed transcription.
 
 The remaining `#guard`s are the two executed structural facts:
-`upstreamNames` lists 38 names and has no duplicates.  (Duplicate detection
+`upstreamNames` lists 43 names and has no duplicates.  (Duplicate detection
 compares strings, which the kernel cannot do, so those two stay executed
 checks.)
 -/
@@ -536,10 +536,32 @@ theorem holds_set_in_reif : UpstreamHolds "set_in_reif" [.int 2, .setOfInt (.int
 example : ¬ UpstreamHolds "set_in_reif" [.int 2, .setOfInt (.intSet [1, 2, 3]), .bool false] :=
   set_in_reif_no
 
+theorem holds_array_bool_xor : UpstreamHolds "array_bool_xor" [.array [.bool true, .bool false]] :=
+  ⟨[true, false], .cons (.cons .nil), by unfold ArrayBoolXor; decide⟩
+example : ¬ UpstreamHolds "array_bool_xor" [.array [.bool true, .bool true]] := by
+  rintro ⟨xs, h, hx⟩; rw [← IsBools.eq h] at hx; revert hx; unfold ArrayBoolXor; decide
+theorem holds_bool_eq_reif : UpstreamHolds "bool_eq_reif" [.bool true, .bool true, .bool true] := by
+  show BoolEqReif true true true; unfold BoolEqReif ReifiesB; decide
+example : ¬ UpstreamHolds "bool_eq_reif" [.bool true, .bool false, .bool true] := by
+  show ¬ BoolEqReif true false true; unfold BoolEqReif ReifiesB; decide
+theorem holds_bool_le_reif : UpstreamHolds "bool_le_reif" [.bool false, .bool true, .bool true] := by
+  show BoolLeReif false true true; unfold BoolLeReif ReifiesB; decide
+example : ¬ UpstreamHolds "bool_le_reif" [.bool true, .bool false, .bool true] := by
+  show ¬ BoolLeReif true false true; unfold BoolLeReif ReifiesB; decide
+theorem holds_bool_lt_reif : UpstreamHolds "bool_lt_reif" [.bool false, .bool true, .bool true] := by
+  show BoolLtReif false true true; unfold BoolLtReif ReifiesB; decide
+example : ¬ UpstreamHolds "bool_lt_reif" [.bool true, .bool true, .bool true] := by
+  show ¬ BoolLtReif true true true; unfold BoolLtReif ReifiesB; decide
+theorem holds_fzn_all_different_int :
+    UpstreamHolds "fzn_all_different_int" [.array [.int 1, .int 2, .int 3]] :=
+  ⟨[1, 2, 3], .cons (.cons (.cons .nil)), alldiff_ok⟩
+example : ¬ UpstreamHolds "fzn_all_different_int" [.array [.int 1, .int 2, .int 2]] := by
+  rintro ⟨xs, h, ha⟩; rw [← IsInts.eq h] at ha; exact alldiff_no ha
+
 /-! ## Completeness: every listed name has a satisfied call -/
 
 /-- Every name in `upstreamNames` is satisfiable: for each listed name there
-    is an argument list the dispatch accepts.  The proof is a 38-way case
+    is an argument list the dispatch accepts.  The proof is a 43-way case
     split on the membership disjunction, one `holds_*` fact per case, so a
     listed name whose dispatch arm was missing (or whose family had become
     unsatisfiable) would fall to the catch-all `False` and fail to compile
@@ -552,7 +574,8 @@ theorem upstreamNames_satisfiable :
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl
   · exact ⟨_, holds_int_eq⟩
   · exact ⟨_, holds_int_ne⟩
   · exact ⟨_, holds_int_le⟩
@@ -591,15 +614,20 @@ theorem upstreamNames_satisfiable :
   · exact ⟨_, holds_all_different⟩
   · exact ⟨_, holds_set_in⟩
   · exact ⟨_, holds_set_in_reif⟩
+  · exact ⟨_, holds_array_bool_xor⟩
+  · exact ⟨_, holds_bool_eq_reif⟩
+  · exact ⟨_, holds_bool_le_reif⟩
+  · exact ⟨_, holds_bool_lt_reif⟩
+  · exact ⟨_, holds_fzn_all_different_int⟩
 
 /-! ## Executed structural checks -/
 
--- `upstreamNames` is exactly the 38-name compiled fragment, with no
+-- `upstreamNames` is exactly the 43-name compiled fragment, with no
 -- duplicates.  These two guards are *executed* (`#guard` evaluates compiled
 -- code, which can compare strings); the satisfiability of every listed name
 -- is the kernel-checked `upstreamNames_satisfiable` above.
-#guard upstreamNames.length = 38
-#guard upstreamNames.eraseDups.length = 38
+#guard upstreamNames.length = 43
+#guard upstreamNames.eraseDups.length = 43
 
 /-! ## `main`: the executed report
 
@@ -619,12 +647,12 @@ end LeanFzn.Specification.Upstream.Tests
 
 open LeanFzn.Specification.Upstream
 
-/-- Report the two structural counts: 38 listed names, all distinct. -/
+/-- Report the two structural counts: 43 listed names, all distinct. -/
 def main : IO UInt32 := do
   let n := upstreamNames.length
   IO.println s!"upstream-test: {n} names listed, {upstreamNames.eraseDups.length} unique"
-  if n != 38 || upstreamNames.eraseDups.length != 38 then
-    IO.eprintln "FAIL: upstreamNames must list exactly 38 unique names"
+  if n != 43 || upstreamNames.eraseDups.length != 43 then
+    IO.eprintln "FAIL: upstreamNames must list exactly 43 unique names"
     return 1
   IO.println "upstream-test: OK"
   return 0

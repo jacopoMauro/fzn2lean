@@ -8,6 +8,8 @@ DAG: UpstreamLink.Model + Integration.Public.{Solve, Optimize} -> this module ->
 -/
 import LeanFzn.Integration.Public.Solve
 import LeanFzn.Integration.Public.Optimize
+import LeanFzn.Integration.Public.Seed
+import LeanFzn.Integration.Public.Lns
 import LeanFzn.Specification.UpstreamLink.Model
 
 namespace LeanFzn.Core
@@ -164,6 +166,126 @@ theorem gatedOptimizeCore_unsat_upstream {o : SearchConfig} {fuel : Nat}
       Upstream.UpstreamParamHonest g.model ustore := by
   obtain ⟨_, hwf, hunsat⟩ := gatedOptimizeCore_unsat h hcomp hnil
   have hsig := gatedOptimizeCore_sigEnv h
+  have huf := UpstreamLink.upstreamFragment_of_sigEnv hsig hfrag
+  intro hex
+  exact hunsat ((UpstreamLink.exists_satisfies_iff_upstream hwf huf).mpr hex)
+
+private theorem gatedOptimizeCoreSeed_sigEnv {o : SearchConfig}
+    {g : GatedModel} {p : CompiledProblem DomConstraint} {run : OptRun}
+    {seeds : List Nat} (h : gatedOptimizeCoreSeed o g = .ok ⟨p, run, seeds⟩) :
+    g.model.sigEnv fullSig = fullSig := by
+  have hraw : optimizeCoreSeed o g.model = .ok ⟨p, run, seeds⟩ := h
+  unfold optimizeCoreSeed at hraw
+  cases hc : compileModelOpt g.model with
+  | error e => simp [hc] at hraw
+  | ok ps => exact compileModelOpt_sigEnv hc
+
+private theorem gatedOptimizeCoreLns_sigEnv {o : SearchConfig}
+    {g : GatedModel} {p : CompiledProblem DomConstraint} {run : OptRun}
+    (h : gatedOptimizeCoreLns o g = .ok (p, run)) :
+    g.model.sigEnv fullSig = fullSig := by
+  have hraw : optimizeCoreLns o g.model = .ok (p, run) := h
+  unfold optimizeCoreLns at hraw
+  cases hc : compileModelOpt g.model with
+  | error e => simp [hc] at hraw
+  | ok ps => exact compileModelOpt_sigEnv hc
+
+/-- Upstream-stated incumbent soundness for the gated seeded Core optimization
+    route on the `upstreamNames` fragment. -/
+theorem gatedOptimizeCoreSeed_solution_upstream {o : SearchConfig}
+    {g : GatedModel} {p : CompiledProblem DomConstraint} {run : OptRun}
+    {seeds : List Nat} (h : gatedOptimizeCoreSeed o g = .ok ⟨p, run, seeds⟩)
+    (hfrag : ∀ c ∈ g.model.constraints, c.name.name ∈ Upstream.upstreamNames)
+    {s : List Value × Int} (hs : s ∈ run.sols) :
+    Upstream.UpstreamSatisfies g.model (UpstreamLink.toUpstreamStore (p.toStore s.1)) ∧
+      Upstream.UpstreamParamHonest g.model (UpstreamLink.toUpstreamStore (p.toStore s.1)) ∧
+      Upstream.UpstreamObjective (UpstreamLink.toUpstreamStore (p.toStore s.1))
+        g.model.solve = some s.2 := by
+  have hwf := (@LeanFzn.Checker.wellFormedFastB_iff g.model).mp g.wfFast
+  obtain ⟨hsat, hpar, hobj⟩ := gatedOptimizeCoreSeed_solution_sound h hs
+  have hsig := gatedOptimizeCoreSeed_sigEnv h
+  have huf := UpstreamLink.upstreamFragment_of_sigEnv hsig hfrag
+  have hpair :=
+    (UpstreamLink.satisfies_paramHonest_iff_upstream hwf huf (p.toStore s.1)).mp ⟨hsat, hpar⟩
+  refine ⟨hpair.1, hpair.2, ?_⟩
+  simpa [UpstreamLink.upstreamObjective_toUpstreamStore] using hobj
+
+/-- Upstream-stated optimality of the last incumbent on a completed gated
+    seeded Core optimization run in the `upstreamNames` fragment. -/
+theorem gatedOptimizeCoreSeed_optimal_upstream {o : SearchConfig}
+    {g : GatedModel} {p : CompiledProblem DomConstraint} {run : OptRun}
+    {seeds : List Nat} (h : gatedOptimizeCoreSeed o g = .ok ⟨p, run, seeds⟩)
+    (hfrag : ∀ c ∈ g.model.constraints, c.name.name ∈ Upstream.upstreamNames)
+    (hcomp : run.complete = true) {s : List Value × Int}
+    (hlast : run.sols.getLast? = some s) :
+    Upstream.UpstreamIsSolution g.model (UpstreamLink.toUpstreamStore (p.toStore s.1)) := by
+  have hwf := (@LeanFzn.Checker.wellFormedFastB_iff g.model).mp g.wfFast
+  have hsol := gatedOptimizeCoreSeed_optimal h hcomp hlast
+  have hsig := gatedOptimizeCoreSeed_sigEnv h
+  have huf := UpstreamLink.upstreamFragment_of_sigEnv hsig hfrag
+  exact (UpstreamLink.isSolution_iff_upstreamIsSolution hwf huf (p.toStore s.1)).mp hsol
+
+/-- Upstream-stated UNSAT soundness on an empty completed gated seeded Core
+    optimization run in the `upstreamNames` fragment. -/
+theorem gatedOptimizeCoreSeed_unsat_upstream {o : SearchConfig}
+    {g : GatedModel} {p : CompiledProblem DomConstraint} {run : OptRun}
+    {seeds : List Nat} (h : gatedOptimizeCoreSeed o g = .ok ⟨p, run, seeds⟩)
+    (hfrag : ∀ c ∈ g.model.constraints, c.name.name ∈ Upstream.upstreamNames)
+    (hcomp : run.complete = true) (hnil : run.sols = []) :
+    ¬ ∃ ustore, Upstream.UpstreamSatisfies g.model ustore ∧
+      Upstream.UpstreamParamHonest g.model ustore := by
+  obtain ⟨_, hwf, hunsat⟩ := gatedOptimizeCoreSeed_unsat h hcomp hnil
+  have hsig := gatedOptimizeCoreSeed_sigEnv h
+  have huf := UpstreamLink.upstreamFragment_of_sigEnv hsig hfrag
+  intro hex
+  exact hunsat ((UpstreamLink.exists_satisfies_iff_upstream hwf huf).mpr hex)
+
+/-- Upstream-stated incumbent soundness for the gated LNS Core optimization
+    route on the `upstreamNames` fragment. -/
+theorem gatedOptimizeCoreLns_solution_upstream {o : SearchConfig}
+    {g : GatedModel} {p : CompiledProblem DomConstraint} {run : OptRun}
+    (h : gatedOptimizeCoreLns o g = .ok (p, run))
+    (hfrag : ∀ c ∈ g.model.constraints, c.name.name ∈ Upstream.upstreamNames)
+    {s : List Value × Int} (hs : s ∈ run.sols) :
+    Upstream.UpstreamSatisfies g.model (UpstreamLink.toUpstreamStore (p.toStore s.1)) ∧
+      Upstream.UpstreamParamHonest g.model (UpstreamLink.toUpstreamStore (p.toStore s.1)) ∧
+      Upstream.UpstreamObjective (UpstreamLink.toUpstreamStore (p.toStore s.1))
+        g.model.solve = some s.2 := by
+  have hwf := (@LeanFzn.Checker.wellFormedFastB_iff g.model).mp g.wfFast
+  obtain ⟨hsat, hpar, hobj⟩ := gatedOptimizeCoreLns_solution_sound h hs
+  have hsig := gatedOptimizeCoreLns_sigEnv h
+  have huf := UpstreamLink.upstreamFragment_of_sigEnv hsig hfrag
+  have hpair :=
+    (UpstreamLink.satisfies_paramHonest_iff_upstream hwf huf (p.toStore s.1)).mp ⟨hsat, hpar⟩
+  refine ⟨hpair.1, hpair.2, ?_⟩
+  simpa [UpstreamLink.upstreamObjective_toUpstreamStore] using hobj
+
+/-- Upstream-stated optimality of the last incumbent on a completed gated LNS
+    Core optimization run in the `upstreamNames` fragment. -/
+theorem gatedOptimizeCoreLns_optimal_upstream {o : SearchConfig}
+    {g : GatedModel} {p : CompiledProblem DomConstraint} {run : OptRun}
+    (h : gatedOptimizeCoreLns o g = .ok (p, run))
+    (hfrag : ∀ c ∈ g.model.constraints, c.name.name ∈ Upstream.upstreamNames)
+    (hcomp : run.complete = true) {s : List Value × Int}
+    (hlast : run.sols.getLast? = some s) :
+    Upstream.UpstreamIsSolution g.model (UpstreamLink.toUpstreamStore (p.toStore s.1)) := by
+  have hwf := (@LeanFzn.Checker.wellFormedFastB_iff g.model).mp g.wfFast
+  have hsol := gatedOptimizeCoreLns_optimal h hcomp hlast
+  have hsig := gatedOptimizeCoreLns_sigEnv h
+  have huf := UpstreamLink.upstreamFragment_of_sigEnv hsig hfrag
+  exact (UpstreamLink.isSolution_iff_upstreamIsSolution hwf huf (p.toStore s.1)).mp hsol
+
+/-- Upstream-stated UNSAT soundness on an empty completed gated LNS Core
+    optimization run in the `upstreamNames` fragment. -/
+theorem gatedOptimizeCoreLns_unsat_upstream {o : SearchConfig}
+    {g : GatedModel} {p : CompiledProblem DomConstraint} {run : OptRun}
+    (h : gatedOptimizeCoreLns o g = .ok (p, run))
+    (hfrag : ∀ c ∈ g.model.constraints, c.name.name ∈ Upstream.upstreamNames)
+    (hcomp : run.complete = true) (hnil : run.sols = []) :
+    ¬ ∃ ustore, Upstream.UpstreamSatisfies g.model ustore ∧
+      Upstream.UpstreamParamHonest g.model ustore := by
+  obtain ⟨_, hwf, hunsat⟩ := gatedOptimizeCoreLns_unsat h hcomp hnil
+  have hsig := gatedOptimizeCoreLns_sigEnv h
   have huf := UpstreamLink.upstreamFragment_of_sigEnv hsig hfrag
   intro hex
   exact hunsat ((UpstreamLink.exists_satisfies_iff_upstream hwf huf).mpr hex)

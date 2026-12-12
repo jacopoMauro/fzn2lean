@@ -36,4 +36,45 @@ example : admittedB (model "fzn_global_cardinality_low_up_closed"
 example : admittedB (model "fzn_global_cardinality_low_up_closed"
     [a [], a [], a [1], a [0]]) = false := by decide
 
+-- C1 regression: BasicPredParamType.isPar classifies range/set parameter types as par.
+example : BasicPredParamType.isPar (.intRange 1 5) = true := by decide
+example : BasicPredParamType.isPar (.intSet [1, 3, 5]) = true := by decide
+example : BasicPredParamType.isPar (.setOfIntRange 1 5) = true := by decide
+example : BasicPredParamType.isPar (.setOfIntSet [1, 3]) = true := by decide
+example : BasicPredParamType.isPar (.var (.par .int)) = false := by decide
+example : acceptsB (.intRange 1 5) .int true = false := by decide
+example : acceptsB (.intRange 1 5) .int false = true := by decide
+example : acceptsB (.setOfIntRange 1 5) .setOfInt true = false := by decide
+example : acceptsB (.setOfIntRange 1 5) .setOfInt false = true := by decide
+
+-- C2 regression: incompatible shadowing of built-ins/globals is rejected by admission,
+-- while compatible external re-declarations and unused unknown predicates are admitted.
+private def predModel (p : PredicateItem) : Model :=
+  ⟨[p], [], [], [], .satisfy []⟩
+
+example : admittedB (predModel ⟨⟨"all_different"⟩,
+    [⟨.array .int (.var (.par .setOfInt)), ⟨"xs"⟩⟩]⟩) = false := by decide
+example : admittedB (predModel ⟨⟨"int_eq"⟩,
+    [⟨.basic (.var (.par .int)), ⟨"x"⟩⟩]⟩) = false := by decide
+example : admittedB (predModel ⟨⟨"int_lin_eq"⟩,
+    [⟨.array .int (.var (.par .int)), ⟨"as"⟩⟩,
+     ⟨.array .int (.var (.par .int)), ⟨"bs"⟩⟩,
+     ⟨.basic (.var (.par .int)), ⟨"c"⟩⟩]⟩) = false := by decide
+example : admittedB (predModel ⟨⟨"fzn_all_different_int"⟩,
+    [⟨.array .int (.var (.par .int)), ⟨"xs"⟩⟩]⟩) = true := by decide
+example : admittedB (predModel ⟨⟨"my_unused_pred"⟩,
+    [⟨.basic (.var (.par .int)), ⟨"x"⟩⟩]⟩) = true := by decide
+
+-- M2 regression: unrepresentable nested-matrix globals are rejected by admission (exit 3).
+example : admittedB (model "fzn_diffn_k" []) = false := by decide
+example : admittedB (model "fzn_diffn_nonstrict_k" []) = false := by decide
+example : admittedB (model "fzn_lex2" []) = false := by decide
+example : admittedB (model "fzn_strict_lex2" []) = false := by decide
+example : admittedB (model "fzn_lex_chain_less_int" []) = false := by decide
+example : admittedB (model "fzn_lex_chain_lesseq_int" []) = false := by decide
+example : admittedB (model "fzn_lex_chain_lesseq_orbitope" []) = false := by decide
+example : admittedB (model "fzn_lex_chain_greater_int" []) = false := by decide
+example : admittedB (model "fzn_lex_chain_greatereq_int" []) = false := by decide
+example : admittedB (model "fzn_lex_chain_greatereq_orbitope" []) = false := by decide
+
 end Tests.Semantics.Admission

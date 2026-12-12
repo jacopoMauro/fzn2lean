@@ -3597,7 +3597,31 @@ theorem DomC.mem_removeIntView (d : DomC) (k : Int) (v : Value) (hWF : d.WF) :
 
 /-! ### Emptiness -/
 
-theorem DomC.isEmpty_sound (d : DomC) (h : d.isEmpty = true) (v : Value) :
+private theorem boundsHolesCovered_mem {hi : Int} {holes : Array Int} :
+    ∀ {k : Nat} {v : Int}, boundsHolesCovered hi holes v k = true →
+      ∀ {i : Int}, v ≤ i → i ≤ hi → i ∈ holes.toList := by
+  intro k
+  induction hn : holes.size - k generalizing k with
+  | zero =>
+      intro v hc i hvi hih
+      unfold boundsHolesCovered at hc
+      have hge : ¬ k < holes.size := by omega
+      simp [hge] at hc
+      omega
+  | succ m ih =>
+      intro v hc i hvi hih
+      unfold boundsHolesCovered at hc
+      have hk : k < holes.size := by omega
+      simp only [hk, dite_true, Array.getElem?_eq_getElem hk] at hc
+      by_cases heq : holes[k] = v
+      · simp only [heq, beq_self_eq_true, ite_true] at hc
+        by_cases hiv : i = v
+        · subst hiv; rw [← heq]; exact Array.getElem_mem_toList hk
+        · exact ih (k := k + 1) (by omega) hc (by omega) hih
+      · have hne : (holes[k] == v) = false := beq_false_of_ne heq
+        simp [hne] at hc
+
+theorem DomC.isEmpty_sound (d : DomC) (hWF : d.WF) (h : d.isEmpty = true) (v : Value) :
     d.mem v = false := by
   cases d with
   | bool bits =>
@@ -3641,14 +3665,22 @@ theorem DomC.isEmpty_sound (d : DomC) (h : d.isEmpty = true) (v : Value) :
       | array a => simp [DomC.mem]
   | boundsHoles lo hi holes =>
       rw [DomC.isEmpty.eq_4] at h
-      have hlt : hi < lo := of_decide_eq_true h
       cases v with
       | int i =>
           simp only [DomC.mem]
-          by_cases h1 : lo ≤ i
-          · have h2 : ¬ i ≤ hi := by omega
-            simp [h1, h2]
-          · simp [h1]
+          rcases Bool.or_eq_true_iff.mp h with hlt | hcov
+          · have hlt' : hi < lo := of_decide_eq_true hlt
+            by_cases h1 : lo ≤ i
+            · have h2 : ¬ i ≤ hi := by omega
+              simp [h1, h2]
+            · simp [h1]
+          · by_cases h1 : lo ≤ i
+            · by_cases h2 : i ≤ hi
+              · have hmem : i ∈ holes.toList := boundsHolesCovered_mem hcov h1 h2
+                have hm := (memHoleRange_eq_true_iff hWF.1).mpr hmem
+                simp [h1, h2, hm]
+              · simp [h1, h2]
+            · simp [h1]
       | bool b => simp [DomC.mem]
       | setOfInt s => simp [DomC.mem]
       | array a => simp [DomC.mem]

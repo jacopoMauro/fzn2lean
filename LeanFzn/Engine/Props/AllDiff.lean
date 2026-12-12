@@ -822,7 +822,7 @@ def allDiffPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
       DomC.ofDom? (p.domains.getD s Dom.empty) = some (init.getD s DomC.empty))
     (hmem : DomConstraint.allDiff is ∈ p.constraints) : PropV2 p T :=
   { vars := is.toArray
-    events := is.eraseDups.toArray.flatMap fun s => #[(s, .fix), (s, .bounds)]
+    events := is.eraseDups.toArray.map fun s => (s, .bounds)
     run := fun view =>
       if hdup : is.Nodup then
         let fs := allDiffFixedSlots is view.doms

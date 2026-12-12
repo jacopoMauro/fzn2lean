@@ -732,4 +732,116 @@ theorem fullInterp_int_lin_ne_reif_iff (vs : List Value)
       intro hne
       exact h ((intLinNe_iff hd).mpr hne)
 
+private theorem ng_bool_eq_reif : ("bool_eq_reif" : String) ∉ globalsNames := by decide
+private theorem ng_bool_le_reif : ("bool_le_reif" : String) ∉ globalsNames := by decide
+private theorem ng_bool_lt_reif : ("bool_lt_reif" : String) ∉ globalsNames := by decide
+private theorem ng_array_bool_xor : ("array_bool_xor" : String) ∉ globalsNames := by decide
+
+/-- `bool_eq_reif` holds unconditionally on every argument list. -/
+theorem fullInterp_bool_eq_reif_iff (vs : List Value) :
+    fullInterp (Ident.mk "bool_eq_reif") vs ↔
+      UpstreamHolds "bool_eq_reif" (toVals vs) := by
+  rw [fullInterp_std ng_bool_eq_reif]
+  cases vs with
+  | nil => rfl
+  | cons v1 vs1 =>
+    cases vs1 with
+    | nil => cases v1 <;> rfl
+    | cons v2 vs2 =>
+      cases vs2 with
+      | nil => cases v1 <;> cases v2 <;> rfl
+      | cons v3 vs3 =>
+        cases vs3 with
+        | nil =>
+          cases v1 <;> cases v2 <;> cases v3 <;>
+            first | exact reifies_iff _ _ | rfl
+        | cons v4 rest => cases v1 <;> cases v2 <;> cases v3 <;> rfl
+
+/-- `bool_le_reif` holds unconditionally on every argument list. -/
+theorem fullInterp_bool_le_reif_iff (vs : List Value) :
+    fullInterp (Ident.mk "bool_le_reif") vs ↔
+      UpstreamHolds "bool_le_reif" (toVals vs) := by
+  rw [fullInterp_std ng_bool_le_reif]
+  cases vs with
+  | nil => rfl
+  | cons v1 vs1 =>
+    cases vs1 with
+    | nil => cases v1 <;> rfl
+    | cons v2 vs2 =>
+      cases vs2 with
+      | nil => cases v1 <;> cases v2 <;> rfl
+      | cons v3 vs3 =>
+        cases vs3 with
+        | nil =>
+          cases v1 <;> cases v2 <;> cases v3 <;>
+            first | exact reifies_iff _ _ | rfl
+        | cons v4 rest => cases v1 <;> cases v2 <;> cases v3 <;> rfl
+
+private theorem bool_lt_reif_shape (a b r : Bool) :
+    ((r = true ∧ a = false ∧ b = true) ∨ (r = false ∧ (a = true ∨ b = false))) ↔
+      BoolLtReif a b r := by
+  unfold BoolLtReif ReifiesB
+  cases a <;> cases b <;> cases r <;> decide
+
+/-- `bool_lt_reif` holds unconditionally on every argument list. -/
+theorem fullInterp_bool_lt_reif_iff (vs : List Value) :
+    fullInterp (Ident.mk "bool_lt_reif") vs ↔
+      UpstreamHolds "bool_lt_reif" (toVals vs) := by
+  rw [fullInterp_std ng_bool_lt_reif]
+  cases vs with
+  | nil => rfl
+  | cons v1 vs1 =>
+    cases vs1 with
+    | nil => cases v1 <;> rfl
+    | cons v2 vs2 =>
+      cases vs2 with
+      | nil => cases v1 <;> cases v2 <;> rfl
+      | cons v3 vs3 =>
+        cases vs3 with
+        | nil =>
+          cases v1 <;> cases v2 <;> cases v3 <;>
+            first | exact bool_lt_reif_shape _ _ _ | rfl
+        | cons v4 rest => cases v1 <;> cases v2 <;> cases v3 <;> rfl
+
+private theorem countP_boolVals_true (bs : List Bool) :
+    (boolVals bs).countP (fun x => x.eqB (.bool true)) = bs.count true := by
+  induction bs with
+  | nil => rfl
+  | cons b rest ih =>
+      cases b
+      · simp [boolVals, eqB_bool_false_true, ih]
+      · simp [boolVals, eqB_bool_true_true, ih]
+
+private theorem arrayBoolXor_shape (xs : List Value) :
+    (valuesAllBoolB xs = true ∧ valuesXorB xs = true) ↔
+      ∃ bs, IsBools (toVals xs) bs ∧ ArrayBoolXor bs := by
+  constructor
+  · rintro ⟨hall, hxor⟩
+    obtain ⟨bs, rfl⟩ := (valuesAllBoolB_iff_boolVals xs).mp hall
+    refine ⟨bs, isBools_toVals bs, ?_⟩
+    unfold ArrayBoolXor
+    unfold valuesXorB at hxor
+    rw [countP_boolVals_true] at hxor
+    exact beq_iff_eq.mp hxor
+  · rintro ⟨bs, hbs, hxor⟩
+    have hall := valuesAllBoolB_of_isBools hbs
+    obtain rfl := isBools_toVals_iff.mp hbs
+    refine ⟨hall, ?_⟩
+    unfold valuesXorB
+    rw [countP_boolVals_true]
+    exact beq_iff_eq.mpr hxor
+
+/-- `array_bool_xor` holds unconditionally on every argument list. -/
+theorem fullInterp_array_bool_xor_iff (vs : List Value) :
+    fullInterp (Ident.mk "array_bool_xor") vs ↔
+      UpstreamHolds "array_bool_xor" (toVals vs) := by
+  rw [fullInterp_std ng_array_bool_xor]
+  cases vs with
+  | nil => rfl
+  | cons v1 vs1 =>
+    cases vs1 with
+    | nil =>
+        cases v1 <;> first | exact arrayBoolXor_shape _ | rfl
+    | cons v2 rest => cases v1 <;> rfl
+
 end LeanFzn.Specification.UpstreamLink

@@ -172,6 +172,8 @@ def error (s : ReportSink) (kind : ErrorKind) (message : String) : IO Unit := do
 def finishTerminal (s : ReportSink) (kind : TerminalKind) (last : Option Nat)
     (reason : Option String) : IO UInt32 := do
   s.terminal kind last reason
+  if (← s.state.get).failed then
+    return ErrorKind.reportInternal.exitCode
   return kind.exitCode
 
 /-- Emit a typed error and return its exit code `kind.exitCode`. -/

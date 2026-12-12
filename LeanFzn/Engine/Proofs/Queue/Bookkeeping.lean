@@ -392,7 +392,7 @@ theorem pushPropStep_ok (st : EngineState p T) (pending : Array Pending) (failed
   dsimp only
   simp only [hf, Bool.false_eq_true, if_false]
   refine ⟨rfl, ?_, ?_, ?_, ?_⟩
-  · rw [canonClause_reasons, canonLit_reasons, Array.toList_push]
+  · rw [canonLit_reasons, Array.toList_push]
     exact List.prefix_append _ _
   · rw [Array.toList_push]
     exact List.prefix_append _ _
@@ -404,7 +404,7 @@ theorem pushPropStep_ok (st : EngineState p T) (pending : Array Pending) (failed
       subst hmem
       exact ⟨_, _, rfl, rfl, Array.getElem?_push_size⟩
   · intro i x h
-    simpa [canonClause_reasons, canonLit_reasons] using Array.getElem?_push_of_getElem? h
+    simpa [canonLit_reasons] using Array.getElem?_push_of_getElem? h
 
 theorem pushPropPrunesOK (st : EngineState p T) (pending : Array Pending)
     (ps : Array (PLit × EClause p T)) :
@@ -761,8 +761,7 @@ theorem pushPropStep_frame (st : EngineState p T) (pending : Array Pending) (fai
   unfold pushPropStep
   dsimp only
   simp only [hf, Bool.false_eq_true, if_false]
-  exact (frame_canonLit st pe.1).trans
-    ((frame_canonClause _ pe.2).trans (frame_reasonsPush _ _))
+  exact (frame_canonLit st pe.1).trans (frame_reasonsPush _ _)
 
 theorem pushPropStep_failed (st : EngineState p T) (pending : Array Pending) (failed : Bool)
     (pe : PLit × EClause p T) (hf : failed = false) :

@@ -435,6 +435,20 @@ def hasSolutionContent (lines : List String) : Bool :=
     | .content => true
     | _ => false)
 
+/-- Does a trailing block after the last `----------` contain assignment
+    content or a contradictory status marker (`=====ERROR=====`,
+    `=====UNSATISFIABLE=====`, `=====UNSATorUNBOUNDED=====`)?
+    `=====UNKNOWN=====` and `==========` remain permitted after a solution. -/
+def hasTrailingContent (lines : List String) : Bool :=
+  lines.any (fun l =>
+    match classifySolutionLine l with
+    | .content => true
+    | .status t =>
+        t == "=====ERROR=====" ||
+        t == "=====UNSATISFIABLE=====" ||
+        t == "=====UNSATorUNBOUNDED====="
+    | _ => false)
+
 end Internal
 
 /-- Split LeanFzn.Solver output into its solutions.  Without any `----------`
@@ -443,7 +457,7 @@ end Internal
     no candidate solution and yields `[]` (the CLI reports exit 4).
     Otherwise every `----------` line ends a solution, and text after
     the last separator counts as a further solution only if it contains
-    content. -/
+    content or a contradictory status marker. -/
 def splitSolutions (out : String) : List String :=
   let lines := out.splitOn "\n"
   if !lines.any isSeparatorLine then
@@ -453,7 +467,7 @@ def splitSolutions (out : String) : List String :=
       if isSeparatorLine l then ("\n".intercalate acc.2.reverse :: acc.1, [])
       else (acc.1, l :: acc.2)) ([], [])
     let blocks := blocks.reverse
-    if hasSolutionContent cur then blocks ++ ["\n".intercalate cur.reverse] else blocks
+    if hasTrailingContent cur then blocks ++ ["\n".intercalate cur.reverse] else blocks
 
 /-! ## The hash-dispatched front door
 

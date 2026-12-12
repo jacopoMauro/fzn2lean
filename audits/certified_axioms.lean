@@ -2377,3 +2377,11 @@ the reified linear families are stated for all-integer arrays. -/
 #print axioms LeanFzn.Integration.Report.selected_entries_bind_of_gate
 #print axioms LeanFzn.Integration.Report.modelInfo_outputs_mem_iff
 #print axioms LeanFzn.Integration.Report.modelInfo_outputs_eq_of_nodup
+
+/-! ### Native seam theorem axiom coverage -/
+#print axioms LeanFzn.Engine.litEqB_eq_litEqFast
+#print axioms LeanFzn.Engine.dropChangeFrom_eq_fast
+#print axioms LeanFzn.Checker.completedBoxPrepared_eq_impl
+#print axioms LeanFzn.Parser.expectTok_eq_fast_csimp
+#print axioms LeanFzn.Compiler.fixedModel_eq_fast
+#print axioms LeanFzn.Compiler.fullStore_eq_fast

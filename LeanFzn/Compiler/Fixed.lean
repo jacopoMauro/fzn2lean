@@ -220,4 +220,48 @@ def fixedModel (m : Model) : Model :=
     constraints :=
       m.constraints.map (fixedConstraint env) ++ ds.flatMap Prod.snd }
 
+/-- Hash-map index of fixed variable values (first declaration wins,
+    matching `lookupIdent` over `m.variables.filterMap fixedEntry`). -/
+def fixedMapOf (vs : List VarDeclItem) : Std.HashMap String Fixed :=
+  vs.foldr (fun d acc =>
+    match fixedEntry d with
+    | some (x, f) => acc.insert x.name f
+    | none => acc) {}
+
+private theorem fixedMapOf_getElem? (vs : List VarDeclItem) (x : Ident) :
+    (fixedMapOf vs)[x.name]? = lookupIdent x (vs.filterMap fixedEntry) := by
+  induction vs with
+  | nil => simp [fixedMapOf, lookupIdent]
+  | cons d ds ih =>
+      simp only [fixedMapOf, List.foldr_cons, List.filterMap_cons] at ih ⊢
+      cases h : fixedEntry d with
+      | none => exact ih
+      | some xf =>
+          rcases xf with ⟨y, f⟩
+          simp only [lookupIdent]
+          rw [Std.HashMap.getElem?_insert]
+          by_cases heq : y.name = x.name
+          · simp [heq]
+          · have hxy : x.name ≠ y.name := fun h' => heq h'.symm
+            simp [heq, hxy, ih]
+
+/-- Fast compiled twin of `fixedModel`: builds the fixed-variable hash map
+    once per model instead of scanning `m.variables` on every identifier. -/
+def fixedModelFast (m : Model) : Model :=
+  let mp := fixedMapOf m.variables
+  let env : Ident → Option Fixed := fun x => mp[x.name]?
+  let ds := m.variables.map fixedDecl
+  { m with
+    variables := ds.map Prod.fst
+    constraints :=
+      m.constraints.map (fixedConstraint env) ++ ds.flatMap Prod.snd }
+
+@[csimp] theorem fixedModel_eq_fast : @fixedModel = @fixedModelFast := by
+  funext m
+  have henv : fixedEnv m = fun x => (fixedMapOf m.variables)[x.name]? := by
+    funext x
+    exact (fixedMapOf_getElem? m.variables x).symm
+  unfold fixedModel fixedModelFast
+  rw [henv]
+
 end LeanFzn.Compiler

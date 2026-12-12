@@ -313,6 +313,6 @@ def main (args : List String) : IO UInt32 := do
                   return 3
               | none =>
                   IO.eprintln s!"leanfzn: parse error: {e}"
-                  return 1
+                  return 2
 
 end LeanFzn.Cli

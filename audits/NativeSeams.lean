@@ -102,15 +102,20 @@ private partial def hasHyp : Expr → Bool
   | .forallE _ _ b _ => hasHyp b
   | _ => false
 
+/-- Strip any `_private.<module>.<idx>.` prefix to obtain the full qualified
+user name. -/
+private def canonName (n : Name) : Name :=
+  if Lean.isPrivateName n then Lean.privateToUserName n else n
+
+/-- Full qualified name equality after stripping any `_private` prefix. -/
+private def sameName (a b : Name) : Bool :=
+  canonName a == canonName b
+
 /-- The head constant of the *leftmost application*, looking through `funext`
 and η-style lambdas that some seam theorems use. -/
 private partial def headIs (e : Expr) (n : Name) : Bool :=
   match headConst? e with
-  | some h =>
-      -- compare by *leaf* names (`mapStoreI`), which also covers the private
-      -- `_private.<Module>.<n>.<Name>` mangling and `Internal` twins
-      h == n || h.getString! == n.getString! ||
-        h.toString.endsWith ("." ++ n.toString)
+  | some h => sameName h n
   | none =>
       match e with
       | .lam _ _ b _ => headIs b n
@@ -305,10 +310,6 @@ private def argsAreTelescope (vars : Array Expr) (args : Array Expr) : Bool :=
       | .fvar x, .fvar y => x == y
       | _, _ => false
 
-/-- Name equality by leaf, so `Eq.{1}` matches `` `Eq `` and a private
-`_private…` twin matches its public name. -/
-private def sameLeaf (a b : Name) : Bool := a.getString! == b.getString!
-
 /-- The head constant of an application, with its arguments. -/
 private def appHeadArgs? (e : Expr) : Option (Name × Array Expr) :=
   let e := e.consumeMData
@@ -324,8 +325,8 @@ def strictSeamShape? (ref impl : Name) (ty : Expr)
     let oneSide (lhs rhs : Expr) : Bool :=
       match appHeadArgs? lhs, appHeadArgs? rhs with
       | some (l, ls), some (r, rs) =>
-          let isRef (n : Name) := sameLeaf n ref
-          let isImpl (n : Name) := heads.any (sameLeaf n)
+          let isRef (n : Name) := sameName n ref
+          let isImpl (n : Name) := heads.any (sameName n)
           let namesOk := (isRef l && isImpl r) || (isImpl l && isRef r)
           -- `@ref = @impl` (η-reduced) or both applied to the telescope.
           namesOk && ((ls.isEmpty && rs.isEmpty) ||
@@ -336,7 +337,7 @@ def strictSeamShape? (ref impl : Name) (ty : Expr)
     | _ =>
         match body.getAppFn with
         | .const eqName _ =>
-            if sameLeaf eqName ``Eq && body.getAppNumArgs == 3 then
+            if sameName eqName ``Eq && body.getAppNumArgs == 3 then
               let lhs := body.getArg! 1
               let rhs := body.getArg! 2
               if oneSide lhs rhs then return some (vars.size, false)
@@ -379,7 +380,10 @@ def explicitImplementedBy (env : Environment) : Array Seam := Id.run do
     if (`LeanFzn).isPrefixOf n then
       if let some impl := Lean.Compiler.getImplementedBy? env n then
         let s := impl.toString
-        let generated := s.endsWith "_impl" || s.endsWith "_override"
+        -- Only exclude Lean-elaborator generated `._impl` / `._override`
+        -- computed-field targets (which have a leading dot), never user
+        -- declarations ending in `_impl` or `_override`.
+        let generated := s.endsWith "._impl" || s.endsWith "._override"
         let privateTwin : Nat := (s.splitOn "_private.").length
         let isPriv : Bool := privateTwin > 1
         if !generated && (isPriv || !impl.isInternalDetail) then
@@ -599,28 +603,27 @@ def check (env : Environment) (implSeams csSeams : Array Seam)
   let fail (msg : String) : IO Unit := do
     failsRef.modify (· + 1)
     log.emit s!"FAIL {msg}"
-  -- 1. Inventory ↔ seams: both directions, exactly.
+  -- 1. Inventory ↔ seams: both directions, exact full qualified names.
+  let seamKey (k : Kind) (r i : Name) : String :=
+    k.toStr ++ "|" ++ (canonName r).toString ++ "|" ++ (canonName i).toString
   let invKeys : Std.HashSet String :=
     inventory.foldl (init := {}) fun s e =>
-      s.insert (e.kind.toStr ++ "|" ++ e.ref.getString! ++ "|" ++
-        e.impl.getString!)
+      s.insert (seamKey e.kind e.ref e.impl)
   for e in inventory do
     let seams := match e.kind with
       | .implBy => implSeams
       | .csimp => csSeams
-    match seams.find? (fun s => s.ref.getString! == e.ref.getString!) with
+    match seams.find? (fun s => sameName s.ref e.ref) with
     | none =>
         fail s!"inventory entry `{e.ref}` → `{e.impl}` ({e.kind.toStr}) is not a seam of the repository"
     | some s =>
-        if s.impl.getString! != e.impl.getString! then
+        if !sameName s.impl e.impl then
           fail s!"inventory entry `{e.ref}` names implementation `{e.impl}`, but the seam's is `{s.impl}`"
   for s in implSeams do
-    unless invKeys.contains (s.kind.toStr ++ "|" ++ s.ref.getString! ++ "|" ++
-        s.impl.getString!) do
+    unless invKeys.contains (seamKey s.kind s.ref s.impl) do
       fail s!"seam `{s.ref}` → `{s.impl}` (impl_by) missing from audits/native_seams.json"
   for s in csSeams do
-    unless invKeys.contains (s.kind.toStr ++ "|" ++ s.ref.getString! ++ "|" ++
-        s.impl.getString!) do
+    unless invKeys.contains (seamKey s.kind s.ref s.impl) do
       fail s!"seam `{s.ref}` → `{s.impl}` (csimp) missing from audits/native_seams.json"
   -- 2. Every inventory theorem exists and states `ref = impl` under binders.
   for e in inventory do
@@ -739,7 +742,7 @@ def csimpFromSource : List (Name × Name × Name) := [
     `LeanFzn.Engine.minGoL_eq_minGoFast),
   (`LeanFzn.Engine.dropChangeFrom, `LeanFzn.Engine.dropChangeFromFast,
     `LeanFzn.Engine.dropChangeFrom_eq_fast),
-  (`LeanFzn.Engine.litEqB, `LeanFzn.Engine.litEqFast,
+  (`LeanFzn.Solver.Propagation.litEqB, `LeanFzn.Engine.litEqFast,
     `LeanFzn.Engine.litEqB_eq_litEqFast),
   (`LeanFzn.Engine.LitTable.internArray, `LeanFzn.Engine.LitTable.internArrayFast,
     `LeanFzn.Engine.LitTable.internArray_eq_fast),
@@ -783,6 +786,10 @@ def csimpFromSource : List (Name × Name × Name) := [
     `LeanFzn.Compiler.expandPlan_eq_fast),
   (`LeanFzn.Compiler.extractConstraints, `LeanFzn.Compiler.extractConstraintsFast,
     `LeanFzn.Compiler.extractConstraints_eq_fast),
+  (`LeanFzn.Compiler.fixedModel, `LeanFzn.Compiler.fixedModelFast,
+    `LeanFzn.Compiler.fixedModel_eq_fast),
+  (`LeanFzn.Compiler.fullStore, `LeanFzn.Compiler.fullStoreFast,
+    `LeanFzn.Compiler.fullStore_eq_fast),
   (`LeanFzn.Compiler.shapeExpandModelWith,
     `LeanFzn.Compiler.shapeExpandModelWithFast,
     `LeanFzn.Compiler.shapeExpandModelWith_eq_fast),

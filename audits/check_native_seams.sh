@@ -253,8 +253,45 @@ if [ $scan_rc -ne 0 ]; then
   echo "FAIL: audits/native_seams_scan.py exited $scan_rc" >&2
   exit 1
 fi
-scan_count=$(grep -c . "$ROOT/tmp/native_seams_scan.tsv" || true)
+scan_count=$(grep -c '^[^#]' "$ROOT/tmp/native_seams_scan.tsv" || true)
 echo "native-seams: $scan_count seams in the tree"
+
+# 1b. Cross-check the source scan against audits/native_seams.json so no
+#     newly added @[csimp] or @[implemented_by] in LeanFzn/ can bypass the audit.
+#     The regex scanner cannot resolve `open` namespaces across modules, so this
+#     check matches (kind, file, ref_leaf, impl_leaf); NativeSeams.lean then
+#     enforces exact full-qualified Name equality against the Lean environment.
+if ! python3 - "$ROOT" <<'PY'
+import json, sys
+
+root = sys.argv[1]
+def leaf(name):
+    return name.rsplit(".", 1)[-1]
+
+scan = set()
+with open(root + "/tmp/native_seams_scan.tsv", encoding="utf-8") as f:
+    for line in f:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        kind, ref, impl, _thm, path = line.split("\t")
+        scan.add((kind, path, leaf(ref), leaf(impl)))
+
+data = json.load(open(root + "/audits/native_seams.json", encoding="utf-8"))
+inv = {(e["kind"], e["file"], leaf(e["ref"]), leaf(e["impl"])) for e in data["seams"]}
+
+missing_from_inv = sorted(scan - inv)
+stale_in_inv = sorted(inv - scan)
+if missing_from_inv or stale_in_inv:
+    for kind, path, ref, impl in missing_from_inv:
+        print(f"FAIL: source seam ({kind}) in {path}: {ref} -> {impl} is missing from audits/native_seams.json", file=sys.stderr)
+    for kind, path, ref, impl in stale_in_inv:
+        print(f"FAIL: inventory seam ({kind}) in {path}: {ref} -> {impl} was not found in LeanFzn/ sources", file=sys.stderr)
+    sys.exit(1)
+PY
+then
+  fail=1
+fi
 
 # 2. The scanner's self-check: every `#check` of an inventory theorem must
 #    resolve, so a renamed or deleted seam theorem fails after a build.

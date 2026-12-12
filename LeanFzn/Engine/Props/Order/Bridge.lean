@@ -174,7 +174,7 @@ image, a `0`/`1` integer in `k` fixes `i`, and a `k`-domain disjoint from
 def bool2intPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (i k : Nat) (hmem : DomConstraint.bool2intSlot i k ∈ p.constraints) : PropV2 p T :=
   { vars := (dcSlotsFull (DomConstraint.bool2intSlot i k)).toArray
-    events := #[(i, .fix), (k, .bounds), (k, .fix)]
+    events := #[(i, .fix), (k, .bounds)]
     run := fun view =>
       let di := view.doms.getD i DomC.empty
       let dk := view.doms.getD k DomC.empty

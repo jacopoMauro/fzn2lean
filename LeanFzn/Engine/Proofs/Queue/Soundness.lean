@@ -28,12 +28,12 @@ theorem pushPropPrunes_reasons_entailed {st : EngineState p T}
       simp only [Bool.false_eq_true, if_false]
       apply ih
       intro c hc
-      rw [canonClause_reasons, canonLit_reasons, Array.toList_push] at hc
+      rw [canonLit_reasons, Array.toList_push] at hc
       rcases List.mem_append.mp hc with hc | hc
       · exact h c hc
       · simp only [List.mem_singleton] at hc
         subst hc
-        exact (canonClause (canonLit st pe.1).2 pe.2).1.ent
+        exact pe.2.ent
 
 theorem insertPending_reasons_entailed {st : EngineState p T} (item : Pending)
     (h : ∀ c, c ∈ st.reasons.toList → Entailed p (T.decodeClause c.lits)) :

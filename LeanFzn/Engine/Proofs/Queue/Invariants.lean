@@ -336,9 +336,8 @@ theorem pushPropPrunes_histInv {init : Array DomC} {st : EngineState p T} (h : H
       if failed then acc
       else
         let (l, st) := canonLit st pe.1
-        let (ec, st) := canonClause st pe.2
         let rid := st.reasons.size
-        let st := { st with reasons := st.reasons.push ec }
+        let st := { st with reasons := st.reasons.push pe.2 }
         (st, pend.push { lit := l, reason := .reason rid, count := true }, false)
   change HistInv init (List.foldl f (st, pending, false) ps.toList).1
   have step : ∀ (acc : EngineState p T × Array Pending × Bool) (pe : PLit × EClause p T),
@@ -718,9 +717,8 @@ theorem pushPropPrunes_good {init : Array DomC} {st : EngineState p T} (h : Good
       if failed then acc
       else
         let (l, st) := canonLit st pe.1
-        let (ec, st) := canonClause st pe.2
         let rid := st.reasons.size
-        let st := { st with reasons := st.reasons.push ec }
+        let st := { st with reasons := st.reasons.push pe.2 }
         (st, pend.push { lit := l, reason := .reason rid, count := true }, false)
   change Good init (List.foldl f (st, pending, false) ps.toList).1
   have step : ∀ (acc : EngineState p T × Array Pending × Bool) (pe : PLit × EClause p T),

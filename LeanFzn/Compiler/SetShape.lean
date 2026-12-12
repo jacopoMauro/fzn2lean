@@ -574,11 +574,15 @@ once.  `shapeExpandModelWith_eq_fast` proves the twin equal to the
 specification, and `@[csimp]` installs it as the compiled code, so every
 proof keeps reasoning about the scanning definition. -/
 
-/-- The declaration lookups the pass performs. -/
+/-- The declaration lookups the pass performs.  `hasSetU` and `hasIntV`
+    answer type-presence checks in O(1) without materializing finite
+    domain lists (`List.range` / `sortElems`). -/
 structure ShapeLookup where
   setU : String → Option (List Int)
   intV : String → Option (List Int)
   isBool : String → Bool
+  hasSetU : String → Bool
+  hasIntV : String → Bool
 
 /-- The finite integer values of a declared type (the body of
     `modelIntValues?`). -/
@@ -594,9 +598,27 @@ def declTypeIndex (ds : List VarDeclItem) : Std.HashMap String BasicVarType :=
     | .basic ty x _ _ => acc.insert x.name ty
     | .array _ _ _ _ => acc) {}
 
+/-- Whether a declared type has a finite set universe (O(1)). -/
+def tyHasSetU : BasicVarType → Bool
+  | .setOfIntRange _ _ | .setOfIntSet _ => true
+  | _ => false
+
+/-- Whether a declared type has a finite integer value list (O(1)). -/
+def tyHasIntV : BasicVarType → Bool
+  | .intRange _ _ | .intSet _ => true
+  | _ => false
+
+theorem tyHasSetU_eq (ty : BasicVarType) : tyHasSetU ty = (setUniverse? ty).isSome := by
+  cases ty <;> rfl
+
+theorem tyHasIntV_eq (ty : BasicVarType) : tyHasIntV ty = (tyIntValues? ty).isSome := by
+  cases ty <;> rfl
+
 /-- The scanning lookups of the specification. -/
 def ShapeLookup.spec (m : Model) : ShapeLookup :=
-  ⟨modelSetUniverse? m, modelIntValues? m, modelIsBool? m⟩
+  ⟨modelSetUniverse? m, modelIntValues? m, modelIsBool? m,
+   fun n => (modelSetUniverse? m n).isSome,
+   fun n => (modelIntValues? m n).isSome⟩
 
 /-- The hash-map lookups used by the compiled pass. -/
 def ShapeLookup.ofModel (m : Model) : ShapeLookup :=
@@ -604,7 +626,13 @@ def ShapeLookup.ofModel (m : Model) : ShapeLookup :=
   ⟨fun n => idx[n]?.bind setUniverse?, fun n => idx[n]?.bind tyIntValues?,
    fun n => match idx[n]? with
      | some (.par .bool) => true
-     | _ => false⟩
+     | _ => false,
+   fun n => match idx[n]? with
+     | some ty => tyHasSetU ty
+     | none => false,
+   fun n => match idx[n]? with
+     | some ty => tyHasIntV ty
+     | none => false⟩
 
 def memberTermL (L : ShapeLookup) (taken : List String) (st : ShapeState)
     (s : Expr) (v : Int) : Option (String × ShapeState) :=
@@ -1147,8 +1175,8 @@ def shapeArgTypeOk (L : ShapeLookup) : ShapeArgType → BasicExpr → Bool
   | .intT, .lit (.int _) => true
   | .setT, .lit (.set _) => true
   | .boolT, .ident x => L.isBool x.name
-  | .intT, .ident x => (L.intV x.name).isSome
-  | .setT, .ident x => (L.setU x.name).isSome
+  | .intT, .ident x => L.hasIntV x.name
+  | .setT, .ident x => L.hasSetU x.name
   | _, _ => false
 
 /-- The expected argument types of a table-encoded scalar builtin. -/
@@ -1644,10 +1672,22 @@ theorem declTypeIndex_bool (ds : List VarDeclItem) (n : String) :
 theorem ShapeLookup.ofModel_eq_spec (m : Model) :
     ShapeLookup.ofModel m = ShapeLookup.spec m := by
   simp only [ShapeLookup.ofModel, ShapeLookup.spec, ShapeLookup.mk.injEq]
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · funext n; exact (declTypeIndex_setU m.variables n).trans rfl
   · funext n; exact (declTypeIndex_intV m.variables n).trans rfl
   · funext n; exact (declTypeIndex_bool m.variables n).trans rfl
+  · funext n
+    change _ = (modelSetUniverse?.go n m.variables).isSome
+    rw [← declTypeIndex_setU m.variables n]
+    cases h : (declTypeIndex m.variables)[n]? with
+    | none => rfl
+    | some ty => exact tyHasSetU_eq ty
+  · funext n
+    change _ = (modelIntValues?.go n m.variables).isSome
+    rw [← declTypeIndex_intV m.variables n]
+    cases h : (declTypeIndex m.variables)[n]? with
+    | none => rfl
+    | some ty => exact tyHasIntV_eq ty
 
 section SpecEq
 variable (m : Model) (taken : List String)
