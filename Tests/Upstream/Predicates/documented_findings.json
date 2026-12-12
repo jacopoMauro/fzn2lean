@@ -9,67 +9,17 @@
   "`audits/run_gates.sh` passes `--allow-documented`, so a run with only reviewed",
   "findings passes the gate; a disagreement outside every class, a new name, or",
   "a new instance count (the gate is deterministic) fails it.  A finding is",
-  "reviewed and recorded in the semantic inventory, never silently allow-listed."
+  "reviewed and recorded in the semantic inventory, never silently allow-listed.",
+  "A `gc2` field records a class whose length relation has since become a",
+  "well-formedness gate: the class stays as the value-level record of the",
+  "interpreter-vs-decomposition difference, but the harness reports its",
+  "instances under `lean_malformed` before comparing and never as findings."
  ],
- "fzn_global_cardinality_low_up": {
-  "class": [],
-  "class_only": ["cover longer than upper_bound"],
-  "witness": {
-   "xs": [1], "cover": [1, 2], "lower_bound": [0, 0], "upper_bound": [1]
-  },
-  "witness_lean": false,
-  "witness_upstream": "unsat",
-  "witness_note": "a class-only boundary pin: LeanFzn's fail-closed read of `upper_bound` rejects the model, the documented decomposition rejects it for its own reason, and no instance separates the two readings",
-  "args_order": ["xs", "cover", "lower_bound", "upper_bound"],
-  "lean": false,
-  "minizinc": true,
-  "why": [
-   "Pathological input: MiniZinc compiles `fzn_global_cardinality_low_up`",
-   "into fzn_global_cardinality.mzn, so `upper_bound` is only consulted for",
-   "the counters it builds from `cover`; a short `upper_bound` therefore",
-   "adds no constraint, and the model is satisfiable.  Lean reads",
-   "`up[i]!` for every `i < cover.length` and rejects the call because the",
-   "read is undefined, so it answers false.",
-   "Lean's reading is the fail-closed one and matches the two other",
-   "`gccLowUpProp` conjuncts (`cover.length <= low.length <= up.length`).",
-   "No FlatZinc instance the compiler emits is affected: FlatZinc rewrites",
-   "every global into its `fzn_` form with matching array lengths."
-  ]
- },
- "fzn_global_cardinality_low_up_closed": {
-  "class": [],
-  "class_only": ["short cover"],
-  "witness": {
-   "xs": [],
-   "cover": [],
-   "lower_bound": [
-    -1,
-    2,
-    -3
-   ],
-   "upper_bound": [
-    -2,
-    -3
-   ]
-  },
-  "witness": {
-   "xs": [], "cover": [], "lower_bound": [-1, 2, -3], "upper_bound": [-2, -3]
-  },
-  "witness_lean": false,
-  "witness_upstream": "sat",
-  "witness_note": "a class-only boundary pin: LeanFzn rejects the model because the closed variant's index sets disagree, the documented decomposition accepts it, and no instance separates the two readings",
-  "args_order": ["xs", "cover", "lower_bound", "upper_bound"],
-  "lean": false,
-  "minizinc": true,
-  "why": [
-   "Same root cause as `fzn_global_cardinality_low_up`, reached through the",
-   "`global_cardinality_low_up` conjunct inside the closed variant."
-  ]
- },
  "fzn_cumulative": {
-  "class": [],
+  "class": [
+   "unequal array lengths"
+  ],
   "class_only": [
-   "unequal array lengths",
    "negative duration or resource",
    "empty task set with negative capacity"
   ],
@@ -77,8 +27,9 @@
    "start": [0], "duration": [1], "resource": [1, 1], "capacity": 1
   },
   "witness_lean": false,
-  "witness_upstream": "gecode-unsat-std-sat",
+  "witness_upstream": "sat",
   "args_order": ["start", "duration", "resource", "capacity"],
+  "gc2": "`#start = #duration = #resource` is a GC2 gate (`packSchedDecodes`): the unequal-length instances in the first class are rejected as malformed before comparison and reported under `lean_malformed`; the two value-level class-only classes remain comparable.",
   "lean": "array lengths must agree and durations/resources be nonnegative, then the checkpoint capacity test; an *empty* task set with a negative capacity is rejected",
   "minizinc": "with an empty `Tasks` set MiniZinc requires only `card(index_set(start)) = 0 \\/ capacity >= 0` and ignores the array-length and nonnegativity contract, so a ground model with mismatched or negative arrays is satisfiable",
   "why": [
@@ -107,7 +58,7 @@
    "bound": [2], "is_upper_bound": true, "min_machine": 1
   },
   "witness_lean": false,
-  "witness_upstream": "gecode-unsat-std-sat",
+  "witness_upstream": "unsat",
   "witness_note": "a class-only boundary pin: LeanFzn rejects the resource above its machine bound, the documented decomposition posts no such relation; both backends answer the same on their own reading, so no separating instance exists",
   "args_order": ["start", "duration", "resource", "machine", "bound",
                  "is_upper_bound", "min_machine"],
@@ -125,14 +76,16 @@
   ]
  },
  "fzn_sum_set": {
-  "class": [
+  "class": [],
+  "class_only": [
    "weights longer than values"
   ],
   "witness": {
    "values": [1, 2], "weights": [1, 2, 3], "selected": [1, 2], "total": 3
   },
   "witness_lean": true,
-  "witness_upstream": "gecode-unsat-std-sat",
+  "witness_upstream": "sat",
+  "witness_note": "a class-only boundary pin: under the std reference oracle (`-G std`, 2026-12-04) the documented decomposition reads only `weights[j]` for `j in index_set(values)` and agrees with LeanFzn; the earlier separating answer came from the pinned Gecode `gecode/fzn_sum_set.mzn` rewrite, which the reference no longer consults",
   "args_order": ["values", "weights", "selected", "total"],
   "lean": "`sum(i in 1..n)(coeff[i] * card(values[i] \\ {i})) = c` in the array-length and set-bounds contract",
   "minizinc": "the documented decomposition reads `weights[j]` only for `j in index_set(values)`, so a longer `weights` is unread; a `set` that is not the `1..n` encoding is decided by the pinned solver's own rewrite, not this formula (see `why`)",
@@ -158,6 +111,249 @@
    "with the rewrite named, never as a disagreement and never as a class.  See",
    "the README section 'Solver rewrites' and the tests in",
    "`Tests/Audits/test_differential_policy.py`."
+  ]
+ },
+ "fzn_cumulatives_decomp": {
+  "class": [
+   "machine outside the bound range"
+  ],
+  "witness": {
+   "start": [
+    0
+   ],
+   "duration": [
+    0
+   ],
+   "resource": [
+    -2
+   ],
+   "machine": [
+    3
+   ],
+   "bound": [
+    3,
+    3
+   ],
+   "is_upper_bound": true
+  },
+  "witness_lean": false,
+  "witness_upstream": "sat",
+  "args_order": [
+   "start",
+   "duration",
+   "resource",
+   "machine",
+   "bound",
+   "is_upper_bound"
+  ],
+  "lean": "every task's machine number must lie in 1..len(bound) (`cumulativesShapeB`), so a task on machine 3 with two bounds is rejected",
+  "minizinc": "the std decomposition posts one cumulative per machine in index_set(bound); a task on any other machine is unconstrained, so the model is satisfiable",
+  "why": [
+   "Found by the V2 solver-verdict run under the std reference oracle",
+   "(2026-12-04): three instances with a machine number outside",
+   "1..len(bound).  `fzn_cumulatives` records the same boundary as its",
+   "class-only `machine outside the bound range`; the decomposition form has",
+   "no `min_machine`, so LeanFzn reads the numbers 1-based.  LeanFzn's reading",
+   "is the fail-closed one (GC3): a task assigned to a machine that has no",
+   "bound has no capacity to respect, and the documented sentence gives it",
+   "no meaning."
+  ]
+ },
+ "fzn_seq_precede_chain_int": {
+  "class": [
+   "all values negative"
+  ],
+  "witness": {
+   "xs": [
+    -2
+   ]
+  },
+  "witness_lean": true,
+  "witness_upstream": "unsat",
+  "args_order": [
+   "xs"
+  ],
+  "lean": "the documented sentence: every positive i is preceded by i-1; an array with no positive value satisfies it vacuously",
+  "minizinc": "the std decomposition declares H over lb_array(xs)..ub_array(xs) but assigns H[f] = max(xs[f], 0), which is outside that range when every value is negative, so the model is unsatisfiable",
+  "why": [
+   "An upstream decomposition defect, recorded under GC1 of",
+   "`specification/flatzinc_specification_assumptions.md`: the documented",
+   "sentence is the reference and LeanFzn follows it.  Chuffed's native",
+   "`chuffed_seq_precede` agrees with LeanFzn.  Reproduction and suggested",
+   "fix: `specification/bug_minizinc.md`, item 4."
+  ]
+ },
+ "set_le_reif": {
+  "class": [
+   "empty first set with b false"
+  ],
+  "witness": {
+   "s": [],
+   "t": [
+    1
+   ],
+   "b": false
+  },
+  "witness_lean": false,
+  "witness_upstream": "sat",
+  "args_order": [
+   "s",
+   "t",
+   "b"
+  ],
+  "lean": "b <-> s <= t in the lexicographic order of the sorted elements (G5); {} is the least set, so b must be true",
+  "minizinc": "std `nosets.mzn` defines set_le_reif with `if ub(s) = {} then true`, which drops b, so `set_le_reif({}, t, false)` is satisfiable",
+  "why": [
+   "An upstream decomposition defect, recorded under GC1 of",
+   "`specification/flatzinc_specification_assumptions.md`.  The sibling",
+   "`set_lt_reif` binds b in the same branch (`b = (card(t) >= 1)`), and",
+   "`set_le` itself is right; only the reified `set_le` loses b.",
+   "Reproduction: `specification/bug_minizinc.md`, item 8."
+  ]
+ },
+ "fzn_link_set_to_booleans": {
+  "class": [
+   "set outside 1..#bs"
+  ],
+  "witness": {
+   "s": [
+    0
+   ],
+   "bs": [
+    false,
+    false
+   ]
+  },
+  "witness_lean": false,
+  "witness_upstream": "sat",
+  "witness_note": "LeanFzn enforces the handbook superset condition and rejects the set element 0; the std decomposition never reads it and accepts the empty `bs` constraint",
+  "args_order": [
+   "s",
+   "bs"
+  ],
+  "lean": "the handbook's shape condition `index_set(bs) ⊇ possible values of s` is a GC1 conjunct (`linkSetBoolsProp`), so a set containing 0 with a two-element `bs` is false",
+  "minizinc": "the std decomposition posts only `bs[i] <-> i in s` for `i in index_set(bs)`; it never reads a set element outside that index set, so `{0}` with `[false,false]` is satisfiable",
+  "why": [
+   "The documented sentence is the reference (GC1 of",
+   "`specification/flatzinc_specification_assumptions.md`); the handbook",
+   "requires the index set of `bs` to cover every possible value of `s`.",
+   "The shape store has no possible-value data for a variable set, so this",
+   "cannot be a GC2 decoder gate; it is a value-level conjunct instead.",
+   "Gecode's native propagator rejects the witness, while std, Chuffed and",
+   "CP-SAT accept it (`specification/bug_minizinc.md`, `Not bugs`).  The",
+   "class is restricted to instances where the std representation conjunct",
+   "holds, because otherwise both sides answer false and there is no",
+   "divergence to record."
+  ]
+ },
+ "fzn_bin_packing": {
+  "class": [
+   "documented assumption violated"
+  ],
+  "witness": {
+   "capacity": 5,
+   "bin": [
+    1
+   ],
+   "weight": [
+    -1
+   ]
+  },
+  "witness_lean": false,
+  "witness_upstream": "sat",
+  "args_order": [
+   "capacity",
+   "bin",
+   "weight"
+  ],
+  "lean": "the handbook sentence under its stated assumptions (every weight and the capacity nonnegative); `binPackingProp` keeps both as conjuncts, so a call that breaks one is false",
+  "minizinc": "the std `bin_packing` wrapper asserts the assumptions, but the FlatZinc-level `fzn_bin_packing` decomposition does not check them; with a negative weight it is satisfiable",
+  "why": [
+   "A call outside the documented contract, recorded under GC1 of",
+   "`specification/flatzinc_specification_assumptions.md`.  Gecode's",
+   "native propagator rejects these calls instead of answering."
+  ]
+ },
+ "fzn_geost": {
+  "class": [
+   "single object with out-of-range kind"
+  ],
+  "witness": {
+   "k": 1,
+   "rect_size": [
+    0,
+    -3
+   ],
+   "rect_offset": [
+    -1
+   ],
+   "shape": [],
+   "xs": [
+    1,
+    -1
+   ],
+   "kind": [
+    2
+   ]
+  },
+  "witness_lean": false,
+  "witness_upstream": "sat",
+  "args_order": [
+   "k",
+   "rect_size",
+   "rect_offset",
+   "shape",
+   "xs",
+   "kind"
+  ],
+  "lean": "`geostGates` requires every `kind[o]` to lie in `1..shape.length`, so the out-of-range kind makes the call false",
+  "minizinc": "`fzn_geost.mzn` reads `shape[kind[o]]` only inside `forall (o1, o2 in OBJECTS where o1 < o2)`; one object makes that loop vacuous, so the model is satisfiable",
+  "why": [
+   "A fail-closed over-rejection under GC3 of",
+   "`specification/flatzinc_specification_assumptions.md`: the",
+   "value-dependent `shape[kind[o]]` lookup is undefined, while the",
+   "documented pairwise sentence has no pair to check and is vacuously",
+   "true.  The harness found the instance in a targeted random run",
+   "(`k = 1`, one object with `kind = 2` and an empty `shape`); LeanFzn",
+   "answers false, upstream is sat."
+  ]
+ },
+ "fzn_geost_bb": {
+  "class": [
+   "no objects with short bounds"
+  ],
+  "witness": {
+   "k": 3,
+   "rect_size": [],
+   "rect_offset": [],
+   "shape": [],
+   "xs": [],
+   "kind": [],
+   "lower_bound": [],
+   "upper_bound": []
+  },
+  "witness_lean": false,
+  "witness_upstream": "sat",
+  "args_order": [
+   "k",
+   "rect_size",
+   "rect_offset",
+   "shape",
+   "xs",
+   "kind",
+   "lower_bound",
+   "upper_bound"
+  ],
+  "lean": "`geostBbGates` requires `k <= lower_bound.length` and `k <= upper_bound.length` even when `kind` is empty, so the call is false",
+  "minizinc": "`fzn_geost_bb.mzn` posts the bounds inside `forall (o in OBJECTS)` with `OBJECTS = index_set(kind)`; an empty `kind` makes that loop vacuous and never reads `lower_bound`/`upper_bound`, so the model is satisfiable",
+  "why": [
+   "A fail-closed over-rejection, recorded under GC3 of",
+   "`specification/flatzinc_specification_assumptions.md`.  The",
+   "`fzn_geost` conjunct is vacuous for the same empty object set, so the",
+   "bound arrays are the only unread arguments and the documented",
+   "decomposition has no constraint to violate.  The harness found the",
+   "instance in the empty-array edge case of the C2 structured run",
+   "(`k = 3`, all arrays empty); LeanFzn answers false, upstream is sat."
   ]
  }
 }

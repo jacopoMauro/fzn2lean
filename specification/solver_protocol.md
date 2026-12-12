@@ -211,11 +211,13 @@ for genuine search exhaustion.
    - `sat`/`optimal`/`unsat` → pass through the corresponding solution blocks
      and marker(s), wrapper exit 0.
    - `incomplete` → incumbents, then `=====UNKNOWN=====` only if none.
-   - `unsupported`/`compile` → `=====UNSUPPORTED=====`, wrapper exit 0.
+   - `unsupported`/`compile` → `=====UNSUPPORTED=====`, wrapper exit 0
+     (including floating-point models classified by `Parser/FloatScan` after a
+     parse failure).
    - `usage`/`io`/`internal` → `=====ERROR=====`, nonzero wrapper exit.
    - `model_parse` → `=====UNSUPPORTED=====` (P0 default; documented assumption
-     that MiniZinc produced valid FlatZinc). This preserves the float smoke case
-     and is a non-answer.
+     that MiniZinc produced valid FlatZinc; covers non-float syntax outside the
+     supported parser grammar and is a non-answer).
    - unknown `event`, wrong type, missing metadata, duplicate ids, unknown
      output names, post-terminal solutions, conflicting terminals, missing
      terminal at unexpected EOF → `=====ERROR=====`, nonzero wrapper exit.

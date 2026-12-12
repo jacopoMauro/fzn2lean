@@ -13,9 +13,11 @@ that would reintroduce that dependency.
 | `Engine/` | Domains, literals, trail, clauses, queue, analysis, search and reduction |
 | `Engine/Props/` | Generic, arithmetic, Boolean, linear, order, element and all-different propagators |
 | `Integration/Public/` | Core-only source solving, partial optimization, seed reuse, incumbent policies, LNS and the parallel portfolio |
-| `Cli/` | Python subprocess tests of exit codes, output, options and checked witnesses |
+| `Specification/` | Kernel-checked acceptance tests for the AST-only `UpstreamHolds` reference library (`UpstreamTest.lean`) |
+| `Upstream/` | Per-predicate differential harness (`differential.py`, `ValueOracle.lean`, `--solver-verdict`, `--var-args`, `--const-args`) and G-series assumption tests; see [Upstream/README.md](Upstream/README.md) |
+| `Cli/` | Python subprocess tests of exit codes, output, options, gate refusals, float diagnostics, signal stats and checked witnesses |
 | `Architecture/` | Imports, cycles, active proof holes and public/test independence from Legacy |
-| `Audits/` | Benchmark outcomes and strategy classifications (`test_performance_outcomes.py`, `test_strategy_outcomes.py`), oracle and release-gate failure paths (`test_oracle_gates.py`, `test_release_gates.py`), the semantic-inventory failure paths (`test_semantic_inventory.py`), the minimal-repository audit (`test_repo_minimal.py`), and MiniZinc wrapper streaming/flags (`test_validation_scripts.py`) |
+| `Audits/` | Benchmark outcomes and strategy classifications (`test_performance_outcomes.py`, `test_strategy_outcomes.py`), differential policy/fixtures/structured suites (`test_differential_policy.py`, `test_differential_fixtures.py`, `test_differential_structured.py`), oracle and release-gate failure paths (`test_oracle_gates.py`, `test_release_gates.py`), semantic-inventory failure paths (`test_semantic_inventory.py`), minimal-repository audit (`test_repo_minimal.py`), and MiniZinc wrapper protocol/streaming/flags (`test_wrapper_protocol.py`, `test_validation_scripts.py`) |
 | `Fixtures/Solver/` | Shared FlatZinc regressions used by current tests |
 
 `Tests` is the maintained Lean test library. Python tests run separately.
@@ -59,9 +61,12 @@ rebuild every native executable.
 .lake/build/bin/tests_integration_core_seed
 .lake/build/bin/tests_integration_portfolio
 python3 -B Tests/Cli/test_admission.py
+python3 -B Tests/Cli/test_restricted_rows.py
 python3 -B Tests/Cli/test_solve.py
 python3 -B Tests/Cli/test_protocol.py
+python3 -B Tests/Cli/test_signal_stats.py
 python3 -B Tests/Cli/test_check_separators.py
+python3 -B Tests/Cli/test_float_message.py
 python3 -B Tests/Cli/test_gate.py
 python3 -B Tests/Audits/test_release_gates.py
 python3 -B Tests/Audits/test_semantic_inventory.py
@@ -109,7 +114,7 @@ bash audits/run_gates.sh
 
 The full gate builds current libraries and all registered executable targets,
 runs applicable native/Python suites, proof/import audits, witness checks, the
-public quick suite and optional independent Gecode coverage fuzz. The retired
+public quick suite and mandatory independent Gecode coverage fuzz. The retired
 Legacy battery, harness fuzz and Core/Legacy differential are removed; these
 checks are not reported as passing. Small exhaustive comparisons remain in the
 compiler array suite.

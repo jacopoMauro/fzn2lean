@@ -23,6 +23,7 @@ import LeanFzn.Engine.Props.Ne
 import LeanFzn.Engine.Props.AllDiff
 import LeanFzn.Engine.Props.Bool
 import LeanFzn.Engine.Props.Linear
+import LeanFzn.Engine.Props.ExtremeBounds
 import LeanFzn.Engine.Props.Arith
 import LeanFzn.Engine.Props.Order
 import LeanFzn.Engine.Props.LinearExt
@@ -226,7 +227,7 @@ family.  Each carries the explicit constraint-membership proof, and every
 domain-reading propagator also carries the initial-domain `hinit` obtained
 from `initReady`.  `boolClauseSlot` is additionally seeded as an ordinary
 clause, so it has both a clause and a dedicated event-driven propagator. -/
-def propsOf (p : CompiledProblem DomConstraint) (T : LitTable) (init : Array DomC)
+def propsOfBase (p : CompiledProblem DomConstraint) (T : LitTable) (init : Array DomC)
     (hinit : ∀ dc ∈ p.constraints, ∀ s ∈ dcSlotsFull dc,
       DomC.ofDom? (p.domains.getD s Dom.empty) = some (init.getD s DomC.empty)) :
     Array (PropV2 p T) :=
@@ -251,7 +252,7 @@ def propsOf (p : CompiledProblem DomConstraint) (T : LitTable) (init : Array Dom
           (by simpa [hx] using List.mem_toArray.mp x.2)
     | .linLe cs is b =>
         linLePropWith p T cs is b
-          (by simpa [hx] using List.mem_toArray.mp x.2)
+          (linImplied_of_mem (by simpa [hx] using List.mem_toArray.mp x.2))
     | .plusSlot i j k =>
         plusPropWith p T i j k
           (by simpa [hx] using List.mem_toArray.mp x.2)
@@ -274,10 +275,18 @@ def propsOf (p : CompiledProblem DomConstraint) (T : LitTable) (init : Array Dom
         maxPairPropWith p T o0 o1 r
           (by simpa [hx] using List.mem_toArray.mp x.2)
     | .minGen os r =>
-        minGenPropWith p T os r
+        propCheckV2With p T (.minGen os r) init
+          (by
+            have h := hinit x.1 (List.mem_toArray.mp x.2)
+            rw [hx] at h
+            simpa [dcSlotsFull] using h)
           (by simpa [hx] using List.mem_toArray.mp x.2)
     | .maxGen os r =>
-        maxGenPropWith p T os r
+        propCheckV2With p T (.maxGen os r) init
+          (by
+            have h := hinit x.1 (List.mem_toArray.mp x.2)
+            rw [hx] at h
+            simpa [dcSlotsFull] using h)
           (by simpa [hx] using List.mem_toArray.mp x.2)
     | .divGen o1 o2 r =>
         divPropWith p T o1 o2 r
@@ -372,19 +381,19 @@ def propsOf (p : CompiledProblem DomConstraint) (T : LitTable) (init : Array Dom
             exact h)
           (by simpa [hx] using List.mem_toArray.mp x.2)
 
-/-- Every propagator registered by `propsOf` satisfies the pruning
+/-- Every propagator registered by `propsOfBase` satisfies the pruning
 contract: each explicit family wrapper supplies the per-family
 `*_prune_lit_none` fact, and the generic fallback never prunes. -/
-theorem propsOf_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable)
+theorem propsOfBase_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable)
     (init : Array DomC)
     (hinit : ∀ dc ∈ p.constraints, ∀ s ∈ dcSlotsFull dc,
       DomC.ofDom? (p.domains.getD s Dom.empty) = some (init.getD s DomC.empty)) :
-    PropsSound p T (propsOf p T init hinit) := by
+    PropsSound p T (propsOfBase p T init hinit) := by
   intro id pr hid
-  have hpr : pr ∈ propsOf p T init hinit := by
+  have hpr : pr ∈ propsOfBase p T init hinit := by
     rw [Array.mem_iff_getElem?]
     exact ⟨id, hid⟩
-  unfold propsOf at hpr
+  unfold propsOfBase at hpr
   rw [Array.mem_map] at hpr
   obtain ⟨x, _, hxpr⟩ := hpr
   rw [← hxpr]
@@ -396,7 +405,8 @@ theorem propsOf_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable)
   case h_3 ps ns heq =>
     exact boolClausePropWith_pruneSound ps ns (heq ▸ List.mem_toArray.mp x.2)
   case h_4 cs is b heq =>
-    exact linLePropWith_pruneSound cs is b (heq ▸ List.mem_toArray.mp x.2)
+    exact linLePropWith_pruneSound cs is b
+      (linImplied_of_mem (heq ▸ List.mem_toArray.mp x.2))
   case h_5 i j k heq =>
     exact plusPropWith_pruneSound i j k (heq ▸ List.mem_toArray.mp x.2)
   case h_6 i j k heq =>
@@ -412,9 +422,19 @@ theorem propsOf_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable)
   case h_11 o0 o1 r heq =>
     exact maxPairPropWith_pruneSound o0 o1 r (heq ▸ List.mem_toArray.mp x.2)
   case h_12 os r heq =>
-    exact minGenPropWith_pruneSound os r (heq ▸ List.mem_toArray.mp x.2)
+    exact propCheckV2With_pruneSound p T (.minGen os r) init
+      (by
+        have h := hinit x.val (List.mem_toArray.mp x.2)
+        rw [heq] at h
+        simpa [dcSlotsFull] using h)
+      (heq ▸ List.mem_toArray.mp x.2)
   case h_13 os r heq =>
-    exact maxGenPropWith_pruneSound os r (heq ▸ List.mem_toArray.mp x.2)
+    exact propCheckV2With_pruneSound p T (.maxGen os r) init
+      (by
+        have h := hinit x.val (List.mem_toArray.mp x.2)
+        rw [heq] at h
+        simpa [dcSlotsFull] using h)
+      (heq ▸ List.mem_toArray.mp x.2)
   case h_14 o1 o2 r heq =>
     exact divPropWith_pruneSound o1 o2 r (heq ▸ List.mem_toArray.mp x.2)
   case h_15 o1 o2 r heq =>
@@ -473,6 +493,43 @@ theorem propsOf_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable)
   case h_41 =>
     exact propCheckV2With_pruneSound p T x.val init
       (hinit x.val (List.mem_toArray.mp x.2)) (List.mem_toArray.mp x.2)
+
+/-- The fixed propagation table: one propagator per compiled constraint
+(`propsOfBase`), followed by the redundant linear budgets implied by the
+n-ary extremes (`extremePropsOf`), so `maxGen`/`minGen` bounds propagate
+while their exact value is checked at complete assignments. -/
+def propsOf (p : CompiledProblem DomConstraint) (T : LitTable) (init : Array DomC)
+    (hinit : ∀ dc ∈ p.constraints, ∀ s ∈ dcSlotsFull dc,
+      DomC.ofDom? (p.domains.getD s Dom.empty) = some (init.getD s DomC.empty)) :
+    Array (PropV2 p T) :=
+  propsOfBase p T init hinit ++ extremePropsOf p T
+
+theorem extremePropsOf_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable) :
+    ∀ pr ∈ extremePropsOf p T, PropV2.PruneSound pr := by
+  intro pr hpr
+  unfold extremePropsOf at hpr
+  rw [List.mem_toArray, List.mem_flatMap] at hpr
+  obtain ⟨x, _, hx⟩ := hpr
+  rw [List.mem_map] at hx
+  obtain ⟨q, _, rfl⟩ := hx
+  exact linLePropWith_pruneSound _ _ _ _
+
+/-- Every propagator registered by `propsOf` satisfies the pruning
+contract. -/
+theorem propsOf_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC)
+    (hinit : ∀ dc ∈ p.constraints, ∀ s ∈ dcSlotsFull dc,
+      DomC.ofDom? (p.domains.getD s Dom.empty) = some (init.getD s DomC.empty)) :
+    PropsSound p T (propsOf p T init hinit) := by
+  intro id pr hid
+  have hpr : pr ∈ propsOf p T init hinit := by
+    rw [Array.mem_iff_getElem?]
+    exact ⟨id, hid⟩
+  unfold propsOf at hpr
+  rcases Array.mem_append.mp hpr with h | h
+  · obtain ⟨id', hid'⟩ := Array.mem_iff_getElem?.mp h
+    exact propsOfBase_pruneSound p T init hinit id' pr hid'
+  · exact extremePropsOf_pruneSound p T pr h
 
 /-- Intern a denotation-level clause and add it to the database. -/
 def addClauseDen (p : CompiledProblem DomConstraint) (T : LitTable)
@@ -1736,8 +1793,8 @@ bound computation. -/
 theorem trimReasonsStats_histInv {init : Array DomC} {st : EngineState p T}
     (h : HistInv init st) : HistInv init st.trimReasonsStats := by
   obtain ⟨hslot, htrail⟩ := h
-  exact ⟨SlotHistory.congr hslot rfl rfl (fun s => rfl),
-    TrailInv.congr htrail rfl rfl rfl rfl rfl⟩
+  exact ⟨SlotHistory.congr hslot (by simp) (by simp) (fun s => by simp),
+    TrailInv.congr htrail (by simp) (by simp) (by simp) (by simp) (by simp)⟩
 
 /-! ## R1: root-invariant transport for the CDCL loop
 
@@ -1994,6 +2051,9 @@ else
           let st := st0.trimReasonsStats
           have hroot9 : RootInv p T init st :=
             hroot8.trimReasonsStats
+          have hprops4' : PropsSound p T st.props := by
+            rw [show st.props = st0.props by simp [st]]
+            exact hprops4
           match hassert : a.asserting with
           | some l =>
               have hpending' : PendingRoot p st
@@ -2009,13 +2069,13 @@ else
                 exact hspec.unit_at_root lc0 l hlearn hassert hbj
               search p T init o prio orders st
                 #[{ lit := l, reason := .learned id, count := true }]
-                hroot9 hpending' hprops4 f
+                hroot9 hpending' hprops4' f
           | none =>
               -- No current-level literal: the learned clause is
               -- falsified at the backjump level; Core makes no
               -- claim here (give up).
               ⟨giveUpWith st "missing asserting literal", giveUpWith_rootInv hroot9 _,
-                giveUpWith_props hprops4 "missing asserting literal"⟩
+                giveUpWith_props hprops4' "missing asserting literal"⟩
 termination_by 2 * f + 1
 def searchDecision (p : CompiledProblem DomConstraint) (T : LitTable)
     (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
@@ -2045,10 +2105,13 @@ if hrs : restartDue o st && st.level > 0 then
   let st := st0.trimReasonsStats
   have hroot5 : RootInv p T init st :=
     hroot4.trimReasonsStats
+  have hprops4 : PropsSound p T st.props := by
+    rw [show st.props = st0.props by simp [st]]
+    exact hprops3
   have hpending' : PendingRoot p st #[] := by
     intro h0 item hit
     simp at hit
-  search p T init o prio orders st #[] hroot5 hpending' hprops3 f
+  search p T init o prio orders st #[] hroot5 hpending' hprops4 f
 else
   let s := atomSlot l.lit.atom
   -- Under `incumbent` the phase array is the round's
@@ -2123,10 +2186,13 @@ if hrs : restartDue o st && st.level > 0 then
   let st := st0.trimReasonsStats
   have hroot5 : RootInv p T init st :=
     hroot4.trimReasonsStats
+  have hprops4 : PropsSound p T st.props := by
+    rw [show st.props = st0.props by simp [st]]
+    exact hprops3
   have hpending' : PendingRoot p st #[] := by
     intro h0 item hit
     simp at hit
-  search p T init o prio orders st #[] hroot5 hpending' hprops3 f
+  search p T init o prio orders st #[] hroot5 hpending' hprops4 f
 else ⟨giveUpWith st "no selectable slot and an empty domain",
   giveUpWith_rootInv hroot2 _,
   giveUpWith_props hprops2 "no selectable slot and an empty domain"⟩

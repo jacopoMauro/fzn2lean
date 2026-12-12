@@ -3671,7 +3671,7 @@ theorem bool_eq_not_globals : "bool_eq" ∉ globalsNames := by decide
     constraint whose name is outside the global fragment. -/
 theorem rewriteConstraint_output {se : SetExpansion} {c : ConstraintItem}
     {cs : List ConstraintItem} (h : rewriteConstraint se c = some cs) :
-    ∀ c' ∈ cs, c' = c ∨ c'.name.name ∉ globalsNames := by
+    ∀ c' ∈ cs, c' = c ∨ GateNeutral c' := by
   rcases c with ⟨nm, args, anns⟩
   unfold rewriteConstraint at h
   split at h
@@ -3686,12 +3686,14 @@ theorem rewriteConstraint_output {se : SetExpansion} {c : ConstraintItem}
         have hcs : cs = [pinBoolConstraint b true] := (Option.some.inj h).symm
         rw [hcs, List.mem_singleton] at hc'
         subst hc'
-        exact Or.inr (by simp [pinBoolConstraint, bool_not_not_globals])
+        exact Or.inr (gateNeutral_of_not_linear (by simp [pinBoolConstraint, bool_not_not_globals])
+              (by simp [pinBoolConstraint, linearPairNames]))
       · intro c' hc'
         have hcs : cs = [falseConstraint] := (Option.some.inj h).symm
         rw [hcs, List.mem_singleton] at hc'
         subst hc'
-        exact Or.inr (by simp [falseConstraint, int_lin_le_not_globals])
+        exact Or.inr ⟨by simp [falseConstraint, int_lin_le_not_globals],
+            fun _ => ⟨[], [], _, rfl, rfl⟩⟩
     · rename_i hnone
       split at h
       case isTrue => cases h
@@ -3718,17 +3720,20 @@ theorem rewriteConstraint_output {se : SetExpansion} {c : ConstraintItem}
             have hcs : cs = [boolEqConstraint b hz.name] := (Option.some.inj h).symm
             rw [hcs, List.mem_singleton] at hc'
             subst hc'
-            exact Or.inr (by simp [boolEqConstraint, bool_eq_not_globals])
+            exact Or.inr (gateNeutral_of_not_linear (by simp [boolEqConstraint, bool_eq_not_globals])
+              (by simp [boolEqConstraint, linearPairNames]))
         · intro c' hc'
           have hcs : cs = [pinBoolConstraint b true] := (Option.some.inj h).symm
           rw [hcs, List.mem_singleton] at hc'
           subst hc'
-          exact Or.inr (by simp [pinBoolConstraint, bool_not_not_globals])
+          exact Or.inr (gateNeutral_of_not_linear (by simp [pinBoolConstraint, bool_not_not_globals])
+              (by simp [pinBoolConstraint, linearPairNames]))
         · intro c' hc'
           have hcs : cs = [pinBoolConstraint b false] := (Option.some.inj h).symm
           rw [hcs, List.mem_singleton] at hc'
           subst hc'
-          exact Or.inr (by simp [pinBoolConstraint, bool_not_not_globals])
+          exact Or.inr (gateNeutral_of_not_linear (by simp [pinBoolConstraint, bool_not_not_globals])
+              (by simp [pinBoolConstraint, linearPairNames]))
         · cases h
       · split at h
         · rename_i z hz
@@ -3741,12 +3746,14 @@ theorem rewriteConstraint_output {se : SetExpansion} {c : ConstraintItem}
               (Option.some.inj h).symm
             rw [hcs, List.mem_singleton] at hc'
             subst hc'
-            exact Or.inr (by simp [pinBoolConstraint, bool_not_not_globals])
+            exact Or.inr (gateNeutral_of_not_linear (by simp [pinBoolConstraint, bool_not_not_globals])
+              (by simp [pinBoolConstraint, linearPairNames]))
         · intro c' hc'
           have hcs : cs = [falseConstraint] := (Option.some.inj h).symm
           rw [hcs, List.mem_singleton] at hc'
           subst hc'
-          exact Or.inr (by simp [falseConstraint, int_lin_le_not_globals])
+          exact Or.inr ⟨by simp [falseConstraint, int_lin_le_not_globals],
+            fun _ => ⟨[], [], _, rfl, rfl⟩⟩
         · intro c' hc'
           have hcs : cs = [] := (Option.some.inj h).symm
           rw [hcs] at hc'
@@ -4140,8 +4147,7 @@ theorem wf_setExpand {taken : List String} {m : Model} {se : SetExpansion}
     · obtain ⟨params, hsig, hF⟩ :=
         rewriteConstraint_wf inv hwf hpred hc hcs c' hc'cs
       obtain ⟨vs, hev⟩ := exists_mapM_eval_of_forall2 (m := se.model) hndSe hF
-      exact ⟨params, hsig, vs, hF, hev,
-        fullDecodes_true_of_not_mem_globals hng _ _⟩
+      exact ⟨params, hsig, vs, hF, hev, fullDecodes_of_gateNeutral hng hev _⟩
 
 end LeanFzn.Compiler
 

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "review_date": "2026-11-16",
+  "review_date": "2026-12-06",
   "upstream_commit": "c3448c48e7f05f13805616cfd1b9e94972eef58c",
   "review_kind": "Source-contract review; not a formal proof of conformance to upstream prose or an independent human review.",
   "scope": "All 218 active stdSig/globalsSig predicate names, all published builtin/function entries, five explicitly excluded globals, and declaration/model rules. Unlisted global names are unsupported, not implicitly covered.",
@@ -14,31 +14,31 @@
   "reviewed_files": {
     "audits/check_semantic_inventory.py": "78ef546cca064406d4fe27fa5af9784aee17cc127ea38c3a154c370ebe47d007",
     "Tests/Audits/test_semantic_inventory.py": "9940d9ac1ca838cfba14cb6cc514440bc7654234634e89465bfa37010938644d",
-    "Tests/Semantics/Conformance.lean": "7faa45f486cda0fbbbf892a28e034e0b89fe3cc68b8bafe5ce34295010a0d4f3",
+    "Tests/Semantics/Conformance.lean": "cdcdb24dc2f0364d78d6879f0751e40a2494551797f9ca713d1f7fd31e645258",
     "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a",
     "lake-manifest.json": "f9eca6d470343b7661348d3af949b2a9f863dd4dcd93c887cd4fa6db1ff2cc6d",
     "LeanFzn/Syntax/AST.lean": "00cc026927dbad373e940cab287681e0fbc2e0547b741448d8a0a6cbca51b606",
     "LeanFzn/Checker/Runtime/Solution.lean": "70bc662300ef82b48112117bfc0ad567c4dc5127267a4f775fc845d75554acea",
     "LeanFzn/Semantics/ValueEquality.lean": "e9a8dd3686475bd159ca468bdc7d9b7a6ded204e4cd92076a9294b08bdae1b26",
-    "LeanFzn/Semantics/Model.lean": "36bb43a65ba07eec9111d9d4a2b24463f0c174ea697d0f801f34d3983778c333",
+    "LeanFzn/Semantics/Model.lean": "5c25c09db2721f76889ec063582e517184f6ccd9316233e2db22b42ba78a5a95",
     "LeanFzn/Semantics/Evaluation.lean": "d4688e489b56d3d5c5a4a99babfb5b825b402c12997195bde5a0bd9bfa64e615",
-    "LeanFzn/Semantics/Globals.lean": "0984737774b2cec027d46c56a086753f3e26ee1d8216d690745407601d75720d",
+    "LeanFzn/Semantics/Globals.lean": "c8b8854cbbd8cd020c94e82c4b7f1f634c0d893042075597fb3f80c3253dc400",
     "LeanFzn/Semantics/StdLib.lean": "4706bdf467f8a69f0c70144febff8f273a300e41b132d77d469858970836856c",
     "LeanFzn/Semantics/Globals/AllDiffCounting.lean": "f274d22d32ef834c25190255c124db5fd13d22270909ed57b315cf8cdf0f9c69",
-    "LeanFzn/Semantics/Globals/Channeling.lean": "c84bb1301e4a8fc170a8a8babfc18cd87a5ab77428e288f81fb627377ab319ad",
+    "LeanFzn/Semantics/Globals/Channeling.lean": "00215304dc21129f33251e845388d8522b1cc7758c4e0bb9c63ebc392ded4010",
     "LeanFzn/Semantics/Globals/Common.lean": "5896c5992b98b4f3a3bca4432e3a24fa714a3183b4ce27220bf1c6d0a92c071a",
-    "LeanFzn/Semantics/Globals/Counting.lean": "9c8d0100f8e4241c99fc6d7031b807a6c217e49bfd2b1686bb1f9aa2ca4b5734",
-    "LeanFzn/Semantics/Globals/Graph.lean": "3879e3dedcbd5a91fe71cdba8194b5510aa432ba46a08134f648ead8a0ed309b",
-    "LeanFzn/Semantics/Globals/LexChain.lean": "645a3d770b3a7e77ff24642d474edd55222b11e84e84eedf0eef75bc81ac4d9f",
-    "LeanFzn/Semantics/Globals/LexSort.lean": "6688dfc01568d2820bdda02d51e7a7ff9f1d0521773c65f79f1474c06c2a0684",
-    "LeanFzn/Semantics/Globals/PackSched.lean": "b733ef45a8e41704df6aead091c18ad202d62831c77b31b783998077b7a9d9a6",
+    "LeanFzn/Semantics/Globals/Counting.lean": "902a8c211a934ff10d1d62b2a8e536a5f5532968c577037a41ff2c43f57e8fc9",
+    "LeanFzn/Semantics/Globals/Graph.lean": "bff2fed5c71733b53cb3351462264ef650681e74404666f58e67811e6fb961f2",
+    "LeanFzn/Semantics/Globals/LexChain.lean": "3af19cce6a4d71c5cc95ea63207d1799dfc3f9d429ff86bd3d705d40a09d0680",
+    "LeanFzn/Semantics/Globals/LexSort.lean": "4b589d73a33fd5bc0bf1c55023bdb3725d181f7d2a413fb2bafe3fce023df147",
+    "LeanFzn/Semantics/Globals/PackSched.lean": "f1605665071c0cec41704bf48544316b33fa7cccf6eaef2e92cd465fd83d8fd4",
     "LeanFzn/Semantics/Globals/Regular.lean": "79d713bfc8a363c093408de009d611d517b1e314ea783cbce3281c1ad2c61452",
-    "LeanFzn/Semantics/Globals/Sched2.lean": "eed8dcad1510d09f1b255953ee3bcbf37addf23f4997c310fd5fbca99b41dc8c",
-    "LeanFzn/Semantics/Globals/SetMath.lean": "3f434a13be267f650e57d22007aa245ae6f6ad0c4640f6e9ba3aef43a6cfa02d",
+    "LeanFzn/Semantics/Globals/Sched2.lean": "dc54f2711005bdd921350faf055acf96bcf127d9785a5449df532966060f67db",
+    "LeanFzn/Semantics/Globals/SetMath.lean": "2b377bdc893a19707a2f8df8276dfd81b6c1ee5647696d912e1dbf903938d9a6",
     "LeanFzn/Parser/Grammar.lean": "2aecaf4d3a5843a67356639d421a23a70c909c6853d768621fd66938f3c41e9a",
     "LeanFzn/Integration/Config/Annotations.lean": "2d66e37dfec0ae43ada318b8d6f0b5bb0b0c0ffa39f956e9172685f3b4bb98bd",
     "LeanFzn/Checker/Runtime/Check.lean": "83d991580ec211fbea7e943933c2ea312089ca5f64db54fda9bc4e2efb14959a",
-    "specification/flatzinc_specification_assumptions.md": "43ae05b1a5bc3b11c9ede495a278181262fd5a1c8dc526610b632586e4f9cd3f",
+    "specification/flatzinc_specification_assumptions.md": "a17ff1b8d6103ca31a7afe021d205f3a30b48412d11a4a27f54f4943013f9cbc",
     "specification/minizinc-2.10.1/fzn-grammar.mzn": "a3a68282879cec988b737f23733f17ce0ae941b71c903ef93c48165faef34dca",
     "specification/minizinc-2.10.1/fzn-spec.html": "8b0e554ed3ff8c3474689807fc15b5c235f9c34ec48b9440759d837506b2ff93",
     "specification/minizinc-2.10.1/lib-flatzinc-bool.html": "83bb80378369b7e1aaad02e7724757f403ca19e4d1f41398cdef21573a005846",
@@ -55,12 +55,12 @@
     "specification/minizinc-2.10.1/lib-flatzinc-twothreethree.html": "5b518b964ea6854ba78aa1ae6e813e43967e692f583aa0ee3eb0e0aa75ed0b22",
     "specification/minizinc-2.10.1/lib-flatzinc-twooneone.html": "5c59e25721b7c117134dcc40e82f08610bdcd6b67728674334b37ec7f79eea47",
     "LeanFzn/Checker/Proofs/Check.lean": "75e39e5e0a3ccc64e937a922f068d7d0192c25e11a1aa301fe080164f6d10d9a",
-    "LeanFzn/Compiler/Normalize.lean": "a14bf69a3d31f83780880a3c3a2a3fcccfba3741b10ad2310f39b546d46a4b09",
-    "LeanFzn/Integration/Public/Driver.lean": "625712d83d573d1026c6469c4bb2f8a7c922dbd290bc792d32328491c28a0e40",
-    "LeanFzn/Integration/Public/PhaseStats.lean": "b73454245f7f406ba79ac2ab9482852ac077fc92d1614238d8994a620709fa74",
-    "LeanFzn/Semantics/Admission.lean": "93435c40e41eaf373e8e0109d471adc84d200abf511ce6c347a356997ccd51e4",
-    "Tests/Cli/test_admission.py": "beb80cb57224697150e1874bb86ec08370d62c2732e93e89af4767bd9e89429b",
-    "Tests/Semantics/Admission.lean": "fac3db2192dd53e37b310c0f00cf780d17e2fce5d546de489695de14341e28fb",
+    "LeanFzn/Compiler/Normalize.lean": "d668007b7b13e4f3164d0dbc4b2cd9269abbd9756173dd5f19eb78fbfbdb7fff",
+    "LeanFzn/Integration/Public/Driver.lean": "f301a42084b93f87d108b7797f000e9482ddd49ae5ec5db2f9a3b5b3dc863a9a",
+    "LeanFzn/Integration/Public/PhaseStats.lean": "054a637b000be2e9508e28833e2ffe8756d3bee0844552e0175a28ef4d5c2346",
+    "LeanFzn/Semantics/Admission.lean": "ee559a03099ce40214e63cd780375c36af83611bca4ecc4a306c57ec59993f2b",
+    "Tests/Cli/test_admission.py": "6bbcbbfd1f8cd4fafd7bf707d975a89474fdcdf5c29dee293c26f14521d5e9a3",
+    "Tests/Semantics/Admission.lean": "68df194baa7680f0159c4a60c1be2578f2447a8adb16522fc12e5e1a8f7960a1",
     "Tests/Compiler/AdmissionTest.lean": "f505f91582da42268027521c38776ddaed76e7556d05be22f92427631225effa",
     "Tests/Checker/Fast.lean": "137eccfc3cd4a55cd9f4290bcf3257d024b6ee5b1cda5e611fa6ee8ef4cab75a",
     "Tests/Semantics/ConformanceT10Counting.lean": "2731b5265239cd0865e25ee39460abca13bdba9fae749e1db714e2e27218726b",
@@ -900,7 +900,7 @@
       "severity": "MAJOR",
       "state": "fixed",
       "problem": "Several mathematical helpers use zip, getD or unchecked parallel lengths; others impose equal lengths where a raw native relation can have a larger unused parallel array. Their result can differ from the upstream partial relation on malformed or mismatched data; static element types alone do not enforce the required shapes or public-library admissibility premises. Packing also needs its documented nonnegative weights/capacity domain: native bin ranges include unoccupied bins, while the local scalar-capacity helper checks occupied bins only.",
-      "repair": "Replaced the silent zip/getD/[i]! shape and index defaults with per-read three-valued gates: a read is required only when the upstream evaluation reaches it, an out-of-bounds int or set read makes the predicate false, and an out-of-bounds bool read uses MiniZinc's false value. Parallel-length, first-true, last-write, longer-unused-array and short-array cases are kernel-checked. Six residual rows (fzn_bin_packing, fzn_cost_mdd, fzn_cumulatives, fzn_cumulatives_decomp, fzn_global_cardinality_low_up_closed, fzn_mdd_nondet) carry explicit restricted preconditions.",
+      "repair": "Replaced the silent zip/getD/[i]! shape and index defaults with per-read three-valued gates: a read is required only when the upstream evaluation reaches it, an out-of-bounds int or set read makes the predicate false, and an out-of-bounds bool read uses MiniZinc's false value. Parallel-length, first-true, last-write, longer-unused-array and short-array cases are kernel-checked. Five residual rows (fzn_bin_packing, fzn_cost_mdd, fzn_cumulatives, fzn_cumulatives_decomp, fzn_mdd_nondet) carry explicit restricted preconditions; C6 lifted fzn_global_cardinality_low_up_closed once its equal-length premise moved into the decoder gate. Task C1 extended the per-family decodability predicates with the independent audit's array-pairing length relations: disjunctive/cumulative/table, counting distribute/GCC, channeling inverse/write/writes, set/math sum_set/sum_pred/sliding, arg_sort and lex-chain rectangularity, the exact graph equalities, and the static geost/diffn_k shapes. The value-dependent cases the audit identified stay in the interpreter under GC3.",
       "predicates": [
         "int_lin_eq",
         "int_lin_le",
@@ -1014,7 +1014,7 @@
       "severity": "MAJOR",
       "state": "fixed",
       "problem": "Local universal time relation requires capacity >= 0 even for no tasks; pinned fzn_cumulative returns true for an empty task array. Local accumulation includes negative resources; pinned Tasks excludes resources whose upper bound is nonpositive.",
-      "repair": "cumulativeProp/B now enforce the cumulative.mzn wrapper contract: the three arrays share an index set and all durations and resources are nonnegative. Tasks are selected by duration > 0 and resource > 0; with no selected task the result is true iff length(start) = 0 or capacity >= 0; otherwise usage is checked at every time. Kernel-checked empty, negative-resource, overlap and disjoint regressions; the row is restricted to the wrapper contract.",
+      "repair": "cumulativeProp/B now enforce the cumulative.mzn wrapper contract: the three arrays share an index set and all durations and resources are nonnegative. Tasks are selected by duration > 0 and resource > 0; with no selected task the result is true iff length(start) = 0 or capacity >= 0; otherwise usage is checked at every time. Kernel-checked empty, negative-resource, overlap and disjoint regressions; C6 lifts the public row to reviewed because the wrapper nonnegativity and parameter-only premises are enforced by admission and the equal-length premise is a decoder gate.",
       "predicates": [
         "fzn_cumulative"
       ]
@@ -1095,7 +1095,7 @@
       "severity": "MINOR",
       "state": "fixed",
       "problem": "Differential testing (Tests/Upstream/Predicates/differential.py) found that the pinned fzn_cumulative.mzn carries no array-length or sign contract: with an empty task set it only requires card(index_set(start)) = 0 \\/ capacity >= 0 and never reads duration or resource where the index set is empty, so a ground instance with mismatched arrays or a negative resource is satisfiable upstream. LeanFzn applies the documented cumulative wrapper contract (equal lengths, nonnegative durations/resources) and rejects it. The Lean side is the fail-closed reading of the admitted fragment; the harness reports the class.",
-      "repair": "Recorded in Tests/Upstream/Predicates/documented_findings.json; the admitted-fragment restriction on this row is unchanged. Revisit only with a maintainer decision on ill-formed ground input. Marked fixed as a *documentation* repair: the pinned decomposition's behaviour is recorded in documented_findings.json (fzn_cumulative / fzn_cumulatives) and the row keeps its admitted-fragment restriction.",
+      "repair": "Task C1 moved `#start = #duration = #resource` into the GC2 decoder gate `packSchedDecodes`: mismatched arrays are rejected as malformed (exit 2) and reported under `lean_malformed`, so the value-level class in documented_findings.json is no longer compared. The nonnegativity and empty-task value contract stays in admission (C6 marks the public row reviewed under that gate); the two remaining value-level classes (negative duration/resource, empty task set with negative capacity) are unchanged.",
       "predicates": [
         "fzn_cumulative"
       ]
@@ -1128,7 +1128,7 @@
       "severity": "MINOR",
       "state": "fixed",
       "problem": "On a ground instance whose cover array is shorter than the bound arrays, upstream's implied sum(lower)..sum(upper) condition and per-counter loop ignore the bound entries with no counter, so the model is satisfiable; LeanFzn rejects the mismatched lengths (the same root cause as the divergence recorded for fzn_global_cardinality_low_up in the harness findings).",
-      "repair": "Recorded in documented_findings.json; keep the length restriction on the row. Marked fixed as a *documentation* repair: the pinned decomposition's short-cover behaviour is now recorded (documented_findings.json for fzn_global_cardinality_low_up_closed) and the row keeps its length restriction.",
+      "repair": "Task C1 moved `#cover = #lower_bound = #upper_bound` into the GC2 decoder gate `countingDecodes`: the short-cover instances are rejected as malformed (exit 2) and reported under `lean_malformed`. The row's length restriction is now checked by the decoder rather than the interpreter; the value-level class in documented_findings.json remains as the record.",
       "predicates": [
         "fzn_global_cardinality_low_up"
       ]
@@ -1175,13 +1175,14 @@
       "contract": "Arrays are flat, 1-based, have declared lengths and correctly typed elements.",
       "implementation": "LeanFzn/Syntax/AST.lean:IndexSet; LeanFzn/Semantics/Globals.lean:WellFormed; LeanFzn/Semantics/Admission.lean:ConstraintAdmitted",
       "status": "restricted",
-      "notes": "Syntax.IndexSet represents only 1..hi; WellFormed enforces declaration lengths and element typing. Cross-argument premises for all 13 restricted predicates are explicitly gated or excluded by Semantics.Admission; normalized flat matrix ABIs remain a declared subset, not an inferred upstream lowering theorem.",
+      "notes": "Syntax.IndexSet represents only 1..hi; WellFormed enforces declaration lengths and element typing. Cross-argument premises for all 11 remaining restricted predicates are explicitly gated or excluded; C6 lifted fzn_cumulative and fzn_global_cardinality_low_up_closed after their length premises moved into the family decoders; normalized flat matrix ABIs remain a declared subset, not an inferred upstream lowering theorem.",
       "admission": {
         "policy": "typing_and_runtime_gate",
         "gate": "LeanFzn/Semantics/Admission.lean:ConstraintAdmitted",
         "typing": "LeanFzn/Syntax/AST.lean:IndexSet; LeanFzn/Semantics/Globals.lean:WellFormed",
         "regressions": [
-          "Tests/Cli/test_admission.py"
+          "Tests/Cli/test_admission.py",
+          "Tests/Cli/test_restricted_rows.py"
         ]
       }
     },
@@ -4075,7 +4076,7 @@
       "implemented": true,
       "family": "LexSort",
       "status": "reviewed",
-      "contract": "perm is duplicate-free and orders the positions 1..xs.length by xs value, breaking equal-value ties by increasing position. For xs.length ≤ 1 the upstream ordering loop is vacuous and only duplicate-freeness remains, so perm may be empty, shorter or longer. For xs.length ≥ 2, every loop position must lie in 1..xs.length; trailing perm entries are unconstrained.",
+      "contract": "perm is duplicate-free and orders the positions 1..xs.length by xs value, breaking equal-value ties by increasing position. The decoder requires xs.length ≤ 1 or xs.length ≤ perm.length (GC2). For xs.length ≤ 1 the upstream ordering loop is vacuous and only duplicate-freeness remains; for xs.length ≥ 2 every loop position must lie in 1..xs.length, and trailing perm entries are unconstrained.",
       "edge_cases": "Check empty arrays, proper prefixes, equal-value stable ties, and absent/identical precedence values.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -4559,7 +4560,8 @@
           "LeanFzn.Compiler.compileModelFull_admitted"
         ],
         "regressions": [
-          "Tests/Cli/test_admission.py"
+          "Tests/Cli/test_admission.py",
+          "Tests/Cli/test_restricted_rows.py"
         ],
         "checker_scope": "Public checkModelSolution, fast and prepared entries enforce Admission. Raw checkSemanticModelSolution and fullInterp express project semantics only.",
         "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
@@ -4657,7 +4659,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "The underlying fzn_dpath relation holds on the N/E or enum form, and weight_bound equals the sum over selected edges of es[e]*w[e]. The N/E form bounds nodes 1..N and edges 1..E; the enum form uses index_set(ns)/index_set(es).",
+      "contract": "The underlying fzn_dpath relation holds on the N/E or enum form, and weight_bound equals the sum over selected edges of es[e]*w[e]. The decoder requires length from = length to = length es = E = length w and length ns = N in the N/E form (GC2); the enum form uses the index sets and length w = E.",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches both pinned overload signatures: the _int form begins with int N and int E before the array arguments; the _enum form omits them. The decoder dispatches on the exact arity.",
       "lean_signature": [
@@ -4755,7 +4757,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "The underlying fzn_path relation holds on the N/E or enum form, and weight_bound equals the sum over selected edges of es[e]*w[e]. The N/E form checks length from + length to = 2E and length ns=N; the enum form uses index_set(ns)/index_set(es).",
+      "contract": "The underlying fzn_path relation holds on the N/E or enum form, and weight_bound equals the sum over selected edges of es[e]*w[e]. The decoder requires length from = length to = length es = E = length w and length ns = N in the N/E form (GC2); the enum form uses the index sets and length w = E.",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches both pinned overload signatures: the _int form begins with int N and int E before the array arguments; the _enum form omits them. The decoder dispatches on the exact arity.",
       "lean_signature": [
@@ -4889,7 +4891,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "Some root in index_set(ns) satisfies fzn_reachable(from,to,root,ns,es), i.e. root is selected and every selected node is undirected-reachable from it through selected edges, with selected edges forming a subgraph.",
+      "contract": "Some root in index_set(ns) satisfies fzn_reachable(from,to,root,ns,es), i.e. root is selected and every selected node is undirected-reachable from it through selected edges, with selected edges forming a subgraph. The decoder requires length from = length to = length es and every from/to entry in 1..length(ns) (GC2).",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches the pinned enum signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -4997,7 +4999,8 @@
           "LeanFzn.Compiler.compileModelFull_admitted"
         ],
         "regressions": [
-          "Tests/Cli/test_admission.py"
+          "Tests/Cli/test_admission.py",
+          "Tests/Cli/test_restricted_rows.py"
         ],
         "checker_scope": "Public checkModelSolution, fast and prepared entries enforce Admission. Raw checkSemanticModelSolution and fullInterp express project semantics only.",
         "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
@@ -5067,7 +5070,8 @@
           "LeanFzn.Compiler.compileModelFull_admitted"
         ],
         "regressions": [
-          "Tests/Cli/test_admission.py"
+          "Tests/Cli/test_admission.py",
+          "Tests/Cli/test_restricted_rows.py"
         ],
         "checker_scope": "Public checkModelSolution, fast and prepared entries enforce Admission. Raw checkSemanticModelSolution and fullInterp express project semantics only.",
         "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
@@ -5837,8 +5841,8 @@
       "name": "fzn_cumulative",
       "implemented": true,
       "family": "PackSched",
-      "status": "restricted",
-      "contract": "Restricted to the cumulative.mzn contract: start, duration and resource share an index set, and every duration and resource is nonnegative (the wrapper assertion). Tasks are those with duration > 0 and resource > 0. With no selected task the result is true iff length(start) = 0 or capacity >= 0; otherwise running resource usage is at most capacity at every time.",
+      "status": "reviewed",
+      "contract": "On the public admitted fragment, start, duration and resource share an index set (the `PackSched.packSchedDecodes` GC2 gate) and every duration and resource is a nonnegative parameter/literal (`ConstraintAdmitted`). Tasks are those with duration > 0 and resource > 0. With no selected task the result is true iff length(start) = 0 or capacity >= 0; otherwise running resource usage is at most capacity at every time. The length gate is preserved by `fullDecodes_agree` and `WellFormed.constraintsDecode`/`wellFormedB_iff`; the value gate is preserved on the public checker and solver paths by `checkModelSolution_admitted` and `compileModelFull_admitted`. Decision-variable duration/resource arrays are refused.",
       "edge_cases": "Check equal parallel lengths, empty data, zero-size/zero-duration tasks, negative durations/resources/capacity, all-false conditions and tuple width.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -5870,32 +5874,14 @@
       },
       "preconditions": [
         "All values are well-typed; model parameters retain their declared values.",
-        "start, duration and resource have identical index sets and all durations and resources are nonnegative, as asserted by the cumulative.mzn wrapper (index_set equality, lb_array(duration) >= 0 and lb_array(resource) >= 0).",
-        "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem.",
-        "Public source admission: Equal start/duration/resource lengths; duration and resource must evaluate using parameters/literals alone and be nonnegative. Decision-variable duration/resource arrays are explicitly outside public admission."
+        "The public entry admits only parameter/literal duration and resource values, nonnegative, with identical start/duration/resource index sets; a decision-variable duration/resource is unsupported (exit 3) and a length mismatch is malformed (exit 2).",
+        "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem."
       ],
       "findings": [
         "SC-09",
         "SC-16"
       ],
-      "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds.",
-      "admission": {
-        "policy": "runtime_gate",
-        "scope": "Equal start/duration/resource lengths; duration and resource must evaluate using parameters/literals alone and be nonnegative. Decision-variable duration/resource arrays are explicitly outside public admission.",
-        "review_basis": "cumulative.mzn asserts common index sets and nonnegative duration/resource lower bounds; constant duration/resource values establish those premises without using shape-store dummy values.",
-        "gate": "LeanFzn/Semantics/Admission.lean:ConstraintAdmitted",
-        "theorems": [
-          "LeanFzn.Semantics.Admission.admittedB_iff",
-          "LeanFzn.Semantics.Admission.firstFailure_none_iff",
-          "LeanFzn.Checker.checkModelSolution_admitted",
-          "LeanFzn.Compiler.compileModelFull_admitted"
-        ],
-        "regressions": [
-          "Tests/Cli/test_admission.py"
-        ],
-        "checker_scope": "Public checkModelSolution, fast and prepared entries enforce Admission. Raw checkSemanticModelSolution and fullInterp express project semantics only.",
-        "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
-      }
+      "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
     },
     {
       "name": "fzn_cumulatives",
@@ -5963,7 +5949,8 @@
           "LeanFzn.Compiler.compileModelFull_admitted"
         ],
         "regressions": [
-          "Tests/Cli/test_admission.py"
+          "Tests/Cli/test_admission.py",
+          "Tests/Cli/test_restricted_rows.py"
         ],
         "checker_scope": "Public checkModelSolution, fast and prepared entries enforce Admission. Raw checkSemanticModelSolution and fullInterp express project semantics only.",
         "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
@@ -6032,7 +6019,8 @@
           "LeanFzn.Compiler.compileModelFull_admitted"
         ],
         "regressions": [
-          "Tests/Cli/test_admission.py"
+          "Tests/Cli/test_admission.py",
+          "Tests/Cli/test_restricted_rows.py"
         ],
         "checker_scope": "Public checkModelSolution, fast and prepared entries enforce Admission. Raw checkSemanticModelSolution and fullInterp express project semantics only.",
         "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
@@ -6043,7 +6031,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "Over index_set(ns), a distance array dist in 0..length(ns)-1 exists such that unselected nodes have dist=0, every selected edge satisfies dist[from]+1 <= dist[to], and each dist[n] equals max([0] ++ [(dist[from[e]]+1)*es[e] | e with to[e]=n]).",
+      "contract": "Over index_set(ns), a distance array dist in 0..length(ns)-1 exists such that unselected nodes have dist=0, every selected edge satisfies dist[from]+1 <= dist[to], and each dist[n] equals max([0] ++ [(dist[from[e]]+1)*es[e] | e with to[e]=n]). The decoder requires length from = length to = length es and every from/to entry in 1..length(ns) (GC2).",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches the pinned enum signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -6087,7 +6075,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "Some root in index_set(ns) satisfies fzn_dreachable(from,to,root,ns,es), i.e. root is selected and every selected node is directed-reachable from it through selected edges, with selected edges forming a subgraph.",
+      "contract": "Some root in index_set(ns) satisfies fzn_dreachable(from,to,root,ns,es), i.e. root is selected and every selected node is directed-reachable from it through selected edges, with selected edges forming a subgraph. The decoder requires length from = length to = length es and every from/to entry in 1..length(ns) (GC2).",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches the pinned enum signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -6384,7 +6372,7 @@
       "implemented": true,
       "family": "PackSched",
       "status": "reviewed",
-      "contract": "Durations are nonnegative over the whole duration array and task intervals do not overlap. Zero-duration non-strict tasks are ignored. Reads of start are required only for the separation disjuncts that are evaluated; trailing start entries are unread.",
+      "contract": "Durations are nonnegative over the whole duration array and task intervals do not overlap. Zero-duration non-strict tasks are ignored. The decoder requires equal start/duration lengths (GC2); on a well-formed call the separation disjuncts read the paired starts.",
       "edge_cases": "Check equal parallel lengths, empty data, zero-size/zero-duration tasks, negative durations/resources/capacity, all-false conditions and tuple width.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -6426,7 +6414,7 @@
       "implemented": true,
       "family": "PackSched",
       "status": "reviewed",
-      "contract": "Durations are nonnegative over the whole duration array and task intervals of positive length do not overlap; zero-duration tasks are included by the strict variant. Reads of start are required only for the evaluated separation disjuncts, and the loop is vacuous for duration.length ≤ 1; trailing start entries are unread.",
+      "contract": "Durations are nonnegative over the whole duration array and task intervals of positive length do not overlap; zero-duration tasks are included by the strict variant. The decoder requires equal start/duration lengths (GC2); on a well-formed call the loop is vacuous for duration.length ≤ 1.",
       "edge_cases": "Check equal parallel lengths, empty data, zero-size/zero-duration tasks, negative durations/resources/capacity, all-false conditions and tuple width.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -6468,7 +6456,7 @@
       "implemented": true,
       "family": "Counting",
       "status": "reviewed",
-      "contract": "Arguments are count, cover, xs. The loop runs over index_set(count); count[i] counts occurrences of cover[i] in xs, so count.length ≤ cover.length and a shorter cover makes the predicate false. Duplicate cover values are allowed; trailing cover entries are unused.",
+      "contract": "Arguments are count, cover, xs. The decoder requires count.length ≤ cover.length (GC2); a shorter cover is malformed. On a well-formed call the loop runs over index_set(count); count[i] counts occurrences of cover[i] in xs. Duplicate cover values are allowed; trailing cover entries are unused.",
       "edge_cases": "Check count zero, negative count bounds, duplicate cover values, open versus closed cover and equal parallel lengths.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -6511,7 +6499,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "A directed source-to-sink path with dist/parent: source and sink are selected, source has dist=0, unselected nodes have dist=0, every selected non-source node has an in-range selected predecessor and every selected non-sink node an in-range selected successor, in/out degree is at most one, sum(ns)=sum(es)+1, and selected edges form a subgraph. The N/E form bounds nodes 1..N and edges 1..E; the enum form uses index_set(ns)/index_set(es).",
+      "contract": "A directed source-to-sink path, realized by the two dtree instances over the duplicated edge lists. The decoder requires length from = length to = length es = E and length ns = N in the N/E form (GC2); the enum form uses index_set(ns)/index_set(es).",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches both pinned overload signatures: the _int form begins with int N and int E before the array arguments; the _enum form omits them. The decoder dispatches on the exact arity.",
       "lean_signature": [
@@ -6601,7 +6589,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "Root is selected; an auxiliary dist in 0..N-1 and parent in 0..N (enum: 0..K-1 and 1..K) satisfy dist[root]=0, unselected nodes have dist=parent=0, every other selected node has an in-range selected parent with dist one larger, and selected edges form a subgraph. The N/E form bounds nodes 1..N and edges 1..E; the enum form uses index_set(ns)/index_set(es).",
+      "contract": "Root is selected and an auxiliary dist/parent assignment realizes dreachable on the duplicated undirected edge lists. The decoder requires length from = length to = length es = E and length ns = N in the N/E form (GC2); the enum form uses index_set(ns)/index_set(es).",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches both pinned overload signatures: the _int form begins with int N and int E before the array arguments; the _enum form omits them. The decoder dispatches on the exact arity.",
       "lean_signature": [
@@ -6687,7 +6675,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "The supplied root is the root of an fzn_dtree-style directed spanning tree on the selected nodes, and weight_bound equals the sum over selected edges of es[e]*w[e]. The N/E form bounds nodes 1..N and edges 1..E.",
+      "contract": "An existential root r in 1..N is the root of an fzn_dtree-style undirected spanning tree on the selected nodes, and weight_bound equals the sum over selected edges of es[e]*w[e]. The decoder requires length from = length to = length es = E = length w and length ns = N (GC2).",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types): explicit N and E precede the array arguments.",
       "lean_signature": [
@@ -6742,7 +6730,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "A directed tree rooted at root: dist[root]=0, each non-root selected node has an in-range selected parent with dist one larger, each selected edge is the parent edge of its target, sum(es)=sum(ns)-1, and selected edges form a subgraph. The N/E form bounds nodes 1..N and edges 1..E; the enum form uses index_set(ns)/index_set(es).",
+      "contract": "An undirected tree on the selected nodes rooted at root, realized by dtree over the duplicated edge lists. The decoder requires length from = length to = length es = E and length ns = N in the N/E form (GC2); the enum form uses index_set(ns)/index_set(es).",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches both pinned overload signatures: the _int form begins with int N and int E before the array arguments; the _enum form omits them. The decoder dispatches on the exact arity.",
       "lean_signature": [
@@ -6828,7 +6816,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "All N nodes are selected (ns is identically true), they carry a directed spanning tree rooted at the supplied root, and weight_bound equals the sum over selected edges of es[e]*w[e]. The N/E form requires length from=length to=length es=E.",
+      "contract": "All N nodes are selected (ns is identically true), they carry a directed spanning tree rooted at the supplied root, and weight_bound equals the sum over selected edges of es[e]*w[e]. The decoder requires length from = length to = length w = length es = E (GC2).",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types): explicit N and E precede the array arguments.",
       "lean_signature": [
@@ -7016,7 +7004,8 @@
           "LeanFzn.Compiler.compileModelFull_admitted"
         ],
         "regressions": [
-          "Tests/Cli/test_admission.py"
+          "Tests/Cli/test_admission.py",
+          "Tests/Cli/test_restricted_rows.py"
         ],
         "checker_scope": "Public checkModelSolution, fast and prepared entries enforce Admission. Raw checkSemanticModelSolution and fullInterp express project semantics only.",
         "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
@@ -7086,7 +7075,8 @@
           "LeanFzn.Compiler.compileModelFull_admitted"
         ],
         "regressions": [
-          "Tests/Cli/test_admission.py"
+          "Tests/Cli/test_admission.py",
+          "Tests/Cli/test_restricted_rows.py"
         ],
         "checker_scope": "Public checkModelSolution, fast and prepared entries enforce Admission. Raw checkSemanticModelSolution and fullInterp express project semantics only.",
         "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
@@ -7201,7 +7191,8 @@
           "LeanFzn.Compiler.compileModelFull_admitted"
         ],
         "regressions": [
-          "Tests/Cli/test_admission.py"
+          "Tests/Cli/test_admission.py",
+          "Tests/Cli/test_restricted_rows.py"
         ],
         "checker_scope": "Public checkModelSolution, fast and prepared entries enforce Admission. Raw checkSemanticModelSolution and fullInterp express project semantics only.",
         "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
@@ -7212,7 +7203,7 @@
       "implemented": true,
       "family": "Counting",
       "status": "reviewed",
-      "contract": "Arguments xs, cover, count. cover.length ≤ count.length; for every cover entry, count[i] is the number of occurrences of cover[i] in xs, and the implied length(xs) >= sum(count) ranges over all count entries. Duplicate cover values are allowed. Trailing count entries are unused except in the implied sum.",
+      "contract": "Arguments xs, cover, count. The decoder requires cover.length ≤ count.length (GC2); a shorter count array is malformed. On a well-formed call count[i] is the number of occurrences of cover[i] in xs, and the implied length(xs) >= sum(count) ranges over all count entries. Duplicate cover values are allowed. Trailing count entries are unused except in the implied sum.",
       "edge_cases": "Check count zero, negative count bounds, duplicate cover values, open versus closed cover and equal parallel lengths.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -7256,7 +7247,7 @@
       "implemented": true,
       "family": "Counting",
       "status": "reviewed",
-      "contract": "Arguments xs, cover, count. This is fzn_global_cardinality plus the closed-cover condition that every xs value lies in cover. cover.length ≤ count.length; every cover entry has its stated occurrence count, and the implied length(xs) >= sum(count) ranges over all count entries. Duplicate cover values are allowed.",
+      "contract": "Arguments xs, cover, count. This is fzn_global_cardinality plus the closed-cover condition that every xs value lies in cover. The decoder requires cover.length ≤ count.length (GC2); every cover entry has its stated occurrence count, and the implied length(xs) >= sum(count) ranges over all count entries. Duplicate cover values are allowed.",
       "edge_cases": "Check count zero, negative count bounds, duplicate cover values, open versus closed cover and equal parallel lengths.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -7300,7 +7291,7 @@
       "implemented": true,
       "family": "Counting",
       "status": "reviewed",
-      "contract": "For each cover entry, its occurrence count lies between the matching lower and upper bounds. The loop runs over index_set(cover), so cover.length ≤ low.length and cover.length ≤ up.length; a shorter bound array makes the predicate false. Trailing bound entries are unused.",
+      "contract": "For each cover entry, its occurrence count lies between the matching lower and upper bounds. The decoder requires cover.length = lower_bound.length = upper_bound.length (GC2); a mismatch is malformed. On a well-formed call the loop runs over index_set(cover) and every bound entry is read.",
       "edge_cases": "Check count zero, negative count bounds, duplicate cover values, open versus closed cover and equal parallel lengths.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -7345,8 +7336,8 @@
       "name": "fzn_global_cardinality_low_up_closed",
       "implemented": true,
       "family": "Counting",
-      "status": "restricted",
-      "contract": "Internal low/up counts, closed cover and sum(low)<=length(xs)<=sum(up), including all bound entries. Public admission additionally requires equal cover/lower/upper lengths and the wrapper empty-input assertion that every lower/upper bound permits count zero.",
+      "status": "reviewed",
+      "contract": "On the public admitted fragment, cover, lower_bound and upper_bound share an index set (the `Counting.countingDecodes` GC2 gate), and empty xs requires every lower bound <= 0 and every upper bound >= 0 (`ConstraintAdmitted`). Counts are the internal low/up counts over the closed cover, with sum(low)<=length(xs)<=sum(up), including all bound entries. The length gate is preserved by `fullDecodes_agree` and `WellFormed.constraintsDecode`/`wellFormedB_iff`; the empty-input gate is preserved on the public checker and solver paths by `checkModelSolution_admitted` and `compileModelFull_admitted`.",
       "edge_cases": "Check count zero, negative count bounds, duplicate cover values, open versus closed cover and equal parallel lengths.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -7380,29 +7371,12 @@
         "All values are well-typed; model parameters retain their declared values.",
         "Arrays are 1-based. Parallel index sets and every referenced position must be valid; applicability is not inferred from an agreement theorem.",
         "Index sets are normalized to 1..n; offset or non-contiguous declared index sets are outside this row's fragment.",
-        "Public source admission: Equal cover/lower/upper lengths; for empty xs every lower bound <=0 and upper bound >=0. The interpreter implements the full aggregate, including duplicate covers and all bound entries."
+        "The public entry admits the empty-xs case only when every lower bound <= 0 and every upper bound >= 0; unequal cover/lower/upper lengths are malformed (exit 2), and an empty input outside the bound condition is unsupported (exit 3)."
       ],
       "findings": [
         "SC-04"
       ],
-      "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds.",
-      "admission": {
-        "policy": "runtime_gate",
-        "scope": "Equal cover/lower/upper lengths; for empty xs every lower bound <=0 and upper bound >=0. The interpreter implements the full aggregate, including duplicate covers and all bound entries.",
-        "review_basis": "The native closed predicate calls global_cardinality_low_up, which calls global_cardinality.mzn: its wrapper asserts equal index sets and empty-input zero-count validity. The native closed line 10 conjoins the nonredundant aggregate.",
-        "gate": "LeanFzn/Semantics/Admission.lean:ConstraintAdmitted",
-        "theorems": [
-          "LeanFzn.Semantics.Admission.admittedB_iff",
-          "LeanFzn.Semantics.Admission.firstFailure_none_iff",
-          "LeanFzn.Checker.checkModelSolution_admitted",
-          "LeanFzn.Compiler.compileModelFull_admitted"
-        ],
-        "regressions": [
-          "Tests/Cli/test_admission.py"
-        ],
-        "checker_scope": "Public checkModelSolution, fast and prepared entries enforce Admission. Raw checkSemanticModelSolution and fullInterp express project semantics only.",
-        "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
-      }
+      "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
     },
     {
       "name": "fzn_if_then_else_bool",
@@ -7821,7 +7795,7 @@
       "implemented": true,
       "family": "Channeling",
       "status": "reviewed",
-      "contract": "Both arrays are mutual inverse maps; every value is in the other array index set.",
+      "contract": "Both arrays are mutual inverse maps; every value is in the other array index set. The decoder requires equal lengths (GC2); the inverse relation pairs the two arrays by position.",
       "edge_cases": "Check empty arrays, out-of-range inverse/write positions, absent values, extensional set membership and conflicting duplicate writes.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -8353,8 +8327,8 @@
       "implemented": true,
       "family": "Channeling",
       "status": "reviewed",
-      "contract": "For each Boolean position i, bs[i] iff i belongs to the set; no restriction on set elements outside the Boolean index set.",
-      "edge_cases": "Check empty arrays, out-of-range inverse/write positions, absent values, extensional set membership and conflicting duplicate writes.",
+      "contract": "For each Boolean position i, bs[i] iff i belongs to the set; the handbook's superset condition on the possible set values is enforced under GC1, so an element outside 1..len(bs) makes the call false.",
+      "edge_cases": "Check empty arrays, a set element outside 1..len(bs), out-of-range inverse/write positions, absent values, extensional set membership and conflicting duplicate writes.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
         "[.basic (.var (.par .setOfInt)),\n        .array .int (.var (.par .bool))]"
@@ -8540,7 +8514,8 @@
           "LeanFzn.Compiler.compileModelFull_admitted"
         ],
         "regressions": [
-          "Tests/Cli/test_admission.py"
+          "Tests/Cli/test_admission.py",
+          "Tests/Cli/test_restricted_rows.py"
         ],
         "checker_scope": "Public checkModelSolution, fast and prepared entries enforce Admission. Raw checkSemanticModelSolution and fullInterp express project semantics only.",
         "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
@@ -8802,7 +8777,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "A directed source-to-sink path: a bridge selection over the duplicated edge lists and two dtree instances (forward from source, reversed into sink) encode the path, with source and sink selected and their degree conditions separate. The N/E form checks length from + length to = 2E and length ns=N; the enum form uses index_set(ns)/index_set(es).",
+      "contract": "A directed source-to-sink path: a bridge selection over the duplicated edge lists and two dtree instances (forward from source, reversed into sink) encode the path, with source and sink selected and their degree conditions separate. The decoder requires length from = length to = length es = E and length ns = N in the N/E form (GC2); the enum form uses index_set(ns)/index_set(es).",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches both pinned overload signatures: the _int form begins with int N and int E before the array arguments; the _enum form omits them. The decoder dispatches on the exact arity.",
       "lean_signature": [
@@ -8981,7 +8956,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "Root is selected and an auxiliary dist/parent assignment realizes dreachable on the duplicated undirected edge lists from++to and to++from with es++es. The N/E form requires length ns=N, length es=E and length from + length to = 2E; the enum form uses index_set(ns)/index_set(es).",
+      "contract": "Root is selected and an auxiliary dist/parent assignment realizes dreachable on the duplicated undirected edge lists from++to and to++from with es++es. The decoder requires length from = length to = length es = E and length ns = N in the N/E form (GC2); the enum form uses index_set(ns)/index_set(es).",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches both pinned overload signatures: the _int form begins with int N and int E before the array arguments; the _enum form omits them. The decoder dispatches on the exact arity.",
       "lean_signature": [
@@ -9122,7 +9097,8 @@
           "LeanFzn.Compiler.compileModelFull_admitted"
         ],
         "regressions": [
-          "Tests/Cli/test_admission.py"
+          "Tests/Cli/test_admission.py",
+          "Tests/Cli/test_restricted_rows.py"
         ],
         "checker_scope": "Public checkModelSolution, fast and prepared entries enforce Admission. Raw checkSemanticModelSolution and fullInterp express project semantics only.",
         "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
@@ -9188,7 +9164,8 @@
           "LeanFzn.Compiler.compileModelFull_admitted"
         ],
         "regressions": [
-          "Tests/Cli/test_admission.py"
+          "Tests/Cli/test_admission.py",
+          "Tests/Cli/test_restricted_rows.py"
         ],
         "checker_scope": "Public checkModelSolution, fast and prepared entries enforce Admission. Raw checkSemanticModelSolution and fullInterp express project semantics only.",
         "solver_scope": "Source gate runs before normalization/ground folding in compileModelFull and compileModelFullPhased. Admission does not guarantee downstream compilation succeeds."
@@ -9313,7 +9290,7 @@
       "implemented": true,
       "family": "SetMath",
       "status": "reviewed",
-      "contract": "For every window start p in 0..n-window_size, between low and up elements of xs[p..p+window_size) equal value. Upstream reduces this to fzn_sliding_sum on the 0/1 indicator, so the window generator, the empty-array case (false) and the zero/negative-width cases are those of fzn_sliding_sum.",
+      "contract": "For every window start p in 0..n-window_size, between low and up elements of xs[p..p+window_size) equal value. Upstream reduces this to fzn_sliding_sum on the 0/1 indicator, so the decoder's nonempty-xs and nonnegative-window gates (GC2), the zero-width case and the vacuous oversized window are those of fzn_sliding_sum.",
       "edge_cases": "Check extensional equality, empty unions/intersections, invalid selected indices, mismatched weights and zero/negative/oversized windows.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -9359,7 +9336,7 @@
       "implemented": true,
       "family": "SetMath",
       "status": "reviewed",
-      "contract": "For every window start p in 0..n-window_size, between low and up elements of xs[p..p+window_size) lie in values. Upstream reduces this to fzn_sliding_sum on the 0/1 membership indicator, so the window generator, the empty-array case (false) and the zero/negative-width cases are those of fzn_sliding_sum.",
+      "contract": "For every window start p in 0..n-window_size, between low and up elements of xs[p..p+window_size) lie in values. Upstream reduces this to fzn_sliding_sum on the 0/1 membership indicator, so the decoder's nonempty-xs and nonnegative-window gates (GC2), the zero-width case and the vacuous oversized window are those of fzn_sliding_sum.",
       "edge_cases": "Check extensional equality, empty unions/intersections, invalid selected indices, mismatched weights and zero/negative/oversized windows.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -9405,7 +9382,7 @@
       "implemented": true,
       "family": "SetMath",
       "status": "reviewed",
-      "contract": "xs must be nonempty: an empty xs makes min(index_set(xs)) undefined and the constraint false. Otherwise, for every window start p in 0..n-window_size (n = length(xs)), the sum of xs[p..p+window_size) lies in [low, up]. window_size > n is vacuous; window_size = 0 checks low <= 0 <= up at each of the n+1 empty windows; window_size < 0 reads S[0+window_size] outside its declared index set and is false.",
+      "contract": "The decoder requires nonempty xs and nonnegative window_size (GC2); an empty xs or a negative window is malformed. On a well-formed call, for every window start p in 0..n-window_size (n = length(xs)), the sum of xs[p..p+window_size) lies in [low, up]. window_size > n is vacuous; window_size = 0 checks low <= 0 <= up at each of the n+1 empty windows.",
       "edge_cases": "Check extensional equality, empty unions/intersections, invalid selected indices, mismatched weights and zero/negative/oversized windows.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -9513,7 +9490,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "An existential root r in 1..N is the root of an fzn_tree-style undirected spanning tree on the selected nodes, and weight_bound equals the sum over selected edges of es[e]*w[e]. The N/E form bounds nodes 1..N and edges 1..E.",
+      "contract": "An existential root r in 1..N is the root of an fzn_tree-style undirected spanning tree on the selected nodes, and weight_bound equals the sum over selected edges of es[e]*w[e]. The decoder requires length from = length to = length es = E = length w and length ns = N (GC2).",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types): explicit N and E precede the array arguments.",
       "lean_signature": [
@@ -9676,7 +9653,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "For every edge e in 1..E (N/E form) or e in index_set(from) (enum form), es[e] implies ns[from[e]] and ns[to[e]]; unselected edges impose nothing. The N/E form uses nodes 1..N and edges 1..E; the enum form uses index_set(ns) and index_set(es) without inferring counts from endpoints.",
+      "contract": "For every edge e in 1..E (N/E form) or e in index_set(from) (enum form), es[e] implies ns[from[e]] and ns[to[e]]; unselected edges impose nothing. The N/E form uses nodes 1..N and edges 1..E; the enum form uses index_set(ns) and index_set(es) without inferring counts from endpoints. The decoder requires length from = length to = length es = E and length ns = N in the N/E form, or length from = length to = length es with every from/to entry in 1..length(ns) in the enum form (GC2).",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches both pinned overload signatures: the _int form begins with int N and int E before the array arguments; the _enum form omits them. The decoder dispatches on the exact arity.",
       "lean_signature": [
@@ -9757,7 +9734,7 @@
       "implemented": true,
       "family": "SetMath",
       "status": "reviewed",
-      "contract": "Arguments idx, sets, coefficients, total. idx is a 1-based index into sets and every element of every set is a 1-based index into coefficients; idx or any coefficient index out of range makes the constraint false, because the upstream sums comprehension is evaluated for every set. total is the sum of coefficients over the distinct elements of sets[idx].",
+      "contract": "Arguments idx, sets, coefficients, total. The decoder requires every element of every set to be a 1-based index into coefficients (GC2); the runtime range of idx remains a value-level condition (GC3). On a well-formed call total is the sum of coefficients over the distinct elements of sets[idx].",
       "edge_cases": "Check extensional equality, empty unions/intersections, invalid selected indices, mismatched weights and zero/negative/oversized windows.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -9804,7 +9781,7 @@
       "implemented": true,
       "family": "SetMath",
       "status": "reviewed",
-      "contract": "total is the sum of weights[j] over the positions j of values with values[j] ∈ selected. values.length ≤ weights.length; a shorter weights array is false, while trailing weights entries are unread. selected is a set of values, never a set of indices.",
+      "contract": "total is the sum of weights[j] over the positions j of values with values[j] ∈ selected. The decoder requires values.length ≤ weights.length (GC2); a shorter weights array is malformed, while trailing weights entries are unread. selected is a set of values, never a set of indices.",
       "edge_cases": "Check extensional equality, empty unions/intersections, invalid selected indices, mismatched weights and zero/negative/oversized windows.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -9926,7 +9903,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "An undirected tree on the selected nodes rooted at root: a bridge selection over the duplicated edge lists (es[e] iff des[e] or des[e+E]) and an auxiliary dist/parent assignment realize dtree. The N/E form checks length from + length to = 2E and length ns=N; the enum form uses index_set(ns)/index_set(es).",
+      "contract": "An undirected tree on the selected nodes rooted at root: a bridge selection over the duplicated edge lists (es[e] iff des[e] or des[e+E]) and an auxiliary dist/parent assignment realize dtree. The decoder requires length from = length to = length es = E and length ns = N in the N/E form (GC2); the enum form uses index_set(ns)/index_set(es).",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches both pinned overload signatures: the _int form begins with int N and int E before the array arguments; the _enum form omits them. The decoder dispatches on the exact arity.",
       "lean_signature": [
@@ -10090,7 +10067,7 @@
       "implemented": true,
       "family": "Channeling",
       "status": "reviewed",
-      "contract": "Output matches the input on the input index set and takes value v at position i when i is in that index set; an out-of-range i leaves the output equal to the input. input.length ≤ output.length; trailing output entries are unread.",
+      "contract": "Output matches the input on the input index set and takes value v at position i when i is in that index set; an out-of-range i leaves the output equal to the input. The decoder requires input.length ≤ output.length (GC2); trailing output entries are unread.",
       "edge_cases": "Check empty arrays, out-of-range inverse/write positions, absent values, extensional set membership and conflicting duplicate writes.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -10135,7 +10112,7 @@
       "implemented": true,
       "family": "Channeling",
       "status": "reviewed",
-      "contract": "Simultaneous writes: P.length ≤ V.length and input.length ≤ output.length; every P[j] is a valid 1-based output position and O[P[j]] = V[j]. Positions not named by P retain the input; conflicting duplicate writes are inconsistent.",
+      "contract": "Simultaneous writes: the decoder requires P.length ≤ V.length and input.length ≤ output.length (GC2). Every P[j] is a valid 1-based output position and O[P[j]] = V[j]. Positions not named by P retain the input; conflicting duplicate writes are inconsistent.",
       "edge_cases": "Check empty arrays, out-of-range inverse/write positions, absent values, extensional set membership and conflicting duplicate writes.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types).",
       "lean_signature": [
@@ -10225,7 +10202,7 @@
       "implemented": true,
       "family": "Graph",
       "status": "reviewed",
-      "contract": "All N nodes are selected (ns is identically true), they carry an undirected spanning tree with an existential root in 1..N, and weight_bound equals the sum over selected edges of es[e]*w[e]. The N/E form requires length from=length to=length es=E.",
+      "contract": "All N nodes are selected (ns is identically true), they carry an undirected spanning tree with an existential root in 1..N, and weight_bound equals the sum over selected edges of es[e]*w[e]. The decoder requires length from = length to = length w = length es = E (GC2).",
       "edge_cases": "Check empty/singleton graphs, self-loops, disconnected selected edges, unselected endpoints, supplied roots and source/sink degrees.",
       "signature_review": "Matches the pinned signature (1-based FlatZinc instance of generic index types): explicit N and E precede the array arguments.",
       "lean_signature": [
@@ -12324,7 +12301,8 @@
       "Closed low/up cardinality must sum all lower/upper entries even with duplicate covers.",
       "A source gate must precede ground folding so excluded literal calls never become UNSAT.",
       "The pinned nondeterministic MDD file lacks deterministic P1 all-matching-edge activation. Corrected that earlier inventory attribution; exclusion rests on unproved native activation/label-support correspondence.",
-      "Closed cardinality delegates to a wrapper asserting equal index sets and zero-count-valid empty bounds; public admission now checks both, rather than assuming the weaker raw low/up read-length gate."
+      "Closed cardinality delegates to a wrapper asserting equal index sets and zero-count-valid empty bounds; public admission now checks both, rather than assuming the weaker raw low/up read-length gate.",
+      "Task C6 lifted fzn_cumulative and fzn_global_cardinality_low_up_closed: their equal-length premises are GC2 decoder gates, their remaining value/empty-input premises are admission gates, and Tests/Cli/test_restricted_rows.py refuses outside calls for the eleven retained rows."
     ],
     "excluded_names": [
       "fzn_cost_mdd",
@@ -12350,7 +12328,8 @@
       "Tests/Semantics/Admission.lean",
       "Tests/Compiler/AdmissionTest.lean",
       "Tests/Checker/Fast.lean",
-      "Tests/Semantics/ConformanceT10Counting.lean"
+      "Tests/Semantics/ConformanceT10Counting.lean",
+      "Tests/Cli/test_restricted_rows.py"
     ]
   },
   "lexical_certification": {

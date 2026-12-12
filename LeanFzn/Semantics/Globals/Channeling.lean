@@ -443,22 +443,76 @@ theorem intSetChannelB_iff (xs : List Int) (ss : List IntSetValue) :
 
 /-! ## `fzn_link_set_to_booleans` -/
 
+/-- The handbook's shape condition for `fzn_link_set_to_booleans`:
+    "the index set of `bs` must be a superset of the possible values of
+    `s`".  This is value-dependent when `s` is a variable set: the shape
+    store records neither the elements of an enumeration nor the declared
+    bounds of an interval, so it cannot be a GC2 gate.  It is therefore a
+    conjunct of the predicate under GC1: the documented handbook sentence
+    is the reference, and a call whose set has a possible value outside
+    `1..bs.length` is false, not malformed.  For a parameter set (the
+    differential harness emits all `fzn_*` arguments as parameters) this
+    checks exactly the documented assumption. -/
+def linkSetBoolsRangeProp (s : IntSetValue) (bs : List Bool) : Prop :=
+  ∀ x : Int, s.Contains x → 1 ≤ x ∧ x ≤ (bs.length : Int)
+
+/-- Boolean twin of `linkSetBoolsRangeProp`. -/
+def linkSetBoolsRangeB (s : IntSetValue) (bs : List Bool) : Bool :=
+  match s with
+  | .enumeration vs =>
+      vs.all (fun x => decide (1 ≤ x ∧ x ≤ (bs.length : Int)))
+  | .interval lo hi =>
+      decide (hi < lo ∨ (1 ≤ lo ∧ hi ≤ (bs.length : Int)))
+
+theorem linkSetBoolsRangeB_iff (s : IntSetValue) (bs : List Bool) :
+    linkSetBoolsRangeB s bs = true ↔ linkSetBoolsRangeProp s bs := by
+  cases s with
+  | enumeration vs =>
+      simp only [linkSetBoolsRangeB, linkSetBoolsRangeProp,
+        IntSetValue.Contains, List.all_eq_true, decide_eq_true_iff]
+  | interval lo hi =>
+      simp only [linkSetBoolsRangeB, linkSetBoolsRangeProp,
+        IntSetValue.Contains, decide_eq_true_iff]
+      constructor
+      · rintro (hempty | ⟨hlo, hhi⟩)
+        · intro x hx
+          omega
+        · intro x hx
+          omega
+      · intro h
+        by_cases hempty : hi < lo
+        · exact Or.inl hempty
+        · right
+          have hle : lo ≤ hi := by omega
+          constructor
+          · by_cases hlt : 1 ≤ lo
+            · exact hlt
+            · have hx := h lo ⟨Int.le_refl lo, hle⟩
+              omega
+          · by_cases hhi : hi ≤ (bs.length : Int)
+            · exact hhi
+            · have hx := h hi ⟨hle, Int.le_refl hi⟩
+              omega
+
 /-- `fzn_link_set_to_booleans(s, bs)` (handbook 4.2.2.4): "Constrains
     the array of Booleans bs to be a representation of the set s :
-    i in s <-> bs[i]" — the i-th Boolean (1-based) is true exactly
-    when i is in the set. -/
+    i in s <-> bs[i]", together with the shape condition "the index set
+    of bs must be a superset of the possible values of s".  The latter is
+    a GC1 conjunct (see `linkSetBoolsRangeProp`), not a gate. -/
 def linkSetBoolsProp (s : IntSetValue) (bs : List Bool) : Prop :=
-  ∀ i : Nat, i < bs.length → (bs[i]! = true ↔ s.Contains ((i : Int) + 1))
+  linkSetBoolsRangeProp s bs ∧
+    ∀ i : Nat, i < bs.length → (bs[i]! = true ↔ s.Contains ((i : Int) + 1))
 
 /-- Boolean twin of `linkSetBoolsProp`. -/
 def linkSetBoolsB (s : IntSetValue) (bs : List Bool) : Bool :=
-  (List.range bs.length).all (fun i =>
-    decide (bs[i]! = true ↔ s.Contains ((i : Int) + 1)))
+  linkSetBoolsRangeB s bs &&
+    (List.range bs.length).all (fun i =>
+      decide (bs[i]! = true ↔ s.Contains ((i : Int) + 1)))
 
 theorem linkSetBoolsB_iff (s : IntSetValue) (bs : List Bool) :
     linkSetBoolsB s bs = true ↔ linkSetBoolsProp s bs := by
-  simp only [linkSetBoolsB, linkSetBoolsProp, List.all_eq_true,
-    List.mem_range, decide_eq_true_iff]
+  simp only [linkSetBoolsB, linkSetBoolsProp, linkSetBoolsRangeB_iff,
+    Bool.and_eq_true, List.all_eq_true, List.mem_range, decide_eq_true_iff]
 
 /-! ## Members -/
 
@@ -1361,11 +1415,48 @@ theorem writesArgs_isSome_agree {params : List PredParamType}
               valueInts_isSome_sameShape hc, valueInts_isSome_sameShape hd]
   · cases hx <;> cases hy <;> cases hz <;> cases hw <;> rfl
 
-/-- Boolean decodability gate of the channeling family.  Neutral
-    (`true`) outside the family. -/
+/-- Lengths of the array arguments, in order (scalar arguments are
+    skipped).  Array lengths are the only argument-shape information a
+    static gate may inspect, and they are invariant under `ArgsAgree`. -/
+private def arrayLens : List Value → List Nat
+  | [] => []
+  | .array xs :: rest => xs.length :: arrayLens rest
+  | _ :: rest => arrayLens rest
+
+/-- `arrayLens` is invariant under shape agreement (`ArgsAgree`). -/
+private theorem arrayLens_eq_of_sameShapeList :
+    ∀ {vs ws : List Value}, Value.SameShapeList vs ws →
+      arrayLens vs = arrayLens ws := by
+  intro vs ws h
+  induction h with
+  | nil => rfl
+  | cons hx hxs ih =>
+    cases hx with
+    | bool => exact ih
+    | int => exact ih
+    | setOfInt => exact ih
+    | array harr =>
+      simp only [arrayLens]
+      rw [ListSameShape.length_eq harr, ih]
+
+/-- Boolean decodability gate of the channeling family.  It conjoins the
+    family decoders with the GC2 length relations the formulas need:
+
+    - `fzn_inverse`: `x.length = y.length` (the inverse relation pairs the
+      two arrays by position);
+    - `fzn_write`: `I.length ≤ O.length` (the decomposition reads `O[j]`
+      for every `j ∈ index_set(I)`);
+    - `fzn_writes`: `I.length ≤ O.length` and `P.length ≤ V.length`.
+
+    The error index of `fzn_write` and the positions/values of
+    `fzn_writes` are value-dependent and stay in the interpreter (GC3).
+    Neutral (`true`) outside the family. -/
 def channelingDecodes (n : String) (args : List Value) : Bool :=
   match n with
-  | "fzn_inverse" => (twoIntArrays args).isSome
+  | "fzn_inverse" => (twoIntArrays args).isSome &&
+      (match arrayLens args with
+       | [xl, yl] => decide (xl = yl)
+       | _ => false)
   | "fzn_inverse_in_range" => (twoIntArrays args).isSome
   | "fzn_int_set_channel" => (intAndSetArrays args).isSome
   | "fzn_link_set_to_booleans" => (setAndBoolArray args).isSome
@@ -1374,17 +1465,25 @@ def channelingDecodes (n : String) (args : List Value) : Bool :=
   | "fzn_member_set" => (arrayAndSet args).isSome
   | "fzn_arg_val_int" => (arrayIntInt args).isSome
   | "fzn_arg_val_bool" => (arrayBoolInt args).isSome
-  | "fzn_write" => (writeArgs args).isSome
-  | "fzn_writes" => (writesArgs args).isSome
+  | "fzn_write" => (writeArgs args).isSome &&
+      (match arrayLens args with
+       | [il, ol] => decide (il ≤ ol)
+       | _ => false)
+  | "fzn_writes" => (writesArgs args).isSome &&
+      (match arrayLens args with
+       | [il, pl, vl, ol] => decide (il ≤ ol ∧ pl ≤ vl)
+       | _ => false)
   | _ => true
 
 /-- The decodability gate is invariant under `ArgsAgree`. -/
 theorem channelingDecodes_agree {params : List PredParamType}
     {vs ws : List Value} (h : ArgsAgree params vs ws) (n : String) :
     channelingDecodes n vs = channelingDecodes n ws := by
+  have hlens : arrayLens vs = arrayLens ws :=
+    arrayLens_eq_of_sameShapeList (ArgsAgree.sameShape h)
   unfold channelingDecodes
   split
-  · exact twoIntArrays_isSome_agree h
+  · simp only [twoIntArrays_isSome_agree h, hlens]
   · exact twoIntArrays_isSome_agree h
   · exact intAndSetArrays_isSome_agree h
   · exact setAndBoolArray_isSome_agree h
@@ -1393,8 +1492,8 @@ theorem channelingDecodes_agree {params : List PredParamType}
   · exact arrayAndSet_isSome_agree h
   · exact arrayIntInt_isSome_agree h
   · exact arrayBoolInt_isSome_agree h
-  · exact writeArgs_isSome_agree h
-  · exact writesArgs_isSome_agree h
+  · simp only [writeArgs_isSome_agree h, hlens]
+  · simp only [writesArgs_isSome_agree h, hlens]
   · rfl
 
 end LeanFzn.Semantics.Globals.Channeling

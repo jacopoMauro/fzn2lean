@@ -8,8 +8,12 @@ minizinc --solver leanfzn model.mzn data.dzn
 
 MiniZinc compiles the model to FlatZinc. Globals listed in `mznlib/` are kept
 as single constraints; every other global uses MiniZinc's standard
-decomposition. MiniZinc then calls `fzn-leanfzn`, which runs `leanfzn solve`,
-and MiniZinc prints the solutions in the model's own output format.
+decomposition. The default `mznlib/` keeps no global native, so even
+`all_different` uses the standard `int_ne` decomposition. A native
+`fzn_all_different_int` wrapper is available under `mznlib-optional/` and is
+opt-in; see "Keeping globals intact". MiniZinc then calls `fzn-leanfzn`, which
+runs `leanfzn solve`, and MiniZinc prints the solutions in the model's own
+output format.
 
 There are two ways to set it up:
 
@@ -222,12 +226,16 @@ minizinc --solver leanfzn model.mzn --fzn-flags "--opt=seeded --presolve=dedup"
 | --- | --- |
 | `-t MS` | Enforced by the wrapper, because the Core engine has no wall-clock limit. Solutions are streamed, so every incumbent found before the limit is kept. If none was found, the status is `=====UNKNOWN=====`. |
 | `-a`, `-i` | Optimization always streams each improving solution. For a satisfaction model LeanFzn reports one solution and cannot enumerate all of them; `-a` prints a note to stderr and never claims the search was exhaustive. |
-| `-n N` | Stop after `N` solutions. MiniZinc passes it only for satisfaction models. |
+| `-n N` | Stop after `N` solutions. MiniZinc passes it only for satisfaction models; for `N > 1` the wrapper prints the one-solution note (see [Limitations](#limitations)). |
 | `-s` | Statistics as `%%%mzn-stat:` lines: `nodes` (decisions), `failures` (conflicts), `propagations`, `learned`, `incumbents`, `complete`, `compile_ms`, `search_ms` and the other `leanfzn --stats` counters. |
 | `-p N` | `--threads=min(N,8)` portfolio for satisfaction or optimization models. It is ignored with a note when a strategy flag is set. |
 | `-f` | Accepted. LeanFzn's default search already ignores search annotations; use `--strategy annot` to follow them. |
 | `-r SEED` | Accepted and ignored: Core search is deterministic and has no seed. |
 | `-v` | Print the `leanfzn` command line to stderr. |
+
+### Limitations
+
+`-a` (all solutions) and `-n N` with N > 1 are not supported for satisfaction models: LeanFzn returns at most one solution and prints a note; for optimisation models `-a`/`-i` stream each improving solution.
 
 ### LeanFzn flags
 
@@ -250,7 +258,7 @@ the verified engine. Everything else is reported honestly:
 | --- | --- |
 | Solution / proved optimum (exit 0) | Solutions, then `==========` for a proved optimum |
 | Certified UNSAT (exit 1) | `=====UNSATISFIABLE=====` |
-| Unsupported model (exit 3), or FlatZinc that `leanfzn` cannot parse (e.g. floats) | `=====UNSUPPORTED=====`, with the reason on stderr. MiniZinc 2.9.3 displays this as `=====UNKNOWN=====`. |
+| Unsupported model (exit 3), or FlatZinc that `leanfzn` cannot parse (e.g. floats) | `=====UNSUPPORTED=====` and wrapper exit 0, with the reason on stderr. MiniZinc 2.10.1 displays this as `=====UNKNOWN=====`; the wrapper's raw marker is still the protocol-mandated `=====UNSUPPORTED=====`. |
 | Unknown / incomplete (exit 4), time limit, or solution limit | The incumbents found so far; `=====UNKNOWN=====` if there were none |
 | Bad option or malformed input (exit 2), or a crash | `=====ERROR=====` and a non-zero exit |
 
@@ -275,9 +283,14 @@ successful exit.
 
 LeanFzn's theorems are stated on the FlatZinc model. With the standard
 library, the step from `.mzn` to `.fzn` is MiniZinc's own compiler, exactly as
-for every other FlatZinc solver. `test.sh` also re-checks the solutions of the
-example models with `leanfzn check` on the generated FlatZinc. To verify a run
-yourself:
+for every other FlatZinc solver. That step is outside LeanFzn's proofs:
+
+| Property | Established by | Assumptions and remaining trust |
+| --- | --- | --- |
+| MiniZinc front-end and standard-library decompositions (trust boundary) | No LeanFzn proof: MiniZinc 2.10.1's compiler and standard library are trusted to produce the FlatZinc that LeanFzn checks | Every theorem and certified verdict is about the FlatZinc file. `mznlib/` keeps no global native by default, so every global in a MiniZinc model reaches LeanFzn as its standard-library decomposition, and those decompositions are trusted but unverified and some contradict their documentation ([`bug_minizinc.md`](../specification/bug_minizinc.md), items 4, 5 and 8). A hand-written `fzn_all_different_int` wrapper is compiled through a proved translation and is available opt-in in `mznlib-optional/`, but it is not installed by default because the 30 s corpus A/B shows a systematic outcome regression (see "Keeping globals intact"). A certified UNSAT can therefore be right about the FlatZinc file and wrong about the MiniZinc model. |
+
+`test.sh` also re-checks the solutions of the example models with
+`leanfzn check` on the generated FlatZinc. To verify a run yourself:
 
 ```bash
 minizinc -c --solver leanfzn model.mzn data.dzn --fzn model.fzn --ozn model.ozn
@@ -316,30 +329,100 @@ fails under `--mem` is rerun the same way). Results go to `tmp/minizinc-wrapper/
 
 `mznlib/` is the solver-specific global library, which MiniZinc searches
 before its standard library. A file `mznlib/fzn_<global>.mzn` with a bodiless
-declaration keeps that global as one FlatZinc constraint, for example:
+declaration keeps that global as one FlatZinc constraint. The default
+directory currently contains no `fzn_*` files: every global, including
+`all_different`, reaches LeanFzn as MiniZinc's standard decomposition
+(`all_different` becomes `int_ne`).
 
-```minizinc
-% mznlib/fzn_all_different_int.mzn
-predicate fzn_all_different_int(array [int] of var int: x);
+The compiler supports one hand-written global,
+`fzn_all_different_int`. `leanfzn solve` accepts the bodiless `predicate`
+declaration MiniZinc emits for a kept global when its parameter list is
+exactly the external signature of the same name; it erases that declaration
+and compiles the call normally. The `fzn_all_different_int` extraction emits
+the proved `.allDiff` domain constraint (mixed identifier/literal arrays pin
+each literal into an auxiliary singleton slot), and the solver has a proved
+all-different propagator. A declaration whose signature differs from the
+external signature is rejected as `=====UNSUPPORTED=====` rather than
+silently ignored.
+
+The wrapper is available at
+`mznlib-optional/fzn_all_different_int.mzn`, but it is **not** installed in
+the default library and neither `leanfzn.msc` nor `install.sh` refers to the
+optional directory. It is withheld because a 30 s A/B on a 20-instance corpus
+shows a systematic, family/instance-specific outcome regression:
+
+- native: complete=2, solution=6, unknown=12, 8 witness checks;
+- standard decomposition: complete=2, solution=7, unknown=11, 9 witness
+  checks;
+- native lost `stripboard_w20_h15_l7_c6_n24` (0 solutions vs 5; the
+  decomposed route's last objective was 68);
+- native was worse on `cgt_5_h27_r0.05_s0.8_0` (objective 32496 with 4
+  solutions vs 22772 with 6);
+- a separate three-repetition cgt check with the P2 binary found
+  `cgt_3_h39_r0.05_s0.5_0` in 3/3 decomposed runs and 0/3 native runs.
+
+The A/B used `minizinc-wrapper/challenge_test.py` with `-t 30000` from the
+repository root with `LEANFZN_BIN=$PWD/.lake/build/bin/leanfzn`. The default
+route used the registered `leanfzn` solver, whose `mznlib` had no `fzn_*` file.
+The native route pointed `MZN_SOLVER_PATH` at a temporary solver directory
+containing a `.msc` whose `mznlib` included `fzn_all_different_int.mzn`
+(recreate it with the recipe below before rerunning the native arm). The
+commands were:
+
+```bash
+# default / standard decomposition
+env -u MZN_SOLVER_PATH LEANFZN_BIN=$PWD/.lake/build/bin/leanfzn \
+  python3 -B minizinc-wrapper/challenge_test.py --years 2025 2026 \
+  --only stripboard ihtc-2024-marte cgt multiple-constant-multiplication \
+  --time-limit 30000 --jobs 1 \
+  --out tmp/p2-measure/corpus-merged-decomp
+
+# opt-in native global (with $NATIVE_SOLVER_DIR configured as below)
+MZN_SOLVER_PATH="$NATIVE_SOLVER_DIR" LEANFZN_BIN=$PWD/.lake/build/bin/leanfzn \
+  python3 -B minizinc-wrapper/challenge_test.py --years 2025 2026 \
+  --only stripboard ihtc-2024-marte cgt multiple-constant-multiplication \
+  --time-limit 30000 --jobs 1 \
+  --out tmp/p2-measure/corpus-merged-native
 ```
 
-The directory is **empty on purpose**. `leanfzn solve` does not yet compile any
-`fzn_*` global. It also rejects the `predicate` declaration MiniZinc emits for
-a kept global, so the file above would turn every model using
-`all_different` into `=====UNSUPPORTED=====`. LeanFzn's semantics and checker
-already define the 138 `fzn_*` globals of the 2.10.1 library
-(`LeanFzn/Semantics/Globals.lean`), but solving one needs, per global:
+The authoring measurement logs were written under ignored `tmp/p2-measure/`
+(`corpus-merged-decomp.log`, `corpus-merged-native.log`, and `cgt-reps.log`).
+`mznlib/README.md` also records the commands and how to build a custom library.
 
-1. acceptance of the matching bodiless `predicate` item in the compiler;
+To enable the native global, copy the default library plus the optional
+predicate into a custom mznlib and point a custom `.msc` at it (or put that
+directory on `MZN_SOLVER_PATH`):
+
+```bash
+cd minizinc-wrapper
+mkdir -p /path/to/mznlib-native
+cp -R mznlib/. /path/to/mznlib-native/
+cp mznlib-optional/fzn_all_different_int.mzn /path/to/mznlib-native/
+# set "mznlib" to /path/to/mznlib-native in a copy of leanfzn.msc
+```
+
+`test.sh` exercises both routes: the default suite compiles `all_different`
+with this directory and checks that it decomposes, and the native test builds
+a temporary mznlib from this directory plus the optional file and solves
+through a temporary `.msc`/`MZN_SOLVER_PATH`.
+
+Every other `fzn_*` global still decomposes in MiniZinc's standard library.
+LeanFzn's semantics and checker already define the 138 `fzn_*` globals of the
+2.10.1 library (`LeanFzn/Semantics/Globals.lean`), but solving one needs, per
+global:
+
+1. acceptance of the matching bodiless `predicate` item through the
+   external-signature gate;
 2. a translation into Core proved in both directions, preserving source
    satisfaction and compiled solutions;
 3. ideally a dedicated propagator with a soundness proof. Without one, the
    global is only checked, and pruning is weaker than the decomposition MiniZinc
    would otherwise emit.
 
-Add a global's file here only once those exist. Do not put hand-written
-decompositions in `mznlib/`: they would sit unverified between the model and
-the certified FlatZinc.
+Add a global's file to `mznlib/` only once those exist and the corpus A/B
+supports keeping it native. Do not put hand-written decompositions in
+`mznlib/`: they would sit unverified between the model and the certified
+FlatZinc.
 
 ## Files
 
@@ -352,8 +435,9 @@ the certified FlatZinc.
 | `install.sh` | Build, MiniZinc 2.10.1 install and solver registration |
 | `test.sh` | Smoke test: `./test.sh [path/to/minizinc]` |
 | `challenge_test.py` | End-to-end run over `minizinc-challenge/<year>mzn` with witness and challenge-oracle checks (dev tool; see below) |
-| `mznlib/` | Solver-specific global library (currently empty) |
-| `examples/` | `queens` (SAT), `packing` (optimization), `unsat`, `golomb` (hard, use `-t`), `float` (unsupported) |
+| `mznlib/` | Default solver-specific global library; no `fzn_*` files, so globals use MiniZinc's decompositions |
+| `mznlib-optional/` | Opt-in `fzn_all_different_int` wrapper; not referenced by `leanfzn.msc` or `install.sh` |
+| `examples/` | `queens` (SAT), `all_different_example` (small SAT model for the default and opt-in all-different routes), `packing` (optimization), `unsat`, `golomb` (hard, use `-t`), `float` (unsupported) |
 
 ## Troubleshooting
 

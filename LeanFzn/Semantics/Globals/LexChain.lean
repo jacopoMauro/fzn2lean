@@ -708,20 +708,85 @@ theorem matrixAndKind_isSome_agree {params : List PredParamType}
             | @array _ _ _ => simp [matrixAndKind]
         | cons _ _ => simp [matrixAndKind]
 
-/-- Boolean decodability gate of the reverse and 2D lex family.
-    Neutral (`true`) outside the family. -/
+/-- Column widths of a nested matrix argument; `none` on a non-matrix
+    entry.  The empty outer matrix has widths `[]`; `matrixArg` separately
+    rejects an empty outer matrix. -/
+private def columnWidths : List Value → Option (List Nat)
+  | [] => some []
+  | .array col :: rest =>
+      match columnWidths rest with
+      | some ws => some (col.length :: ws)
+      | none => none
+  | _ :: _ => none
+
+private theorem columnWidths_sameShape :
+    ∀ {vs ws : List Value}, Value.SameShapeList vs ws →
+      columnWidths vs = columnWidths ws
+  | [], [], _ => rfl
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+  | _ :: _, _ :: _, h => by
+      cases h with
+      | cons hxy htail =>
+        cases hxy with
+        | array hcol =>
+          simp only [columnWidths]
+          rw [ListSameShape.length_eq hcol, columnWidths_sameShape htail]
+        | bool => simp [columnWidths]
+        | int => simp [columnWidths]
+        | setOfInt => simp [columnWidths]
+
+/-- Rectangularity of a column matrix: all columns have the same length.
+    Ragged columns are malformed, not a value-level false. -/
+private def rectangularB (outer : List Value) : Bool :=
+  match columnWidths outer with
+  | some ws => ws.all (fun w => decide (w = ws.headD 0))
+  | none => false
+
+/-- Rectangularity gate on the first (matrix) argument.  The conjoined
+    decoder rejects a missing/extra argument or a flat array; this gate
+    only checks that the nested columns of an accepted matrix are not
+    ragged. -/
+private def rectGateB (args : List Value) : Bool :=
+  match (args[0]? : Option Value) with
+  | some (.array outer) => rectangularB outer
+  | _ => false
+
+private theorem rectGateB_agree {params : List PredParamType}
+    {vs ws : List Value} (h : ArgsAgree params vs ws) :
+    rectGateB vs = rectGateB ws := by
+  have hshape : Value.SameShapeList vs ws := ArgsAgree.sameShape h
+  rcases vs with _ | ⟨v0, vs1⟩
+  · cases hshape
+    rfl
+  · cases hshape with
+    | cons hv0 _ =>
+      cases hv0 with
+      | bool => simp [rectGateB]
+      | int => simp [rectGateB]
+      | setOfInt => simp [rectGateB]
+      | array hout =>
+        simp only [rectGateB, rectangularB, List.getElem?_cons_zero,
+          columnWidths_sameShape hout]
+
+/-- Boolean decodability gate of the reverse and 2D lex family.  The
+    matrix rows additionally require rectangular columns (GC2); the
+    `_kind` value is not gated because upstream's `else true` accepts
+    values outside 1/2.  Neutral (`true`) outside the family. -/
 def lexChainDecodes (n : String) (args : List Value) : Bool :=
   match n with
   | "fzn_lex_greater_int" => (LexSort.twoIntArrays' args).isSome
   | "fzn_lex_greatereq_int" => (LexSort.twoIntArrays' args).isSome
-  | "fzn_lex_chain_less_int" => (matrixArg args).isSome
-  | "fzn_lex_chain_lesseq_int" => (matrixArg args).isSome
-  | "fzn_lex2" => (matrixArg args).isSome
-  | "fzn_strict_lex2" => (matrixArg args).isSome
-  | "fzn_lex_chain_greater_int" => (matrixArg args).isSome
-  | "fzn_lex_chain_greatereq_int" => (matrixArg args).isSome
-  | "fzn_lex_chain_lesseq_orbitope" => (matrixAndKind args).isSome
-  | "fzn_lex_chain_greatereq_orbitope" => (matrixAndKind args).isSome
+  | "fzn_lex_chain_less_int" => (matrixArg args).isSome && rectGateB args
+  | "fzn_lex_chain_lesseq_int" => (matrixArg args).isSome && rectGateB args
+  | "fzn_lex2" => (matrixArg args).isSome && rectGateB args
+  | "fzn_strict_lex2" => (matrixArg args).isSome && rectGateB args
+  | "fzn_lex_chain_greater_int" => (matrixArg args).isSome && rectGateB args
+  | "fzn_lex_chain_greatereq_int" => (matrixArg args).isSome && rectGateB args
+  | "fzn_lex_chain_lesseq_orbitope" =>
+      (matrixAndKind args).isSome && rectGateB args
+  | "fzn_lex_chain_greatereq_orbitope" =>
+      (matrixAndKind args).isSome && rectGateB args
   | _ => true
 
 /-- The decodability gate is invariant under `ArgsAgree`. -/
@@ -732,14 +797,14 @@ theorem lexChainDecodes_agree {params : List PredParamType}
   split
   · exact LexSort.twoIntArrays'_isSome_agree h
   · exact LexSort.twoIntArrays'_isSome_agree h
-  · exact matrixArg_isSome_agree h
-  · exact matrixArg_isSome_agree h
-  · exact matrixArg_isSome_agree h
-  · exact matrixArg_isSome_agree h
-  · exact matrixArg_isSome_agree h
-  · exact matrixArg_isSome_agree h
-  · exact matrixAndKind_isSome_agree h
-  · exact matrixAndKind_isSome_agree h
+  · simp only [matrixArg_isSome_agree h, rectGateB_agree h]
+  · simp only [matrixArg_isSome_agree h, rectGateB_agree h]
+  · simp only [matrixArg_isSome_agree h, rectGateB_agree h]
+  · simp only [matrixArg_isSome_agree h, rectGateB_agree h]
+  · simp only [matrixArg_isSome_agree h, rectGateB_agree h]
+  · simp only [matrixArg_isSome_agree h, rectGateB_agree h]
+  · simp only [matrixAndKind_isSome_agree h, rectGateB_agree h]
+  · simp only [matrixAndKind_isSome_agree h, rectGateB_agree h]
   · rfl
 
 end LeanFzn.Semantics.Globals.LexChain

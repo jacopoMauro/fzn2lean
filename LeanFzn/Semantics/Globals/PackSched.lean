@@ -2310,23 +2310,24 @@ private theorem arrayLens_eq_of_sameShapeList :
 /-- Boolean decodability gate of the packing, scheduling, table and
     if-then-else families: the `isSome` of the very decoder
     `packSchedInterp` uses, together with the static length relations
-    that are unconditional in the raw decompositions:
+    that the formulas need (GC2):
 
     - `bin_packing`: `bin.length = 0 ∨ bin.length = weight.length`
       (the nonempty branch sums `bin` and `weight` in lockstep);
     - `bin_packing_capa` / `bin_packing_load`: `bin.length ≤ weight.length`;
-    - `knapsack`: `weight.length ≤ xs.length ∧ profit.length ≤ xs.length`.
+    - `knapsack`: `weight.length ≤ xs.length ∧ profit.length ≤ xs.length`;
+    - `disjunctive` / `disjunctive_strict`: `start.length = duration.length`;
+    - `cumulative`: `start.length = duration.length = resource.length`;
+    - `table_int`: `xs` is nonempty and `tuples.length` is a multiple of
+      `xs.length` (the row-major matrix has `xs.length` columns).
 
-    Every other shape condition in this family is value-dependent or
-    vacuous and therefore belongs to the interpreter, not to a static
-    gate: `diffn`/`diffn_nonstrict` and `disjunctive`/`disjunctive_strict`
-    have empty pair loops and masked disjuncts, `geost_nonoverlap_k` and
-    the six `if_then_else_*` predicates read only the witnessing
-    dimension / first true index.  Those rows are still decodable; the
-    interpreter may return `false` for a call whose selected entries are
-    missing.  Value-level conditions (index ranges, nonnegativity, sums)
-    likewise stay in the interpreters: they can be genuinely false
-    rather than undecodable.  The gate is `true` outside the family. -/
+    `diffn`, `diffn_nonstrict` and `geost_nonoverlap_k` are deliberately
+    not gated: their pair loops are guarded by variable values, so a short
+    parallel array can be a masked read that upstream accepts.  Equality
+    would over-reject such calls; the remaining shape condition is
+    value-dependent and stays in the interpreter (GC3).  The selected
+    index of the six `if_then_else_*` predicates is likewise
+    value-dependent.  The gate is `true` outside the family. -/
 def packSchedDecodes (n : String) (args : List Value) : Bool :=
   match n with
   | "fzn_bin_packing" => (intInts2 args).isSome &&
@@ -2348,10 +2349,22 @@ def packSchedDecodes (n : String) (args : List Value) : Bool :=
   | "fzn_diffn" => (ints4 args).isSome
   | "fzn_diffn_nonstrict" => (ints4 args).isSome
   | "fzn_geost_nonoverlap_k" => (ints4 args).isSome
-  | "fzn_disjunctive" => (ints2 args).isSome
-  | "fzn_disjunctive_strict" => (ints2 args).isSome
-  | "fzn_cumulative" => (ints3Int args).isSome
-  | "fzn_table_int" => (ints2 args).isSome
+  | "fzn_disjunctive" => (ints2 args).isSome &&
+      (match arrayLens args with
+       | [sl, dl] => decide (sl = dl)
+       | _ => false)
+  | "fzn_disjunctive_strict" => (ints2 args).isSome &&
+      (match arrayLens args with
+       | [sl, dl] => decide (sl = dl)
+       | _ => false)
+  | "fzn_cumulative" => (ints3Int args).isSome &&
+      (match arrayLens args with
+       | [sl, dl, rl] => decide (sl = dl ∧ sl = rl)
+       | _ => false)
+  | "fzn_table_int" => (ints2 args).isSome &&
+      (match arrayLens args with
+       | [xl, tl] => decide (0 < xl ∧ tl % xl = 0)
+       | _ => false)
   | "fzn_if_then_else_int" => (boolsIntsInt args).isSome
   | "fzn_if_then_else_var_int" => (boolsIntsInt args).isSome
   | "fzn_if_then_else_bool" => (boolsBoolsBool args).isSome
@@ -2372,13 +2385,13 @@ theorem packSchedDecodes_agree {params : List PredParamType}
   · simp only [ints3_isSome_agree h, hlens]
   · simp only [ints3_isSome_agree h, hlens]
   · simp only [ints3IntInt_isSome_agree h, hlens]
-  · simp only [ints4_isSome_agree h]
-  · simp only [ints4_isSome_agree h]
-  · simp only [ints4_isSome_agree h]
-  · simp only [ints2_isSome_agree h]
-  · simp only [ints2_isSome_agree h]
-  · exact ints3Int_isSome_agree h
-  · exact ints2_isSome_agree h
+  · exact ints4_isSome_agree h
+  · exact ints4_isSome_agree h
+  · exact ints4_isSome_agree h
+  · simp only [ints2_isSome_agree h, hlens]
+  · simp only [ints2_isSome_agree h, hlens]
+  · simp only [ints3Int_isSome_agree h, hlens]
+  · simp only [ints2_isSome_agree h, hlens]
   · simp only [boolsIntsInt_isSome_agree h]
   · simp only [boolsIntsInt_isSome_agree h]
   · simp only [boolsBoolsBool_isSome_agree h]

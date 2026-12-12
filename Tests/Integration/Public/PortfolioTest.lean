@@ -94,7 +94,12 @@ def solveTest (st : St) : IO St := do
     model "var 0..1: x; constraint int_eq(x,0); constraint int_eq(x,1); solve satisfy;"
   st ← st.check "four workers prove satisfaction UNSAT"
     ((← runModel { threads := 4 } satUnsat) == 1)
-  let unsupported := model "var 1..2: x :: output_var; constraint int_pow(x,2,x); solve minimize x;"
+  -- A set universe beyond the certified set-expansion limit keeps the
+  -- model genuinely unsupported (exit 3) independently of the R3b
+  -- constant-argument folding; this pins the portfolio's refusal path.
+  let unsupported :=
+    model ("var 1..2: x :: output_var; var set of 1..11: S; "
+      ++ "constraint set_eq(S, 1..11); solve minimize x;")
   st ← st.check "an unsupported model stays exit 3 with one worker"
     ((← runModel { threads := 1 } unsupported) == 3)
   st ← st.check "an unsupported model stays exit 3 with four workers"

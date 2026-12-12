@@ -31,7 +31,7 @@ theorem wf_satisfyPart {m : Model} (hwf : WellFormed fullSig m) :
 /-- Inversion of a successful `compileModelOpt`. -/
 theorem compileOpt_inv {m : Model} {p : CompiledProblem DomConstraint}
     {spec : ObjectiveSpec} (hc : compileModelOpt m = .ok (p, spec)) :
-    ∃ p0, compileModelFull (satisfyPart m) = .ok p0 ∧
+    ∃ p0, compileModelExternal (satisfyPart m) = .ok p0 ∧
       p = { p0 with source := m } ∧
       objectiveOf m.solve = some (spec.dir, spec.var) ∧
       objVarOkB m spec.var = true ∧
@@ -71,7 +71,7 @@ theorem objVarOkB_decl {m : Model} {x : Ident} (h : objVarOkB m x = true) :
 
 /-- The satisfy-part compiled store reads the objective variable at its
     slot. -/
-theorem optToStore_slot {m : Model} {p0 : CompiledProblem DomConstraint}
+theorem optToStore_slot_full {m : Model} {p0 : CompiledProblem DomConstraint}
     (hc : compileModelFull m = .ok p0) (hwf : WellFormed fullSig m)
     {x : Ident} {ty : BasicVarType} {anns : List Annotation}
     (hd : (.basic ty x anns none : VarDeclItem) ∈ m.variables)
@@ -83,13 +83,11 @@ theorem optToStore_slot {m : Model} {p0 : CompiledProblem DomConstraint}
   have hnu : NamesNodup m := hwf.valueNamesUnique
   have hnone := lookup_arrayDefs_none hnu (x := x) (Or.inr ⟨_, hd, rfl, rfl⟩)
   have hnot : x.name ∉ se.setNames := by
-    have hdn := normalizeFull_basic_decl (m := m) hd
-    have hdn' : (.basic (restrictVarType (foldLiteralsModel (fragmentModel
-        (normalizeModel m))) x.name ty) x anns none : VarDeclItem) ∈
-        sh.model.variables :=
+    obtain ⟨ty', hdn, hbase'⟩ := normalizeFull_basic_decl_base (m := m) hd
+    have hdn' : (.basic ty' x anns none : VarDeclItem) ∈ sh.model.variables :=
       shapeExpandModel_variables_mem hsh hdn
-    obtain ⟨ty', anns', hkept⟩ := SetExpansion.Inv.kept_basic_of_base_ne
-      (inv := hinv) (n := x) hdn' (by rw [restrictVarType_base, hty]; decide)
+    obtain ⟨ty'', anns'', hkept⟩ := SetExpansion.Inv.kept_basic_of_base_ne
+      (inv := hinv) (n := x) hdn' (by rw [hbase', hty]; decide)
     have := hinv.kept_name_not_set hkept
     simpa [VarDeclItem.name] using this
   show fullStore (arrayDefs m) (setStore se (p00.toStore a)) x = a[i]?
@@ -103,6 +101,34 @@ theorem optToStore_slot {m : Model} {p0 : CompiledProblem DomConstraint}
     | some i => a[i]?
     | none => parEnv mb x) = a[i]?
   rw [hi']
+
+/-- The external-compile version of `optToStore_slot_full`: the gate
+    only erases predicate declarations, so the objective slot still
+    reads the source variable. -/
+theorem optToStore_slot {m : Model} {p0 : CompiledProblem DomConstraint}
+    (hc : compileModelExternal m = .ok p0) (hwf : WellFormed fullSig m)
+    {x : Ident} {ty : BasicVarType} {anns : List Annotation}
+    (hd : (.basic ty x anns none : VarDeclItem) ∈ m.variables)
+    (hty : ty.base = .int)
+    {i : Nat} (hi : nameIndex p0.names x.name = some i) (a : List Value) :
+    p0.toStore a x = a[i]? := by
+  unfold compileModelExternal at hc
+  split at hc
+  · rename_i hgateB
+    cases hcm : compileModelFull (eraseExternalPredicates m) with
+    | error e => rw [hcm] at hc; cases hc
+    | ok p00 =>
+        rw [hcm] at hc
+        have hp0eq : p0 = { p00 with source := m } :=
+          (Except.ok.inj hc).symm
+        subst hp0eq
+        have hgate := (externalPredicatesB_iff).mp hgateB
+        have hwfE := wellFormed_eraseExternalPredicates hgate hwf
+        have hdE : (.basic ty x anns none : VarDeclItem) ∈
+            (eraseExternalPredicates m).variables := by
+          simpa [eraseExternalPredicates] using hd
+        exact optToStore_slot_full hcm hwfE hdE hty hi a
+  · cases hc
 
 /-- Value shape: an `int`-based variable reads an `int`. -/
 theorem int_of_contains {ty : BasicVarType} {v : Value} (hb : ty.base = .int)
@@ -154,7 +180,7 @@ theorem compileOpt_exact {m : Model} {p : CompiledProblem DomConstraint}
   obtain ⟨p0, hp0, rfl, hobj, hok, hslot⟩ := compileOpt_inv hc
   obtain ⟨ty, anns, hd, hty⟩ := objVarOkB_decl hok
   have hwf' := wf_satisfyPart hwf
-  obtain ⟨hsat, hpar⟩ := compileFull_exact hp0 hwf' hmem hacc
+  obtain ⟨hsat, hpar⟩ := compileModelExternal_exact (problem := p0) hp0 hwf' hmem hacc
   refine ⟨hsat, hpar, ?_⟩
   have hts := optToStore_slot hp0 hwf' (m := satisfyPart m) hd hty hslot a
   obtain ⟨v, hv, hcont⟩ : ∃ v, p0.toStore a spec.var = some v ∧ ty.contains v := by
@@ -179,8 +205,8 @@ theorem compileOpt_covers {m : Model} {p : CompiledProblem DomConstraint}
       p.toStore a spec.var = store spec.var := by
   obtain ⟨p0, hp0, rfl, hobj, hok, hslot⟩ := compileOpt_inv hc
   obtain ⟨ty, anns, hd, hty⟩ := objVarOkB_decl hok
-  obtain ⟨a, h1, h2, h3⟩ := compileFull_covers_agree hp0 (wf_satisfyPart hwf)
-    (m := satisfyPart m) hsat hparam
+  obtain ⟨a, h1, h2, h3⟩ := compileModelExternal_covers_agree (m := satisfyPart m)
+    hp0 (wf_satisfyPart hwf) hsat hparam
   obtain ⟨v, w, hv, hw, heq⟩ := h3 ty spec.var anns hd
   obtain ⟨w', hw', hcont⟩ := hsat.2.1 (.basic ty spec.var anns none) hd
   have hww : w' = w := Option.some.inj (hw'.symm.trans hw)

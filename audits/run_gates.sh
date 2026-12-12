@@ -5,7 +5,7 @@
 #
 # Runs the library/test and native executable builds, semantic inventory,
 # proof/import audits, native/Python regressions, public quick suite, witness
-# oracles and optional independent Gecode coverage fuzz.
+# oracles and mandatory independent Gecode coverage fuzz.
 # Prints one summary line per gate and exits non-zero if any fails.
 set -uo pipefail
 
@@ -230,6 +230,11 @@ if python3 -B Tests/Cli/test_admission.py >"$LOG/admission.log" 2>&1; then
 else
   failing "admission (see $LOG/admission.log)"
 fi
+if python3 -B Tests/Cli/test_restricted_rows.py >"$LOG/restricted-rows.log" 2>&1; then
+  summary "restricted-rows: PASS"
+else
+  failing "restricted-rows (see $LOG/restricted-rows.log)"
+fi
 if python3 -B Tests/Cli/test_solve.py >"$LOG/core-only-cli.log" 2>&1; then
   summary "core-only-cli: PASS"
 else
@@ -240,10 +245,26 @@ if python3 -B Tests/Cli/test_protocol.py >"$LOG/jsonl-protocol.log" 2>&1; then
 else
   failing "jsonl-protocol (see $LOG/jsonl-protocol.log)"
 fi
+# P0: --stats must survive a timeout signal with an interrupted line.
+if python3 -B Tests/Cli/test_signal_stats.py >"$LOG/signal-stats.log" 2>&1; then
+  summary "signal-stats: PASS"
+else
+  failing "signal-stats (see $LOG/signal-stats.log)"
+fi
 if python3 -B Tests/Cli/test_check_separators.py >"$LOG/check-separators.log" 2>&1; then
   summary "check-separators: PASS"
 else
   failing "check-separators (see $LOG/check-separators.log)"
+fi
+if python3 -B Tests/Cli/test_float_message.py >"$LOG/float-message.log" 2>&1; then
+  summary "float-message: PASS"
+else
+  failing "float-message (see $LOG/float-message.log)"
+fi
+if python3 -B Tests/Cli/test_gate.py >"$LOG/gate-exit-codes.log" 2>&1; then
+  summary "gate-exit-codes: PASS"
+else
+  failing "gate-exit-codes (see $LOG/gate-exit-codes.log)"
 fi
 if python3 -B -m unittest discover -s Tests/Architecture >"$LOG/import-scanner.log" 2>&1; then
   summary "import-scanner: PASS"
@@ -266,6 +287,17 @@ if python3 -B Tests/Upstream/Predicates/differential.py --quick \
   summary "differential-quick: PASS ($(grep '^DIFFERENTIAL' "$LOG/differential.log" | tail -1 | cut -c1-200))"
 else
   failing "differential-quick (see $LOG/differential.log)"
+fi
+
+# R3a's constant-argument quick probe.  R3b and R3c have landed, so this is
+# enforced: unsupported, gave-up and disagreeing shapes all fail the gate, in
+# addition to harness/tool errors.
+if python3 -B Tests/Upstream/Predicates/differential.py --const-args --quick \
+     --out "$LOG/const-args-quick" \
+     >"$LOG/const-args-quick.log" 2>&1; then
+  summary "differential-const-args-quick: PASS ($(grep '^CONST-ARGS' "$LOG/const-args-quick.log" | tail -1 | cut -c1-200))"
+else
+  failing "differential-const-args-quick (see $LOG/const-args-quick.log)"
 fi
 
 # The Lean side of the W3 G-series assumption tests: Lean must agree with the

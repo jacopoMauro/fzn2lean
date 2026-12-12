@@ -120,7 +120,7 @@ def linOut (view : EngineView) : PropOut pLinear ({} : LitTable) :=
   (linLeProp pLinear ({} : LitTable) [2, 3] [0, 1] 10).run view
 
 def linOutWith (view : EngineView) : PropOut pLinear ({} : LitTable) :=
-  (linLePropWith pLinear ({} : LitTable) [2, 3] [0, 1] 10 hmemLinear).run view
+  (linLePropWith pLinear ({} : LitTable) [2, 3] [0, 1] 10 (linImplied_of_mem hmemLinear)).run view
 
 /-- `ViewWF` for a two-slot bounds view. -/
 theorem boundsViewWF (d0 d1 : DomC) (h0 : d0.WF) (h1 : d1.WF) :
@@ -204,7 +204,7 @@ def negOut : PropOut pNeg ({} : LitTable) :=
   (linLeProp pNeg ({} : LitTable) [-2, 1] [0, 1] 3).run negView
 
 def negOutWith : PropOut pNeg ({} : LitTable) :=
-  (linLePropWith pNeg ({} : LitTable) [-2, 1] [0, 1] 3 hmemNeg).run negView
+  (linLePropWith pNeg ({} : LitTable) [-2, 1] [0, 1] 3 (linImplied_of_mem hmemNeg)).run negView
 
 def checkNegativeCoefficient : IO Unit := do
   check "negative prune: With agrees with linLeProp"
@@ -239,7 +239,7 @@ def boolOut (view : EngineView) : PropOut pBoolLinear ({} : LitTable) :=
   (linLeProp pBoolLinear ({} : LitTable) [1, 1] [0, 1] 1).run view
 
 def boolOutWith (view : EngineView) : PropOut pBoolLinear ({} : LitTable) :=
-  (linLePropWith pBoolLinear ({} : LitTable) [1, 1] [0, 1] 1 hmemBool).run view
+  (linLePropWith pBoolLinear ({} : LitTable) [1, 1] [0, 1] 1 (linImplied_of_mem hmemBool)).run view
 
 def checkBooleanSlots : IO Unit := do
   check "boolean prune/conflict: With agrees with linLeProp"
@@ -291,7 +291,7 @@ def malformedOut : PropOut pMalformed ({} : LitTable) :=
   (linLeProp pMalformed ({} : LitTable) [1] [0, 1] 10).run malformedView
 
 def malformedWithOut : PropOut pMalformed ({} : LitTable) :=
-  (linLePropWith pMalformed ({} : LitTable) [1] [0, 1] 10 hmemMalformed).run malformedView
+  (linLePropWith pMalformed ({} : LitTable) [1] [0, 1] 10 (linImplied_of_mem hmemMalformed)).run malformedView
 
 example : malformedOut = .fix :=
   linLeProp_run_fix_of_size_ne pMalformed ({} : LitTable) [1] [0, 1] 10
@@ -299,7 +299,7 @@ example : malformedOut = .fix :=
 
 example : malformedWithOut = .fix :=
   linLePropWith_run_fix_of_size_ne pMalformed ({} : LitTable) [1] [0, 1] 10
-    malformedView hmemMalformed (by decide)
+    malformedView (linImplied_of_mem hmemMalformed) (by decide)
 
 def checkMalformedArity : IO Unit := do
   check "malformed arity: expected fix" (isFix malformedOut)
@@ -309,35 +309,35 @@ def checkMalformedArity : IO Unit := do
 /-! ## 8. Compile-time contract checks through `linLePropWith` -/
 
 example (ec : EClause pLinear ({} : LitTable))
-    (h : (linLePropWith pLinear ({} : LitTable) [2, 3] [0, 1] 10 hmemLinear).run
+    (h : (linLePropWith pLinear ({} : LitTable) [2, 3] [0, 1] 10 (linImplied_of_mem hmemLinear)).run
       conflictView = .conflict ec) :
     Entailed pLinear (({} : LitTable).decodeClause ec.lits) :=
   linLePropWith_conflict_entailed pLinear ({} : LitTable) [2, 3] [0, 1] 10
-    conflictView hmemLinear (by decide)
+    conflictView (linImplied_of_mem hmemLinear) (by decide)
     (boundsViewWF (DomC.bounds 4 10) (DomC.bounds 1 10)
       (by simp [DomC.WF]) (by simp [DomC.WF])) h
 
 example (ps : Array (PLit × EClause pLinear ({} : LitTable)))
     (q : PLit × EClause pLinear ({} : LitTable))
-    (h : (linLePropWith pLinear ({} : LitTable) [2, 3] [0, 1] 10 hmemLinear).run
+    (h : (linLePropWith pLinear ({} : LitTable) [2, 3] [0, 1] 10 (linImplied_of_mem hmemLinear)).run
       xPruneView = .prune ps)
     (hq : q ∈ ps.toList) :
     Entailed pLinear (({} : LitTable).decodeClause q.2.lits) :=
   linLePropWith_prune_reason_entailed pLinear ({} : LitTable) [2, 3] [0, 1] 10
-    xPruneView hmemLinear (by decide)
+    xPruneView (linImplied_of_mem hmemLinear) (by decide)
     (boundsViewWF (DomC.bounds 0 10) (DomC.bounds 3 3)
       (by simp [DomC.WF]) (by simp [DomC.WF])) h hq
 
 example (ps : Array (PLit × EClause pLinear ({} : LitTable)))
     (q : PLit × EClause pLinear ({} : LitTable))
-    (h : (linLePropWith pLinear ({} : LitTable) [2, 3] [0, 1] 10 hmemLinear).run
+    (h : (linLePropWith pLinear ({} : LitTable) [2, 3] [0, 1] 10 (linImplied_of_mem hmemLinear)).run
       xPruneView = .prune ps)
     (hq : q ∈ ps.toList) :
     (xPruneView.doms.getD (atomSlot q.1.lit.atom) DomC.empty).evalLit q.1.lit = none ∧
       ∀ q' ∈ ({} : LitTable).decodeClause q.2.lits, q' ≠ q.1.lit →
         (xPruneView.doms.getD (atomSlot q'.atom) DomC.empty).evalLit q' = some false :=
   linLePropWith_prune_lit_none pLinear ({} : LitTable) [2, 3] [0, 1] 10
-    xPruneView hmemLinear (by decide)
+    xPruneView (linImplied_of_mem hmemLinear) (by decide)
     (boundsViewWF (DomC.bounds 0 10) (DomC.bounds 3 3)
       (by simp [DomC.WF]) (by simp [DomC.WF])) h hq
 

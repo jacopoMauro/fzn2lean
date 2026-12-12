@@ -62,8 +62,11 @@ def PhaseCtx.report (ps : PhaseCtx) (name : String) (t0 : Nat) : IO Unit := do
     historically distinct array diagnostic. -/
 def compileModelFullPhaseValue (m : Model) : Except String (CompiledProblem DomConstraint) :=
   if !arraysOkB m then .error "unsupported array declaration or array argument"
+  else if !externalPredicatesB m then
+    .error "predicate items are outside the certified fragment"
   else
-    match shapeExpandModel (normalizeFull m) with
+    let m0 := eraseExternalPredicates m
+    match shapeExpandModel (normalizeFull m0) with
     | none => .error "unsupported set shape"
     | some sh =>
       match setExpandModel sh.model with
@@ -74,7 +77,7 @@ def compileModelFullPhaseValue (m : Model) : Except String (CompiledProblem DomC
         | some mb =>
           match compileModel mb with
           | .error e => .error e
-          | .ok p => .ok (relabel m se p)
+          | .ok p => .ok { relabel m0 se p with source := m }
 
 /-- Timed calculation with an erased proof of the returned value. -/
 private def timedValChecked {α : Type} (ps : PhaseCtx) (name : String) (act : Unit → α) :
@@ -90,29 +93,33 @@ def compileModelFullPhasedChecked (ps : PhaseCtx) (m : Model) :
   if ha : !arraysOkB m then
     return ⟨.error "unsupported array declaration or array argument", by
       simp [compileModelFullPhaseValue, ha]⟩
+  else if hg : !externalPredicatesB m then
+    return ⟨.error "predicate items are outside the certified fragment", by
+      simp [compileModelFullPhaseValue, ha, hg]⟩
   else
-    let ⟨m1, hm1⟩ ← timedValChecked ps "normalize" (fun _ => normalizeFull m)
+    let m0 := eraseExternalPredicates m
+    let ⟨m1, hm1⟩ ← timedValChecked ps "normalize" (fun _ => normalizeFull m0)
     let ⟨sh?, hsh⟩ ← timedValChecked ps "set-shape" (fun _ => shapeExpandModel m1)
     match hs : sh? with
     | none => return ⟨.error "unsupported set shape", by
-        simp [compileModelFullPhaseValue, ha, ← hm1, ← hsh, hs]⟩
+        simp [compileModelFullPhaseValue, ha, hg, m0, ← hm1, ← hsh, hs]⟩
     | some sh =>
       let ⟨se?, hse⟩ ← timedValChecked ps "set-expand" (fun _ => setExpandModel sh.model)
       match he : se? with
       | none => return ⟨.error "unsupported set variable shape", by
-          simp [compileModelFullPhaseValue, ha, ← hm1, ← hsh, hs, ← hse, he]⟩
+          simp [compileModelFullPhaseValue, ha, hg, m0, ← hm1, ← hsh, hs, ← hse, he]⟩
       | some se =>
         let ⟨mb?, hmb⟩ ← timedValChecked ps "bounds" (fun _ => boundsModel se.model)
         match hb : mb? with
         | none => return ⟨.error "unbounded integer variable without certified bounds", by
-            simp [compileModelFullPhaseValue, ha, ← hm1, ← hsh, hs, ← hse, he, ← hmb, hb]⟩
+            simp [compileModelFullPhaseValue, ha, hg, m0, ← hm1, ← hsh, hs, ← hse, he, ← hmb, hb]⟩
         | some mb =>
           let ⟨p?, hp⟩ ← timedValChecked ps "compile" (fun _ => compileModel mb)
           match hc : p? with
           | .error e => return ⟨.error e, by
-              simp [compileModelFullPhaseValue, ha, ← hm1, ← hsh, hs, ← hse, he, ← hmb, hb, ← hp, hc]⟩
-          | .ok p => return ⟨.ok (relabel m se p), by
-              simp [compileModelFullPhaseValue, ha, ← hm1, ← hsh, hs, ← hse, he, ← hmb, hb, ← hp, hc]⟩
+              simp [compileModelFullPhaseValue, ha, hg, m0, ← hm1, ← hsh, hs, ← hse, he, ← hmb, hb, ← hp, hc]⟩
+          | .ok p => return ⟨.ok { relabel m0 se p with source := m }, by
+              simp [compileModelFullPhaseValue, ha, hg, m0, ← hm1, ← hsh, hs, ← hse, he, ← hmb, hb, ← hp, hc]⟩
 
 /-- Compile while retaining the existing timed phase lines. -/
 def compileModelFullPhased (ps : PhaseCtx) (m : Model) :
@@ -159,20 +166,44 @@ def compileModelOptPhased (ps : PhaseCtx) (m : Model) :
     IO (Except String (CompiledProblem DomConstraint × ObjectiveSpec)) := do
   return (← compileModelOptPhasedChecked ps m).val
 
-/-- The measured and certified compilers agree after admission and array checks. -/
+/-- Erasing gated external declarations leaves admission unchanged. -/
+private theorem admittedB_eraseExternalPredicates (m : Model) :
+    LeanFzn.Semantics.Admission.admittedB (eraseExternalPredicates m) =
+      LeanFzn.Semantics.Admission.admittedB m := rfl
+
+/-- Erasing gated external declarations leaves the array gate unchanged. -/
+private theorem arraysOkB_eraseExternalPredicates (m : Model) :
+    arraysOkB (eraseExternalPredicates m) = arraysOkB m := rfl
+
+/-- The measured compiler agrees with the certified external compiler after
+    admission: an array rejection keeps the historical phased diagnostic,
+    the predicate gate keeps the certified rejection, and otherwise both
+    run the same phases on the erased external declarations. -/
 private theorem compileModelFullPhaseValue_eq (m : Model)
-    (had : LeanFzn.Semantics.Admission.admittedB m = true) (ha : arraysOkB m = true) :
-    compileModelFullPhaseValue m = compileModelFull m := by
-  simp [compileModelFullPhaseValue, compileModelFull, ha, had]
-  cases hs : shapeExpandModel (normalizeFull m) with
-  | none => simp
-  | some sh =>
-    cases he : setExpandModel sh.model with
-    | none => simp [he]
-    | some se =>
-      cases hb : boundsModel se.model with
-      | none => simp [he, hb]
-      | some mb => cases hc : compileModel mb <;> simp [he, hb, hc]
+    (had : LeanFzn.Semantics.Admission.admittedB m = true) :
+    compileModelFullPhaseValue m =
+      if arraysOkB m then
+        if externalPredicatesB m then compileModelExternal m
+        else .error "predicate items are outside the certified fragment"
+      else .error "unsupported array declaration or array argument" := by
+  cases ha : arraysOkB m with
+  | false => simp [compileModelFullPhaseValue, ha]
+  | true =>
+    cases hg : externalPredicatesB m with
+    | false => simp [compileModelFullPhaseValue, ha, hg]
+    | true =>
+      simp only [compileModelFullPhaseValue, compileModelExternal, compileModelFull,
+        ha, hg, had, admittedB_eraseExternalPredicates,
+        arraysOkB_eraseExternalPredicates]
+      cases hs : shapeExpandModel (normalizeFull (eraseExternalPredicates m)) with
+      | none => simp [hs]
+      | some sh =>
+        cases he : setExpandModel sh.model with
+        | none => simp [hs, he]
+        | some se =>
+          cases hb : boundsModel se.model with
+          | none => simp [hs, he, hb]
+          | some mb => cases hc : compileModel mb <;> simp [hs, he, hb, hc]
 
 /-- A successful phased compilation agrees with the certified compiler. -/
 theorem compileModelOptPhaseValue_ok (g : GatedModel)
@@ -191,11 +222,16 @@ theorem compileModelOptPhaseValue_ok (g : GatedModel)
     simp only [ho] at h ⊢
     by_cases hx : objVarOkB g.model x = true
     · simp only [hx, ite_true] at h ⊢
-      cases ha : arraysOkB (satisfyPart g.model) with
-      | false => simp [compileModelFullPhaseValue, ha] at h
-      | true =>
-        rw [compileModelFullPhaseValue_eq _ hadb ha] at h
-        exact h
+      have hpc := compileModelFullPhaseValue_eq (satisfyPart g.model) hadb
+      rw [hpc] at h
+      by_cases ha : arraysOkB (satisfyPart g.model)
+      · simp only [ha, ite_true] at h
+        by_cases hg : externalPredicatesB (satisfyPart g.model)
+        · simp only [hg, ite_true] at h
+          exact h
+        · simp only [hg, ite_false] at h
+          cases h
+      · simp [ha] at h
     · simp [hx] at h
 
 /-- A cheap upper bound on `(Dom.enum d).length`: the small bitset holds at
@@ -316,15 +352,21 @@ theorem solveModelPhaseValue_eq (g : GatedModel) (o : SearchConfig) (fuel : Nat)
   cases ha : arraysOkB g.model with
   | false => simp [solveCompiledPhaseValue, compileModelFullPhaseValue, ha]
   | true =>
-    rw [compileModelFullPhaseValue_eq _ had ha]
-    unfold solveCompiledPhaseValue gatedSolveModelWithStats solveModelWithStats
-    simp only [ite_true]
-    cases hc : compileModelFull g.model with
-    | error e => rfl
-    | ok p =>
-      cases hg : gateOkFast (propagationProblem p) <;> simp [hg]
-      cases hr : coreSolveFullPre p o none fuel with
-      | mk r st => cases r <;> rfl
+    rw [compileModelFullPhaseValue_eq _ had]
+    simp only [ha, ite_true]
+    by_cases hg : externalPredicatesB g.model
+    · simp only [hg, ite_true]
+      unfold solveCompiledPhaseValue gatedSolveModelWithStats solveModelWithStats
+      simp only [ite_true]
+      cases hc : compileModelExternal g.model with
+      | error e => rfl
+      | ok p =>
+        cases hgate : gateOkFast (propagationProblem p) <;> simp [hgate]
+        cases hr : coreSolveFullPre p o none fuel with
+        | mk r st => cases r <;> rfl
+    · simp only [hg, ite_false]
+      unfold solveCompiledPhaseValue gatedSolveModelWithStats solveModelWithStats
+      simp [compileModelExternal, hg]
 
 /-- The measured satisfaction calculation returns its deterministic result. -/
 def solveModelWithPhaseStatsChecked (ps : PhaseCtx) (m : Model)

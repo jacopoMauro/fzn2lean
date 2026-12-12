@@ -1305,8 +1305,36 @@ theorem twoIntsAndArray_isSome_agree {params : List PredParamType}
             | @array _ _ _ => simp [twoIntsAndArray]
           | cons _ _ => simp [twoIntsAndArray]
 
-/-- Boolean decodability gate of the lex/sort/value-precedence family.
-    Neutral (`true`) outside the family. -/
+/-- Lengths of the array arguments, in order (non-array actual arguments
+    are skipped).  Array lengths are invariant under `ArgsAgree`. -/
+private def arrayLens : List Value → List Nat
+  | [] => []
+  | .array xs :: rest => xs.length :: arrayLens rest
+  | _ :: rest => arrayLens rest
+
+/-- `arrayLens` is invariant under shape agreement (`ArgsAgree`). -/
+private theorem arrayLens_eq_of_sameShapeList :
+    ∀ {vs ws : List Value}, Value.SameShapeList vs ws →
+      arrayLens vs = arrayLens ws := by
+  intro vs ws h
+  induction h with
+  | nil => rfl
+  | cons hx hxs ih =>
+    cases hx with
+    | bool => exact ih
+    | int => exact ih
+    | setOfInt => exact ih
+    | array harr =>
+      simp only [arrayLens]
+      rw [ListSameShape.length_eq harr, ih]
+
+/-- Boolean decodability gate of the lex/sort/value-precedence family,
+    together with the static length relation of `fzn_arg_sort_int`.
+    Neutral (`true`) outside the family.
+
+    The `fzn_arg_sort_int` decomposition reads `permutation[j]` for
+    `j ∈ 1..length(xs)-1`; for `#xs ≥ 2` this needs `#xs ≤ #perm`.
+    Empty or singleton `xs` accept any `perm` (the loop is empty). -/
 def lexSortDecodes (n : String) (args : List Value) : Bool :=
   match n with
   | "fzn_lex_less_int" => (twoIntArrays args).isSome
@@ -1315,7 +1343,10 @@ def lexSortDecodes (n : String) (args : List Value) : Bool :=
   | "fzn_increasing_bool" => (oneBoolArray args).isSome
   | "fzn_strictly_increasing_int" => (oneIntArray args).isSome
   | "fzn_sort" => (twoIntArrays args).isSome
-  | "fzn_arg_sort_int" => (twoIntArrays args).isSome
+  | "fzn_arg_sort_int" => (twoIntArrays args).isSome &&
+      (match arrayLens args with
+       | [xl, pl] => decide (xl ≤ 1 ∨ xl ≤ pl)
+       | _ => false)
   | "fzn_maximum_arg_int" => (arrayAndInt args).isSome
   | "fzn_minimum_arg_int" => (arrayAndInt args).isSome
   | "fzn_value_precede_int" => (twoIntsAndArray args).isSome
@@ -1327,6 +1358,8 @@ def lexSortDecodes (n : String) (args : List Value) : Bool :=
 theorem lexSortDecodes_agree {params : List PredParamType}
     {vs ws : List Value} (h : ArgsAgree params vs ws) (n : String) :
     lexSortDecodes n vs = lexSortDecodes n ws := by
+  have hlens : arrayLens vs = arrayLens ws :=
+    arrayLens_eq_of_sameShapeList (ArgsAgree.sameShape h)
   unfold lexSortDecodes
   split
   · exact twoIntArrays_isSome_agree h
@@ -1335,7 +1368,7 @@ theorem lexSortDecodes_agree {params : List PredParamType}
   · exact oneBoolArray_isSome_agree h
   · exact oneIntArray_isSome_agree h
   · exact twoIntArrays_isSome_agree h
-  · exact twoIntArrays_isSome_agree h
+  · simp only [twoIntArrays_isSome_agree h, hlens]
   · exact arrayAndInt_isSome_agree h
   · exact arrayAndInt_isSome_agree h
   · exact twoIntsAndArray_isSome_agree h

@@ -49,6 +49,26 @@ def atomSlot : Atom → Nat
   | .intLe s _ => s
   | .intNe s _ => s
 
+/-- Direct field comparison for literals.  The derived `DecidableEq`
+instance (used by `litEqB`) goes through a generic decision tree and is a
+measured conflict-analysis hotspot; this twin compares the constructor tag
+and the two fields with `BEq`. -/
+def litEqFast (a b : Literal) : Bool :=
+  a.positive == b.positive &&
+    match a.atom, b.atom with
+    | .boolEq s v, .boolEq s' v' => s == s' && v == v'
+    | .intLe s k, .intLe s' k' => s == s' && k == k'
+    | .intNe s v, .intNe s' v' => s == s' && v == v'
+    | _, _ => false
+
+/-- The direct comparison agrees with the reference `litEqB`. -/
+@[csimp] theorem litEqB_eq_litEqFast : @litEqB = @litEqFast := by
+  funext a b
+  obtain ⟨atom, positive⟩ := a
+  obtain ⟨atom', positive'⟩ := b
+  cases atom <;> cases atom' <;> cases positive <;> cases positive' <;>
+    simp [litEqB, litEqFast, Bool.beq_eq_decide_eq]
+
 /-- The slot read by a packed literal. -/
 def PLit.slot (l : PLit) : Nat := atomSlot l.lit.atom
 

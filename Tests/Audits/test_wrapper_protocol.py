@@ -956,6 +956,8 @@ class CompatibilityFamily(WrapperCase):
             hs(), model_sat(["x"]), sol(1, [ent("x", X1)]), term("sat"))]}
         result = self.run_wrapper(sat, "-t", "5000", "-n", "2")
         self.assert_ok(result, f"{X1}\n----------\n")
+        self.assertIn("-n 2: leanfzn reports one solution per satisfaction model",
+                      result.stderr)
         argv = self.argv()
         self.assertNotIn("-t", argv)
         self.assertNotIn("--time-limit", argv)
@@ -977,6 +979,18 @@ class CompatibilityFamily(WrapperCase):
         result = self.run_wrapper(opt, "-a")
         self.assert_ok(result, f"{X1}\n----------\n==========\n")
         self.assertNotIn("-a: leanfzn reports", result.stderr)
+
+    def test_compatibility_optimization_all_solutions_streams(self):
+        opt = {"chunks": [stream(
+            hs(), model_opt("minimize", "obj", ["x"]),
+            sol(1, [ent("x", X2)], objective="10"),
+            sol(2, [ent("x", X1)], objective="7"),
+            term("optimal", solution=2))]}
+        result = self.run_wrapper(opt, "-a")
+        self.assert_ok(result,
+                       f"{X2}\n----------\n{X1}\n----------\n==========\n")
+        self.assertNotIn("leanfzn reports one solution per satisfaction model",
+                         result.stderr)
 
     def test_compatibility_ignored_standard_flags(self):
         sat = {"chunks": [stream(

@@ -1137,10 +1137,16 @@ def handle (line : String) : IO Unit := do
       | some name, some args =>
         match fixtureValue name args with
         | some v => IO.println (Json.compress (Json.mkObj
-            [("lean", Json.bool v), ("source", Json.str "fixture")]))
+            [("lean", Json.bool v), ("source", Json.str "fixture"),
+             ("decodes", Json.bool (globalsDecodes name args &&
+                linearDecodes name args))]))
         | none => IO.println (Json.compress (Json.mkObj
             [("lean", Json.bool (fullInterpB ⟨name⟩ args)),
-             ("source", Json.str "fullInterpB")]))
+             ("source", Json.str "fullInterpB"),
+             -- The value-level part of the `WellFormed` decodability gate
+             -- (GC2): `false` means LeanFzn rejects the call as malformed.
+             ("decodes", Json.bool (globalsDecodes name args &&
+                linearDecodes name args))]))
       | some _, none => IO.println (Json.compress (bad "eval: bad \"args\""))
       | none, _ => IO.println (Json.compress (bad "eval: bad \"name\""))
     | some other => IO.println (Json.compress (bad s!"unknown kind {other}"))

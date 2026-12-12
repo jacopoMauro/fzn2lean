@@ -153,11 +153,8 @@ def ConstraintAdmitted (m : Model) (c : ConstraintItem) : Prop :=
       | _ => False
   | "fzn_cumulative" =>
       match c.args with
-      | [start, duration, resource, _] =>
-          NonnegativeArray m duration ∧ NonnegativeArray m resource ∧
-          arrayLength m start = arrayLength m duration ∧
-          arrayLength m start = arrayLength m resource ∧
-          (arrayLength m start).isSome = true
+      | [_start, duration, resource, _] =>
+          NonnegativeArray m duration ∧ NonnegativeArray m resource
       | _ => False
   | "fzn_cumulatives" | "fzn_cumulatives_decomp" =>
       match c.args with
@@ -179,11 +176,10 @@ def ConstraintAdmitted (m : Model) (c : ConstraintItem) : Prop :=
       | none => False
   | "fzn_global_cardinality_low_up_closed" =>
       match c.args with
-      | [xs, cover, low, up] =>
-          match arrayLength m xs, arrayLength m cover, arrayLength m low, arrayLength m up with
-          | some n, some c, some l, some u => c = l ∧ c = u ∧
-              (n = 0 → NonpositiveArray m low ∧ NonnegativeArray m up)
-          | _, _, _, _ => False
+      | [xs, _cover, low, up] =>
+          match arrayLength m xs with
+          | some n => n = 0 → NonpositiveArray m low ∧ NonnegativeArray m up
+          | _ => False
       | _ => False
   | _ => True
 
@@ -218,9 +214,7 @@ theorem admitted_constraint {m : Model} (h : Admitted m) {c : ConstraintItem}
 theorem admitted_cumulative {m : Model} {c : ConstraintItem}
     (h : ConstraintAdmitted m c) (hn : c.name.name = "fzn_cumulative")
     {s d r b : Expr} (ha : c.args = [s,d,r,b]) :
-    NonnegativeArray m d ∧ NonnegativeArray m r ∧
-      arrayLength m s = arrayLength m d ∧ arrayLength m s = arrayLength m r ∧
-      (arrayLength m s).isSome = true := by
+    NonnegativeArray m d ∧ NonnegativeArray m r := by
   simpa [ConstraintAdmitted, hn, ha] using h
 
 end LeanFzn.Semantics.Admission

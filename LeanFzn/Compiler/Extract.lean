@@ -203,6 +203,80 @@ def intLits : ArrayLiteral → Option (List Int)
   | .lit (.int k) :: rest => (intLits rest).map (fun ks => k :: ks)
   | _ :: _ => none
 
+/-- Extraction of `array_var_bool_element` at a LITERAL index (the
+    shape the set-shape pass emits for a fixed set definition,
+    `array_var_bool_element(1, [..], s)`).  With the index in range the
+    row is the Boolean equality between the selected table slot and
+    the result slot; an out-of-range literal is the always-false
+    linear row (the same encoding the bounds pass uses). -/
+def litElemSlotWith (lin : ArrayLiteral → Option (List Nat))
+    (lookup : String → Option Nat) (k : Int) (elems : ArrayLiteral)
+    (y : Ident) : Option DomConstraint :=
+  match lin elems with
+  | none => none
+  | some is =>
+      match lookup y.name with
+      | none => none
+      | some r =>
+          if 1 ≤ k then
+            match is[(k - 1).toNat]? with
+            | some i => some (.boolEqSlot i r)
+            | none => some (.linLe [] [] (-1))
+          else some (.linLe [] [] (-1))
+
+/-- The plain-list twin of `litElemSlotWith`. -/
+def litElemSlot (names : List String) (k : Int) (elems : ArrayLiteral)
+    (y : Ident) : Option DomConstraint :=
+  litElemSlotWith (linIndices names) (nameIndex names) k elems y
+
+/-- Case analysis of a successful literal-index element extraction:
+    either the selected table slot and the result slot are identified,
+    or the row is the always-false one (the literal index is out of
+    range). -/
+theorem litElemSlot_cases {names : List String} {k : Int}
+    {elems : ArrayLiteral} {y : Ident} {dc : DomConstraint}
+    (h : litElemSlot names k elems y = some dc) :
+    (∃ (is : List Nat) (r i : Nat),
+        linIndices names elems = some is ∧
+        nameIndex names y.name = some r ∧
+        1 ≤ k ∧ is[(k - 1).toNat]? = some i ∧
+        dc = .boolEqSlot i r) ∨
+    (∃ (is : List Nat) (r : Nat),
+        linIndices names elems = some is ∧
+        nameIndex names y.name = some r ∧
+        dc = .linLe [] [] (-1) ∧
+        (k < 1 ∨ is[(k - 1).toNat]? = none)) := by
+  unfold litElemSlot litElemSlotWith at h
+  split at h
+  · exact absurd h (by simp)
+  · rename_i is his
+    split at h
+    · exact absurd h (by simp)
+    · rename_i r hr
+      split at h
+      · rename_i hk
+        split at h
+        · rename_i i hlook
+          exact Or.inl ⟨is, r, i, his, hr, hk, hlook, (Option.some.inj h).symm⟩
+        · rename_i hnone
+          exact Or.inr ⟨is, r, his, hr, (Option.some.inj h).symm, Or.inr hnone⟩
+      · rename_i hk
+        exact Or.inr ⟨is, r, his, hr, (Option.some.inj h).symm, Or.inl (by omega)⟩
+
+/-- `valuesGet1` at a positive index is the corresponding list lookup. -/
+theorem valuesGet1_eq_of_pos {xs : List Value} {i : Int} (h : 1 ≤ i) :
+    valuesGet1 xs i = xs[(i - 1).toNat]? := by
+  unfold valuesGet1
+  rw [if_pos (by omega)]
+  congr 1
+  omega
+
+/-- `valuesGet1` at a non-positive index is absent. -/
+theorem valuesGet1_none_of_nonpos {xs : List Value} {i : Int} (h : i ≤ 0) :
+    valuesGet1 xs i = none := by
+  unfold valuesGet1
+  rw [if_neg (by omega)]
+
 /-- The general integer operand of an `int_max` / `int_min` / `int_div` /
     `int_mod` argument (PLAN C6): a slot name resolves to its position,
     an integer literal to itself. -/
@@ -433,6 +507,8 @@ def extractConstraint (names : List String) (c : ConstraintItem) : Option DomCon
             nameIndex names y.name with
           | some is, some i, some k => some (.arrayVarBoolElementSlot is i k)
           | _, _, _ => none
+      | [.basic (.lit (.int k)), .array elems, .basic (.ident y)] =>
+          litElemSlot names k elems y
       | _ => none
   | "int_eq_reif" =>
       match c.args with
@@ -539,6 +615,13 @@ def extractConstraint (names : List String) (c : ConstraintItem) : Option DomCon
           match nameIndex names x.name, nameIndex names r.name with
           | some i, some k => some (.setInReifSlot i s.denote k)
           | _, _ => none
+      | _ => none
+  -- P2: the external `fzn_all_different_int` call (the shape emitted for
+  -- MiniZinc's `all_different`) compiles to the same proved `.allDiff`
+  -- propagator as the legacy `all_different` name.
+  | "fzn_all_different_int" =>
+      match c.args with
+      | [.array elems] => (allDiffIndices names elems).map DomConstraint.allDiff
       | _ => none
   | _ => none
 
@@ -733,6 +816,8 @@ def extractConstraintWith (e : Extractors) (c : ConstraintItem) : Option DomCons
             e.lookup y.name with
           | some is, some i, some k => some (.arrayVarBoolElementSlot is i k)
           | _, _, _ => none
+      | [.basic (.lit (.int k)), .array elems, .basic (.ident y)] =>
+          litElemSlotWith e.lin e.lookup k elems y
       | _ => none
   | "int_eq_reif" =>
       match c.args with
@@ -839,6 +924,10 @@ def extractConstraintWith (e : Extractors) (c : ConstraintItem) : Option DomCons
           match e.lookup x.name, e.lookup r.name with
           | some i, some k => some (.setInReifSlot i s.denote k)
           | _, _ => none
+      | _ => none
+  | "fzn_all_different_int" =>
+      match c.args with
+      | [.array elems] => (e.allDiff elems).map DomConstraint.allDiff
       | _ => none
   | _ => none
 
@@ -1240,6 +1329,28 @@ theorem mapM_ident_arr_ident {store : Store} {c : ConstraintItem}
           | some vy =>
               rw [h3] at hmap
               exact ⟨vx, vs, vy, rfl, rfl, rfl, by simpa using hmap.symm⟩
+
+/-- Inversion of argument evaluation for an integer literal, an array,
+    and an identifier argument. -/
+theorem mapM_lit_arr_ident {store : Store} {c : ConstraintItem}
+    {k : Int} {y : Ident} {elems : ArrayLiteral} {args : List Value}
+    (hargs : c.args = [Expr.basic (.lit (.int k)), Expr.array elems,
+        Expr.basic (.ident y)])
+    (hmap : c.args.mapM (Expr.eval store) = some args) :
+    ∃ vs vy, elems.mapM (BasicExpr.eval store) = some vs ∧
+      store y = some vy ∧ args = [.int k, .array vs, vy] := by
+  rw [hargs] at hmap
+  simp only [List.mapM_cons, List.mapM_nil, Expr.eval, BasicExpr.eval,
+    BasicLiteral.denote] at hmap
+  cases h2 : elems.mapM (BasicExpr.eval store) with
+  | none => rw [h2] at hmap; simp at hmap
+  | some vs =>
+      rw [h2] at hmap
+      cases h3 : store y with
+      | none => rw [h3] at hmap; simp at hmap
+      | some vy =>
+          rw [h3] at hmap
+          exact ⟨vs, vy, rfl, rfl, by simpa using hmap.symm⟩
 
 /-- Inversion of `Holds` for `int_eq(slot, slot)`: the store's values
     at the two names are equal. -/
@@ -1838,6 +1949,71 @@ theorem holds_all_different {store : Store} {c : ConstraintItem}
       rw [fullInterp_of_extracted' "all_different" (Or.inr (Or.inl rfl))] at h1'
       exact ⟨vs, rfl, h1'⟩
 
+/-- A value list whose integer view is `l` is exactly the encoded list
+    `toVals l`. -/
+theorem eq_toVals_of_valueInts {vs : List Value} {l : List Int}
+    (h : valueInts vs = some l) : vs = AllDiffCounting.toVals l := by
+  induction vs generalizing l with
+  | nil =>
+      simp only [valueInts, Option.some.injEq] at h
+      subst h
+      rfl
+  | cons v vs ih =>
+      cases v with
+      | int x =>
+          simp only [valueInts] at h
+          cases ht : valueInts vs with
+          | none => rw [ht] at h; cases h
+          | some t =>
+              rw [ht] at h
+              have hl : l = x :: t := (Option.some.inj h).symm
+              subst hl
+              rw [ih ht]
+              rfl
+      | bool b => simp [valueInts] at h
+      | setOfInt s => simp [valueInts] at h
+      | array xs => simp [valueInts] at h
+
+/-- Inversion of `Holds` for the external `fzn_all_different_int` call:
+    the array's elements all evaluate, and the values are pairwise
+    different.  The interpretation is the proved `allDiffInterp`; the
+    count-based conclusion is decoded back to `valuesAllDifferent`. -/
+theorem holds_fzn_all_different_int {store : Store} {c : ConstraintItem}
+    {elems : ArrayLiteral}
+    (hname : c.name.name = "fzn_all_different_int")
+    (hargs : c.args = [Expr.array elems])
+    (h : c.Holds fullInterp store) :
+    ∃ vs, elems.mapM (BasicExpr.eval store) = some vs ∧
+      valuesAllDifferent vs = true := by
+  obtain ⟨args, hmap, hinterp⟩ := h
+  rw [hargs] at hmap
+  simp only [List.mapM_cons, List.mapM_nil, Expr.eval] at hmap
+  cases hev : elems.mapM (BasicExpr.eval store) with
+  | none => rw [hev] at hmap; simp at hmap
+  | some vs =>
+      rw [hev] at hmap
+      have hargsv : args = [.array vs] := by simpa using hmap.symm
+      subst hargsv
+      have h1' : fullInterp (Ident.mk "fzn_all_different_int") [.array vs] :=
+        interp_of_hname hname hinterp
+      have hg : "fzn_all_different_int" ∈ globalsNames := by
+        simp [globalsNames, allDiffNames]
+      have ha : "fzn_all_different_int" ∈ allDiffNames := by
+        simp [allDiffNames]
+      have h2 : AllDiffCounting.allDiffInterp
+          (Ident.mk "fzn_all_different_int") [.array vs] := by
+        simpa only [fullInterp, if_pos hg, globalsInterp, if_pos ha] using h1'
+      simp only [AllDiffCounting.allDiffInterp,
+        AllDiffCounting.oneIntArr] at h2
+      cases hv : valueInts vs with
+      | none => simp [hv] at h2
+      | some l =>
+          have hcount : ∀ v : Int, intCount l v ≤ 1 := by
+            simpa [hv] using h2
+          refine ⟨vs, rfl, ?_⟩
+          rw [eq_toVals_of_valueInts hv]
+          exact (AllDiffCounting.intPairwiseDistinctB_iff l).mpr hcount
+
 /-- Inversion of `Holds` for a `bool_clause` on two slot arrays: both
     arrays evaluate and the standard disjunction holds. -/
 theorem holds_bool_clause {store : Store} {c : ConstraintItem}
@@ -2281,6 +2457,32 @@ theorem holds_array_var_bool_element {store : Store} {c : ConstraintItem}
     (Or.inr (Or.inr rfl))] at h1
   exact ⟨vs, vx, vy, hvs, hsx, hsy, h1⟩
 
+/-- Inversion of `Holds` for an `array_var_bool_element` over an
+    explicit slot array at a LITERAL index. -/
+theorem holds_array_var_bool_element_lit {store : Store} {c : ConstraintItem}
+    {elems : ArrayLiteral} {k : Int} {y : Ident}
+    (hname : c.name.name = "array_var_bool_element")
+    (hargs : c.args = [Expr.basic (.lit (.int k)), Expr.array elems,
+        Expr.basic (.ident y)])
+    (h : c.Holds fullInterp store) :
+    ∃ vs vy, elems.mapM (BasicExpr.eval store) = some vs ∧
+      store y = some vy ∧
+      (match vy with
+        | .bool e => valuesGet1 vs k = some (.bool e)
+        | _ => False) := by
+  obtain ⟨args, hmap, hinterp⟩ := h
+  obtain ⟨vs, vy, hvs, hsy, hargsv⟩ := mapM_lit_arr_ident hargs hmap
+  subst hargsv
+  have h1 : fullInterp (Ident.mk "array_var_bool_element")
+      [.int k, .array vs, vy] := interp_of_hname hname hinterp
+  rw [fullInterp_of_extracted_elem "array_var_bool_element"
+    (Or.inr (Or.inr rfl))] at h1
+  cases vy with
+  | bool e => exact ⟨vs, .bool e, hvs, hsy, by simpa [stdInterp] using h1⟩
+  | int w => exact absurd h1 (by simp [stdInterp])
+  | setOfInt w => exact absurd h1 (by simp [stdInterp])
+  | array w => exact absurd h1 (by simp [stdInterp])
+
 /-- Inversion of `Holds` for `set_in(x, S)` with a literal set: the
     store reads an integer that the denoted set contains. -/
 theorem holds_set_in {store : Store} {c : ConstraintItem}
@@ -2577,6 +2779,47 @@ theorem linIndices_eval {names : List String} {store : Store}
                   simp only [List.mapM_cons, BasicExpr.eval]
                   rw [hsx, htl]
                   rfl
+
+/-- Every position produced by `allDiffIndices` comes from an
+    identifier in the source array and resolves to that position (the
+    membership companion of `allDiffIndices_lt`). -/
+theorem allDiffIndices_mem {names : List String} :
+    ∀ (elems : ArrayLiteral) (is : List Nat),
+    allDiffIndices names elems = some is →
+    ∀ i, i ∈ is → ∃ x, BasicExpr.ident x ∈ elems ∧
+      nameIndex names x.name = some i := by
+  intro elems
+  induction elems with
+  | nil =>
+      intro is hidx i hi
+      have hnil : allDiffIndices names [] = some [] := rfl
+      rw [hnil] at hidx
+      have his : is = [] := (Option.some.inj hidx).symm
+      rw [his] at hi
+      exact absurd hi (by simp)
+  | cons e es ih =>
+      intro is hidx i hi
+      cases he : e with
+      | lit l =>
+          rw [he] at hidx
+          exact absurd hidx (by simp [allDiffIndices])
+      | ident x =>
+          rw [he] at hidx
+          simp only [allDiffIndices] at hidx
+          cases hn : nameIndex names x.name with
+          | none => rw [hn] at hidx; exact absurd hidx (by simp)
+          | some n =>
+              rw [hn] at hidx
+              cases hrest : allDiffIndices names es with
+              | none => rw [hrest] at hidx; exact absurd hidx (by simp)
+              | some rest =>
+                  rw [hrest] at hidx
+                  have his : is = n :: rest := by simpa using hidx.symm
+                  subst his
+                  rcases List.mem_cons.mp hi with rfl | hmem
+                  · exact ⟨x, by simp [he], hn⟩
+                  · obtain ⟨y, hy, hyi⟩ := ih rest hrest i hmem
+                    exact ⟨y, by simp [he, hy], hyi⟩
 
 /-- **The all-different index/value agreement**: if every in-bounds
     position of `a` carries the store's value at the slot name, then
@@ -3035,7 +3278,15 @@ theorem extractConstraint_inv {names : List String} {c : ConstraintItem}
         c.args = [.basic (.ident x), .basic (.lit (.set s)),
           Expr.basic (.ident r)] ∧
         nameIndex names x.name = some i ∧ nameIndex names r.name = some k ∧
-        dc = .setInReifSlot i s.denote k) := by
+        dc = .setInReifSlot i s.denote k) ∨
+    (∃ elems is, c.name.name = "fzn_all_different_int" ∧
+        c.args = [Expr.array elems] ∧
+        allDiffIndices names elems = some is ∧ dc = .allDiff is) ∨
+    (∃ (k : Int) (elems : ArrayLiteral) (y : Ident),
+        c.name.name = "array_var_bool_element" ∧
+        c.args = [.basic (.lit (.int k)), Expr.array elems,
+          .basic (.ident y)] ∧
+        litElemSlot names k elems y = some dc) := by
   rw [extractConstraint] at hdc
   split at hdc
   case h_1 heqname =>
@@ -3359,7 +3610,11 @@ theorem extractConstraint_inv {names : List String} {c : ConstraintItem}
         exact Or.inl ⟨elems, is, x, y, i, k, heqname, heqargs, his, hxi, hyk,
           by simpa using hdc.symm⟩
       case h_2 => exact absurd hdc (by simp)
-    case h_2 => exact absurd hdc (by simp)
+    case h_2 k elems y heqargs =>
+      -- the literal-index form: the last alternative
+      repeat (apply Or.inr)
+      exact ⟨k, elems, y, heqname, heqargs, hdc⟩
+    case h_3 => exact absurd hdc (by simp)
   case h_24 heqname =>
     split at hdc
     case h_1 x y r heqargs =>
@@ -3564,11 +3819,31 @@ theorem extractConstraint_inv {names : List String} {c : ConstraintItem}
         apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr
         apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr
         apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr
-        apply Or.inr; apply Or.inr
+        apply Or.inr; apply Or.inr; apply Or.inl
         exact ⟨x, s, r, i, k, heqname, heqargs, hxi, hri, by simpa using hdc.symm⟩
       case h_2 => exact absurd hdc (by simp)
     case h_2 => exact absurd hdc (by simp)
-  case h_36 => exact absurd hdc (by simp)
+  case h_36 heqname =>
+    split at hdc
+    case h_1 elems heqargs =>
+      cases hidx : allDiffIndices names elems
+      case none =>
+        rw [hidx] at hdc
+        exact absurd hdc (by simp)
+      case some is =>
+        rw [hidx] at hdc
+        apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr
+        apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr
+        apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr
+        apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr
+        apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr
+        apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr
+        apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr
+        apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr; apply Or.inr
+        apply Or.inr; apply Or.inr; apply Or.inr
+        exact Or.inl ⟨elems, is, heqname, heqargs, hidx, by simpa using hdc.symm⟩
+    case h_2 => exact absurd hdc (by simp)
+  case h_37 => exact absurd hdc (by simp)
 
 /-- **Per-constraint extraction soundness**: if the model constraint
     `c` holds in `store` (under `fullInterp`, the interpretation the
@@ -3637,7 +3912,9 @@ theorem extractConstraint_holds {names : List String} {c : ConstraintItem}
     ⟨x, elems, is, k, hname, hargs, hk, his, hdc'⟩ |
     ⟨x, elems, is, k, hname, hargs, hk, his, hdc'⟩ |
     ⟨x, s, i, hname, hargs, hxi, hdc'⟩ |
-    ⟨x, s, r, i, k, hname, hargs, hxi, hrk, hdc'⟩
+    ⟨x, s, r, i, k, hname, hargs, hxi, hrk, hdc'⟩ |
+    ⟨elems, is, hname, hargs, hidx, hdc'⟩ |
+    ⟨k, elems, y, hname, hargs, hlit⟩
   · -- int_eq on two slots
     subst hdc'
     obtain ⟨vx, vy, hsx, hsy, heq⟩ := holds_int_eq_slot hname hargs hh
@@ -4757,5 +5034,108 @@ theorem extractConstraint_holds {names : List String} {c : ConstraintItem}
     have hvx : vxi = .int p := Option.some.inj (hsni.symm.trans hsx)
     have hvr : vrk = .bool rb := Option.some.inj (hsnr.symm.trans hsr)
     exact ⟨p, rb, hvx ▸ hai, hvr ▸ har, hriff⟩
+  · -- fzn_all_different_int on an explicit array of slots
+    subst hdc'
+    obtain ⟨vs, hvs, hall⟩ := holds_fzn_all_different_int hname hargs hh
+    have hmap : is.map (fun i => a[i]!) = vs :=
+      allDiff_map_eq hvals elems vs is hvs hidx
+    show (is.map (fun i => a[i]!)).Nodup
+    rw [hmap]
+    exact (valuesAllDifferent_iff_nodup vs).mp hall
+  · -- array_var_bool_element at a literal index
+    obtain ⟨vs, vy, hvs, hsy, hmatch⟩ :=
+      holds_array_var_bool_element_lit hname hargs hh
+    have hlookEval : ∀ (i : Nat), i < names.length → ∀ (v : Value),
+        a[i]? = some v → store (Ident.mk names[i]!) = some v := by
+      intro i hlt v hv
+      obtain ⟨v', hv', hst⟩ := hvals i hlt
+      have hlt' : i < a.length :=
+        (List.getElem?_eq_some_iff.mp hv).choose
+      rw [List.getElem?_eq_getElem hlt'] at hv
+      rw [List.getElem?_eq_getElem hlt'] at hv'
+      have hvv : v = v' := Option.some.inj (hv.symm.trans hv')
+      rw [← hvv] at hst
+      exact hst
+    rcases litElemSlot_cases hlit with
+      ⟨is, r, i, his, hr, hk, hlook, hdcb⟩ |
+      ⟨is, r, his, hr, hdclin, hout⟩
+    · -- the selected table slot is identified with the result slot
+      subst hdcb
+      have hin : ∀ j, j ∈ is → j < a.length := by
+        intro j hj
+        have hlt := linIndices_lt elems is his j hj
+        obtain ⟨v, hav, _⟩ := hvals j hlt
+        exact (List.getElem?_eq_some_iff.mp hav).choose
+      have hvsEq : is.map (fun j => a[j]!) = vs := by
+        have heval := linIndices_eval hlookEval elems is his hin
+        rw [hvs] at heval
+        exact (Option.some.inj heval).symm
+      have himem : i ∈ is := by
+        obtain ⟨hnlt, hnval⟩ := List.getElem?_eq_some_iff.mp hlook
+        rw [← hnval]
+        exact List.getElem_mem hnlt
+      cases vy with
+      | bool e =>
+          have hget : valuesGet1 vs k = some (.bool e) := by
+            simpa using hmatch
+          have hsel : vs[(k - 1).toNat]? = some (.bool e) := by
+            rw [valuesGet1_eq_of_pos hk] at hget
+            exact hget
+          have hmap : vs[(k - 1).toNat]? = some a[i]! := by
+            rw [← hvsEq, List.getElem?_map, hlook]
+            rfl
+          have hbang : a[i]! = .bool e :=
+            Option.some.inj (hmap.symm.trans hsel)
+          have hilt := linIndices_lt elems is his i himem
+          obtain ⟨vi, hai, _⟩ := hvals i hilt
+          have hvi : vi = .bool e := by
+            have hb : a[i]! = vi := by
+              rw [List.getElem!_eq_getElem?_getD, hai]
+              rfl
+            exact hb.symm.trans hbang
+          rw [hvi] at hai
+          obtain ⟨hrlt, hrget⟩ := nameIndex_some names y.name r hr
+          obtain ⟨vr, har, hstorer⟩ := hvals r hrlt
+          have hnamer : names[r]! = y.name :=
+            getElem_of_getElem? hrlt hrget
+          rw [hnamer] at hstorer
+          have hvr : vr = .bool e :=
+            Option.some.inj (hstorer.symm.trans hsy)
+          rw [hvr] at har
+          exact ⟨e, e, hai, har, rfl⟩
+      | int w => exact absurd hmatch (by simp)
+      | setOfInt w => exact absurd hmatch (by simp)
+      | array w => exact absurd hmatch (by simp)
+    · -- out-of-range literal: the always-false row is unsatisfiable
+      subst hdclin
+      have hin : ∀ j, j ∈ is → j < a.length := by
+        intro j hj
+        have hlt := linIndices_lt elems is his j hj
+        obtain ⟨v, hav, _⟩ := hvals j hlt
+        exact (List.getElem?_eq_some_iff.mp hav).choose
+      have hvsEq : is.map (fun j => a[j]!) = vs := by
+        have heval := linIndices_eval hlookEval elems is his hin
+        rw [hvs] at heval
+        exact (Option.some.inj heval).symm
+      cases vy with
+      | bool e =>
+          have hget : valuesGet1 vs k = some (.bool e) := by
+            simpa using hmatch
+          rcases hout with hklt | hnone
+          · rw [valuesGet1_none_of_nonpos (by omega)] at hget
+            exact absurd hget (by simp)
+          · by_cases hk : 1 ≤ k
+            · have hlen : vs.length ≤ (k - 1).toNat := by
+                rw [← hvsEq, List.length_map]
+                exact List.getElem?_eq_none_iff.mp hnone
+              have hnone' : vs[(k - 1).toNat]? = none :=
+                List.getElem?_eq_none_iff.mpr hlen
+              rw [valuesGet1_eq_of_pos hk, hnone'] at hget
+              exact absurd hget (by simp)
+            · rw [valuesGet1_none_of_nonpos (by omega)] at hget
+              exact absurd hget (by simp)
+      | int w => exact absurd hmatch (by simp)
+      | setOfInt w => exact absurd hmatch (by simp)
+      | array w => exact absurd hmatch (by simp)
 
 end LeanFzn.Compiler

@@ -191,6 +191,15 @@ python3 audits/fixed_k.py --cohort audits/cohorts/T10.txt --limit 300 \
   --binary-a tmp/baseline/leanfzn-7e9c730e --out tmp/performance/my-ab
 ```
 
+### Interrupted runs
+
+With `--stats`, SIGTERM/SIGINT prints an `interrupted` phase line (when
+`--phase-stats` is on) and the standard stats shape with `-` action counters,
+then exits `128 + signal`; a wall cap therefore produces evidence instead of a
+silently killed row. The pure search state is not reachable from IO, so the
+counters are honestly unavailable; `Tests/Cli/test_signal_stats.py` covers the
+signal path.
+
 ## Configuration comparisons
 
 `strategy_matrix.py` runs selected public CLI configurations over input lists in
@@ -330,7 +339,7 @@ The gate stops immediately if the aggregate source build fails, so old
 binaries cannot mask a broken checkout. It builds current libraries/test suites
 and registered native executables, runs native/Python regressions (including
 validation-script and wrapper failure paths), audits axioms/import boundaries,
-and runs the public quick suite, witness oracles and optional Gecode coverage
+and runs the public quick suite, witness oracles and mandatory Gecode coverage
 fuzz. An executable must also *print* its report: a zero exit with empty
 output, or with the `lean4export` stub a namespaced `main` produces, fails the
 gate. The Legacy comparison tool, battery and harness fuzz were retired with

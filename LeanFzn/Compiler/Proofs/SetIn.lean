@@ -398,18 +398,21 @@ theorem plainFiniteIntVar_inv {m : Model} {x : String}
 theorem setInRestricts_inv {m : Model} {c : ConstraintItem}
     (h : setInRestricts m c = true) :
     ∃ x sv b, setInSubject c = some x ∧ plainFiniteIntVar m x = true ∧
-      setInCondOf x c = some (sv, b) := by
+      setInCondOf x c = some (sv, b) ∧ restrictAllPossible m x = true := by
   unfold setInRestricts at h
   cases hs : setInSubject c with
   | none => rw [hs] at h; cases h
   | some x =>
       rw [hs] at h
       simp only [Bool.and_eq_true] at h
+      have hplain : plainFiniteIntVar m x = true := h.1.1
+      have hcond : (setInCondOf x c).isSome = true := h.1.2
+      have hall : restrictAllPossible m x = true := h.2
       cases hc : setInCondOf x c with
-      | none => rw [hc] at h; simp at h
+      | none => rw [hc] at hcond; simp at hcond
       | some q =>
           obtain ⟨sv, b⟩ := q
-          exact ⟨x, sv, b, rfl, h.1, hc⟩
+          exact ⟨x, sv, b, rfl, hplain, hc, hall⟩
 
 /-- Restriction leaves non-finite-integer types unchanged. -/
 theorem restrictVarType_eq_of_not_finite {m : Model} {name : String}
@@ -421,6 +424,69 @@ theorem restrictVarType_eq_of_not_finite {m : Model} {name : String}
   | par t => rfl
   | setOfIntRange lo hi => rfl
   | setOfIntSet xs => rfl
+
+/-- A declared type that contains a value is not empty. -/
+theorem finiteTypeNonempty_of_contains {ty : BasicVarType} {v : Value}
+    (h : ty.contains v) : finiteTypeNonempty ty = true := by
+  cases ty with
+  | intRange lo hi =>
+      cases v with
+      | int x =>
+          have hx : lo ≤ x ∧ x ≤ hi := intRange_contains_int.mp h
+          have hle : lo ≤ hi := Int.le_trans hx.1 hx.2
+          simp [finiteTypeNonempty, hle]
+      | bool b => simp [BasicVarType.contains] at h
+      | setOfInt s => simp [BasicVarType.contains] at h
+      | array vs => simp [BasicVarType.contains] at h
+  | intSet xs =>
+      cases v with
+      | int x =>
+          have hx : x ∈ xs := intSet_contains_int.mp h
+          simp [finiteTypeNonempty, List.ne_nil_of_mem hx]
+      | bool b => simp [BasicVarType.contains] at h
+      | setOfInt s => simp [BasicVarType.contains] at h
+      | array vs => simp [BasicVarType.contains] at h
+  | par t => rfl
+  | setOfIntRange lo hi => rfl
+  | setOfIntSet xs => rfl
+
+/-- An application of `restrictVarType` that still contains a value was
+    not blocked by the nonemptiness gate. -/
+theorem restrictionPossible_of_contains {m : Model} {name : String}
+    {ty : BasicVarType} {v : Value}
+    (h : (restrictVarType m name ty).contains v) :
+    restrictionPossible m name ty = true := by
+  unfold restrictionPossible
+  exact finiteTypeNonempty_of_contains h
+
+/-- Non-finite types are never blocked by the nonemptiness gate. -/
+theorem restrictionPossible_of_not_finite {m : Model} {name : String}
+    {ty : BasicVarType} (h : isFiniteIntType ty = false) :
+    restrictionPossible m name ty = true := by
+  unfold restrictionPossible
+  rw [restrictVarType_eq_of_not_finite h]
+  cases ty <;> simp_all [finiteTypeNonempty, isFiniteIntType]
+
+/-- The "all declarations" gate applied to an actual finite declaration. -/
+theorem restrictAllPossible_of_mem {m : Model} {x : String}
+    {ty : BasicVarType} {n : Ident} {anns : List Annotation}
+    (h : restrictAllPossible m x = true)
+    (hd : (.basic ty n anns none : VarDeclItem) ∈ m.variables)
+    (hn : n.name = x) (hfin : isFiniteIntType ty = true) :
+    restrictionPossible m x ty = true := by
+  have hb : restrictionBad m x = false := by
+    unfold restrictAllPossible at h
+    cases hrb : restrictionBad m x <;> simp [hrb] at h ⊢
+  unfold restrictionBad at hb
+  rw [List.any_eq_false] at hb
+  have hd' := hb _ hd
+  have hnot : !finiteTypeNonempty (restrictVarType m x ty) = false := by
+    simpa [restrictionBadTest, hn, hfin] using hd'
+  unfold restrictionPossible
+  cases hval : finiteTypeNonempty (restrictVarType m x ty) with
+  | true => rfl
+  | false =>
+      simp [hval] at hnot
 
 /-! ## Semantic preservation -/
 
@@ -461,24 +527,31 @@ theorem restrictSetIn_covers {m : Model} {store : Store}
             · rcases isFiniteIntType_iff.mp hfin with
                 ⟨lo, hi, rfl⟩ | ⟨xs, rfl⟩
               · obtain ⟨p, rfl⟩ := exists_int_of_finite_contains hfin hcont
-                refine ⟨.int p, hread, ?_⟩
-                rw [restrictVarType_range_int]
-                refine ⟨intRange_contains_int.mpr hcont, ?_⟩
-                intro q hq
-                obtain ⟨c, hc, hcond⟩ := List.mem_filterMap.mp hq
-                exact cond_of_holds hcond (by simpa using hread)
-                  (hcons c hc)
+                have hrest : (restrictVarType m n.name (.intRange lo hi)).contains
+                    (.int p) := by
+                  rw [restrictVarType_range_int]
+                  refine ⟨intRange_contains_int.mpr hcont, ?_⟩
+                  intro q hq
+                  obtain ⟨c, hc, hcond⟩ := List.mem_filterMap.mp hq
+                  exact cond_of_holds hcond (by simpa using hread)
+                    (hcons c hc)
+                rw [if_pos (restrictionPossible_of_contains hrest)]
+                exact ⟨.int p, hread, hrest⟩
               · obtain ⟨p, rfl⟩ := exists_int_of_finite_contains hfin hcont
-                refine ⟨.int p, hread, ?_⟩
-                rw [restrictVarType_set_int]
-                refine ⟨intSet_contains_int.mpr hcont, ?_⟩
-                intro q hq
-                obtain ⟨c, hc, hcond⟩ := List.mem_filterMap.mp hq
-                exact cond_of_holds hcond (by simpa using hread)
-                  (hcons c hc)
+                have hrest : (restrictVarType m n.name (.intSet xs)).contains
+                    (.int p) := by
+                  rw [restrictVarType_set_int]
+                  refine ⟨intSet_contains_int.mpr hcont, ?_⟩
+                  intro q hq
+                  obtain ⟨c, hc, hcond⟩ := List.mem_filterMap.mp hq
+                  exact cond_of_holds hcond (by simpa using hread)
+                    (hcons c hc)
+                rw [if_pos (restrictionPossible_of_contains hrest)]
+                exact ⟨.int p, hread, hrest⟩
             · have hf : isFiniteIntType ty = false := by
                 cases hh : isFiniteIntType ty <;> simp_all
-              rw [restrictVarType_eq_of_not_finite hf]
+              rw [if_pos (restrictionPossible_of_not_finite hf),
+                restrictVarType_eq_of_not_finite hf]
               exact ⟨v, hread, hcont⟩
 
 /-- **Exactness of the constant-set restriction**: a store satisfying
@@ -500,14 +573,20 @@ theorem restrictSetIn_exact {m : Model} {store : Store}
   constructor
   · intro c hc
     by_cases hdrop : setInRestricts m c = true
-    · obtain ⟨x, sv, b, hsubj, hplain, hcond⟩ :=
+    · obtain ⟨x, sv, b, hsubj, hplain, hcond, hall⟩ :=
         setInRestricts_inv hdrop
       obtain ⟨ty, n, anns, hdmem, hname, hfin⟩ :=
         plainFiniteIntVar_inv hplain
+      have hg : restrictionPossible m x ty = true :=
+        restrictAllPossible_of_mem hall hdmem hname hfin
+      have hdgate : restrictVarDecl m (.basic ty n anns none) =
+          .basic (restrictVarType m x ty) n anns none := by
+        simp [restrictVarDecl, hname, hg]
       have hd' : (restrictVarDecl m (.basic ty n anns none)) ∈
           (restrictSetInModel m).variables := by
         show _ ∈ m.variables.map (restrictVarDecl m)
         exact List.mem_map.mpr ⟨_, hdmem, rfl⟩
+      rw [hdgate] at hd'
       obtain ⟨v, hread, hcont⟩ := hvars _ hd'
       obtain ⟨p, rfl⟩ := exists_int_of_restrictVarType_contains hfin hcont
       have hcondn : setInCondOf n.name c = some (sv, b) := by
@@ -517,8 +596,9 @@ theorem restrictSetIn_exact {m : Model} {store : Store}
         rw [← hname]
         simpa using hread
       have hconds : CondHolds sv b p := by
-        have hqmem : (sv, b) ∈ setInConds m n.name :=
-          List.mem_filterMap.mpr ⟨c, hc, hcondn⟩
+        have hqmem : (sv, b) ∈ setInConds m x := by
+          rw [← hname]
+          exact List.mem_filterMap.mpr ⟨c, hc, hcondn⟩
         rcases isFiniteIntType_iff.mp hfin with
           ⟨lo, hi, rfl⟩ | ⟨xs, rfl⟩
         · rw [restrictVarType_range_int] at hcont
@@ -542,11 +622,15 @@ theorem restrictSetIn_exact {m : Model} {store : Store}
         | some e =>
             simpa [restrictVarDecl] using hv
         | none =>
-            have hv' : ∃ v, store n = some v ∧
-                (restrictVarType m n.name ty).contains v := by
-              simpa [restrictVarDecl] using hv
-            obtain ⟨v, hread, hcont⟩ := hv'
-            exact ⟨v, hread, restrictVarType_contains_imp hcont⟩
+            by_cases hg : restrictionPossible m n.name ty = true
+            · have hv' : ∃ v, store n = some v ∧
+                  (restrictVarType m n.name ty).contains v := by
+                simpa [restrictVarDecl, hg] using hv
+              obtain ⟨v, hread, hcont⟩ := hv'
+              exact ⟨v, hread, restrictVarType_contains_imp hcont⟩
+            · have hv' : ∃ v, store n = some v ∧ ty.contains v := by
+                simpa [restrictVarDecl, hg] using hv
+              exact hv'
 
 /-! ## The precomputed fast twin
 
@@ -657,8 +741,10 @@ theorem restrictVarDeclOf_eq (m : Model)
       | none =>
           unfold restrictVarDeclOf restrictVarDecl
           by_cases hs : (setInSubjectNames rs).contains n.name
-          · simp only [hs, if_true]
+          · simp only [hs, Bool.true_and]
             rw [hconds n.name, ← restrictVarType_eq_restrictVarTypeOf]
+            unfold restrictionPossible
+            split <;> rfl
           · have hsf : (setInSubjectNames rs).contains n.name = false := by
               simpa using hs
             have hnil : setInCondsOf rs n.name = [] :=
@@ -668,7 +754,7 @@ theorem restrictVarDeclOf_eq (m : Model)
             have ht : restrictVarType m n.name ty = ty := by
               rw [restrictVarType_eq_restrictVarTypeOf, hnil',
                 restrictVarTypeOf_nil]
-            simp [hsf, ht]
+            simp [restrictionPossible, hsf, hnil', ht]
 
 /-- Specialization of `restrictVarDeclOf_eq` to the collected list. -/
 theorem restrictVarDeclOf_restrictionList (m : Model) (d : VarDeclItem) :
@@ -680,6 +766,68 @@ theorem restrictVarDeclOf_restrictionList (m : Model) (d : VarDeclItem) :
   rw [setInCondsOf_eq_filterMap]
   exact (setInConds_eq_filterMap m x).symm
 
+/-- One step of the bad-name fold inserts exactly the tested name. -/
+theorem restrictionBadStep_contains
+    (rs : List (String × SetInRestriction)) (s : Std.HashSet String)
+    (x : String) (d : VarDeclItem) :
+    (restrictionBadStep rs s d).contains x =
+      (s.contains x || restrictionBadTestOf rs x d) := by
+  cases d with
+  | array ty n anns es => simp [restrictionBadStep, restrictionBadTestOf]
+  | basic ty n anns init =>
+      cases init with
+      | some e => simp [restrictionBadStep, restrictionBadTestOf]
+      | none =>
+          unfold restrictionBadStep restrictionBadTestOf
+          by_cases hb : isFiniteIntType ty &&
+              !finiteTypeNonempty (restrictVarTypeOf (setInCondsOf rs n.name) ty)
+          · simp only [if_pos hb, Std.HashSet.contains_insert]
+            cases s.contains x <;> cases hnm : (n.name == x) <;> simp_all
+          · simp only [if_neg hb]
+            cases s.contains x <;> cases hnm : (n.name == x) <;> simp_all
+
+/-- The bad-name fold agrees with the pointwise test. -/
+theorem restrictionBadNames_fold
+    (rs : List (String × SetInRestriction)) (x : String) :
+    ∀ (ds : List VarDeclItem) (s : Std.HashSet String),
+      (ds.foldl (restrictionBadStep rs) s).contains x =
+        (s.contains x || ds.any (restrictionBadTestOf rs x)) := by
+  intro ds
+  induction ds with
+  | nil => intro s; simp
+  | cons d ds ih =>
+      intro s
+      rw [List.foldl_cons, ih, restrictionBadStep_contains]
+      simp only [List.any_cons]
+      cases s.contains x <;> cases restrictionBadTestOf rs x d <;>
+        cases ds.any (restrictionBadTestOf rs x) <;> rfl
+
+/-- The computed bad-name set contains exactly the scanning bad test. -/
+theorem restrictionBadNames_contains (m : Model)
+    (rs : List (String × SetInRestriction))
+    (hconds : ∀ y, setInCondsOf rs y = setInConds m y)
+    (x : String) :
+    (restrictionBadNames rs m).contains x = restrictionBad m x := by
+  unfold restrictionBadNames restrictionBad
+  rw [restrictionBadNames_fold]
+  simp only [Std.HashSet.contains_empty, Bool.false_or]
+  apply List.any_congr rfl
+  intro d
+  cases d with
+  | array ty n anns es => rfl
+  | basic ty n anns init =>
+      cases init with
+      | some e => rfl
+      | none =>
+          simp only [restrictionBadTestOf, restrictionBadTest]
+          by_cases hnx : n.name = x
+          · rw [hnx]
+            simp only [beq_self_eq_true, Bool.true_and]
+            rw [hconds x, restrictVarType_eq_restrictVarTypeOf]
+          · have hb : (n.name == x) = false := beq_eq_false_iff_ne.mpr hnx
+            rw [hb]
+            simp
+
 /-! ## Static well-formedness -/
 
 theorem restrictVarDecl_name (m : Model) (d : VarDeclItem) :
@@ -687,7 +835,7 @@ theorem restrictVarDecl_name (m : Model) (d : VarDeclItem) :
   cases d with
   | basic ty n anns init =>
       cases init with
-      | none => rfl
+      | none => simp only [restrictVarDecl]; split <;> rfl
       | some e => rfl
   | array ty n anns es => rfl
 
@@ -710,6 +858,17 @@ theorem restrictVarType_base {m : Model} {name : String}
   | par t => rfl
   | setOfIntRange lo hi => rfl
   | setOfIntSet xs => rfl
+
+/-- The type of a gated basic declaration is one of the two
+    alternatives, and keeps the original base type. -/
+theorem restrictVarDecl_basic_base (m : Model) (ty : BasicVarType)
+    (n : Ident) (anns : List Annotation) :
+    ∃ τ, restrictVarDecl m (.basic ty n anns none) = .basic τ n anns none ∧
+      τ.base = ty.base := by
+  by_cases h : restrictionPossible m n.name ty
+  · refine ⟨restrictVarType m n.name ty, ?_, restrictVarType_base⟩
+    simp [restrictVarDecl, h]
+  · exact ⟨ty, by simp [restrictVarDecl, h], rfl⟩
 
 theorem restrictVarType_dummy {m : Model} {name : String} {ty : BasicVarType} :
     (restrictVarType m name ty).dummy = ty.dummy := by
@@ -735,7 +894,11 @@ theorem restrictVarDecl_shapeValue (m : Model) (d : VarDeclItem) :
   cases d with
   | basic ty n anns init =>
       cases init with
-      | none => exact restrictVarType_dummy
+      | none =>
+          simp only [restrictVarDecl]
+          split
+          · exact restrictVarType_dummy
+          · rfl
       | some e => rfl
   | array ty n anns es => rfl
 
@@ -745,9 +908,12 @@ theorem restrictVarDecl_type (m : Model) (d : VarDeclItem) :
   | basic ty n anns init =>
       cases init with
       | none =>
-          show FznType.base (restrictVarType m n.name ty).base =
-            FznType.base ty.base
-          rw [restrictVarType_base]
+          simp only [restrictVarDecl]
+          split
+          · show FznType.base (restrictVarType m n.name ty).base =
+              FznType.base ty.base
+            rw [restrictVarType_base]
+          · rfl
       | some e => rfl
   | array ty n anns es => rfl
 
@@ -824,7 +990,11 @@ theorem wf_restrict {m : Model} (hwf : WellFormed fullSig m)
     | array ty n anns es =>
         simpa [restrictVarDecl] using hwf.variableArrayLengths _ hd0
     | basic ty n anns init =>
-        cases init <;> simp [restrictVarDecl]
+        cases init with
+        | none =>
+            by_cases hg : restrictionPossible m n.name ty = true <;>
+              simp [restrictVarDecl, hg]
+        | some e => simp [restrictVarDecl]
   · intro d hd
     obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
     cases d0 with
@@ -833,7 +1003,9 @@ theorem wf_restrict {m : Model} (hwf : WellFormed fullSig m)
         simpa [restrictVarDecl] using hwf.variableInitializers _ hd0
     | basic ty n anns init =>
         cases init with
-        | none => trivial
+        | none =>
+            by_cases hg : restrictionPossible m n.name ty = true <;>
+              simp [restrictVarDecl, hg]
         | some e =>
             rw [staticEnv_restrict]
             simpa [restrictVarDecl] using

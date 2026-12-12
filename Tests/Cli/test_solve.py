@@ -100,12 +100,17 @@ class CoreOnlyCLI(unittest.TestCase):
         self.assert_assignment(result, 'x', 0)
         self.assert_assignment(result, 'y', 0)
 
-    def test_linear_false_literal_result_stays_unsupported(self):
+    def test_linear_false_literal_result_is_supported(self):
+        # The certified constant-argument table encodes the negated linear
+        # relation.  The two source variables are outputs so the helper also
+        # feeds the printed witness to `check`.
         result = self.solve(
-            'var 0..2: x; var 0..2: y; '
+            'var 0..2: x :: output_var; var 0..2: y :: output_var; '
             'constraint int_lin_eq_reif([1,-1],[x,y],0,false); solve satisfy;')
-        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
-        self.assertIn('unsupported', result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(result.stdout.rstrip().endswith('----------'), result.stdout)
+        values = dict(re.findall(r'^(\w+)\s*=\s*(-?\d+)\s*;', result.stdout, re.M))
+        self.assertNotEqual(values.get('x'), values.get('y'))
 
     def test_conflict_limit_gives_up_with_counters(self):
         result = self.solve(

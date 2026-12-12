@@ -2748,11 +2748,12 @@ theorem t10_packsched_if_then_else_var_set_mismatch_rejected :
 /-! ## Decodability gate (`packSchedDecodes`)
 
 The T14 gate is a *decodability* gate: it accepts every argument shape
-that the interpreter's decoder can read, and rejects only malformed
-value kinds/arities.  The value-dependent and vacuous shape conditions of
-`diffn`, `geost_nonoverlap_k`, `disjunctive` and the `if_then_else_*`
-predicates stay in the interpreter, so a well-typed short parallel array
-is still decodable even when the constraint itself is false.
+that the interpreter's decoder can read, and rejects malformed
+value kinds/arities together with the GC2 positional length relations.
+The four `diffn`/`geost_nonoverlap_k` arrays and the two `disjunctive`
+arrays are paired by position, so unequal lengths make the call malformed.
+Value-dependent shape conditions of `if_then_else_*` stay in the
+interpreter.
 -/
 
 theorem t10_packsched_decodes_bin_packing_empty_bin :
@@ -2787,12 +2788,14 @@ theorem t10_packsched_decodes_knapsack_profit_mismatch :
     LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_knapsack"
       [vints [2], vints [4, 5], vints [1], vi 2, vi 4] = false := by decide
 
+-- The diffn/geost_nonoverlap_k pair loops are masked by variable values,
+-- so unequal lengths stay decodable (the interpreter may still reject the
+-- particular values).  See `t10_packsched_decodes_diffn_short_y` in
+-- `ConformanceT10PackSched.lean`.
 theorem t10_packsched_decodes_diffn_longer_trailing :
     LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_diffn"
       [vints [0], vints [0, 0], vints [2, 2], vints [2, 2]] = true := by decide
 
-/-- A short `y` is a well-typed shape: the interpreter may reject the
-    particular values, but the decoder accepts the call. -/
 theorem t10_packsched_decodes_diffn_short_y :
     LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_diffn"
       [vints [0, 5], vints [0], vints [2, 2], vints [2, 2]] = true := by decide
@@ -2815,11 +2818,11 @@ theorem t10_packsched_decodes_geost_short_w1 :
 
 theorem t10_packsched_decodes_disjunctive_longer_start :
     LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_disjunctive"
-      [vints [0, 5, 9], vints [2, 2]] = true := by decide
+      [vints [0, 5, 9], vints [2, 2]] = false := by decide
 
 theorem t10_packsched_decodes_disjunctive_short_start :
     LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_disjunctive"
-      [vints [0], vints [2, 2]] = true := by decide
+      [vints [0], vints [2, 2]] = false := by decide
 
 theorem t10_packsched_decodes_disjunctive_wrong_arity :
     LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_disjunctive"
@@ -2827,7 +2830,36 @@ theorem t10_packsched_decodes_disjunctive_wrong_arity :
 
 theorem t10_packsched_decodes_disjunctive_strict_short_start :
     LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_disjunctive_strict"
-      [vints [0, 5], vints [2, 2, 1]] = true := by decide
+      [vints [0, 5], vints [2, 2, 1]] = false := by decide
+
+-- Positive equal-length shapes still decode.
+theorem t10_packsched_decodes_diffn_equal_lengths_accepted :
+    LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_diffn"
+      [vints [0], vints [0], vints [2], vints [2]] = true := by decide
+
+theorem t10_packsched_decodes_disjunctive_equal_lengths_accepted :
+    LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_disjunctive"
+      [vints [0, 5], vints [2, 2]] = true := by decide
+
+theorem t10_packsched_decodes_cumulative_equal_lengths_accepted :
+    LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_cumulative"
+      [vints [0], vints [2], vints [1], vi 3] = true := by decide
+
+theorem t10_packsched_decodes_cumulative_short_resource_rejected :
+    LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_cumulative"
+      [vints [0, 5], vints [2, 2], vints [1], vi 3] = false := by decide
+
+theorem t10_packsched_decodes_table_well_formed_accepted :
+    LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_table_int"
+      [vints [1, 2], vints [1, 2, 3, 4]] = true := by decide
+
+theorem t10_packsched_decodes_table_ragged_rejected :
+    LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_table_int"
+      [vints [1, 2], vints [1, 2, 3]] = false := by decide
+
+theorem t10_packsched_decodes_table_empty_xs_rejected :
+    LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_table_int"
+      [vints [], vints []] = false := by decide
 
 theorem t10_packsched_decodes_if_then_else_int_longer_x :
     LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_if_then_else_int"
@@ -3473,3 +3505,696 @@ theorem t10_sched2_decodes_ite_malformed_rejected :
     fullDecodes "fzn_if_then_else_partiality" []
       [.array [.bool false], .array [.bool false],
        .int 0] = false := by decide
+
+/-! ## Linear builtins: paired arrays must have equal lengths (G7)
+
+`Σ as[i]*xs[i]` pairs the coefficient and variable arrays by position, so a
+length mismatch makes the model ill-formed (the gate rejects it) instead of
+leaving a false constraint (`specification/flatzinc_specification_assumptions.md`,
+G7).  The interpreters keep their fail-closed `false` on the same input. -/
+
+-- Equal lengths decode.
+theorem g7_int_lin_le_equal_lengths_accepted :
+    fullDecodes "int_lin_le" []
+      [.array [.int 3, .int (-2)], .array [.int 1, .int 2], .int (-1)] =
+      true := by decide
+
+-- The V2 crash case: coefficients but no variables.
+theorem g7_int_lin_le_empty_xs_rejected :
+    fullDecodes "int_lin_le" []
+      [.array [.int 3, .int (-2)], .array [], .int (-1)] = false := by decide
+
+-- The V2 division-by-zero case: one coefficient, two variables.
+theorem g7_int_lin_le_short_coeffs_rejected :
+    fullDecodes "int_lin_le" []
+      [.array [.int 0], .array [.int (-2), .int (-3)], .int (-1)] =
+      false := by decide
+
+-- The reified and Boolean forms carry the same gate.
+theorem g7_int_lin_eq_reif_mismatch_rejected :
+    fullDecodes "int_lin_eq_reif" []
+      [.array [.int 1], .array [], .int 0, .bool true] = false := by decide
+
+theorem g7_bool_lin_le_mismatch_rejected :
+    fullDecodes "bool_lin_le" []
+      [.array [.int 1, .int 1], .array [.bool true], .int 1] = false := by
+  decide
+
+-- `bool_clause` sums nothing in lockstep: its two arrays stay independent.
+theorem g7_bool_clause_unequal_lengths_accepted :
+    fullDecodes "bool_clause" []
+      [.array [.bool true, .bool false], .array [.bool true]] = true := by
+  decide
+
+-- The interpreter still answers `false` on the mismatch.
+theorem g7_int_lin_le_mismatch_interp_false :
+    fullInterpB ⟨"int_lin_le"⟩
+      [.array [.int 3, .int (-2)], .array [], .int (-1)] = false := by decide
+
+/-! ## GC2 positional gates: counting, channeling and graph (C1)
+
+These are the gates added by task C1.  Each mismatch is malformed at
+`fullDecodes` (CLI exit 2), never a false formula; the positive cases show
+the equal/prefix shapes still decode.  The value-dependent conditions stay
+in the interpreter: the `fzn_link_set_to_booleans` witnesses show a call
+that decodes and is nevertheless false under its GC1 contract conjunct. -/
+
+-- Equal lengths decode; `count` may be shorter than `cover`.
+theorem c1_distribute_equal_lengths_accepted :
+    fullDecodes "fzn_distribute" []
+      [.array [.int 1], .array [.int 5], .array [.int 0]] = true := by decide
+
+theorem c1_distribute_short_cover_rejected :
+    fullDecodes "fzn_distribute" []
+      [.array [.int 1, .int 2], .array [.int 5], .array [.int 0]] =
+      false := by decide
+
+theorem c1_distribute_shorter_count_accepted :
+    fullDecodes "fzn_distribute" []
+      [.array [], .array [.int 5], .array [.int 0]] = true := by decide
+
+-- `global_cardinality`: every cover entry needs a counts entry.
+theorem c1_global_cardinality_equal_lengths_accepted :
+    fullDecodes "fzn_global_cardinality" []
+      [.array [.int 1], .array [.int 2], .array [.int 1]] = true := by decide
+
+theorem c1_global_cardinality_short_counts_rejected :
+    fullDecodes "fzn_global_cardinality" []
+      [.array [.int 1, .int 2], .array [.int 2, .int 3],
+       .array [.int 1]] = false := by decide
+
+theorem c1_global_cardinality_shorter_cover_accepted :
+    fullDecodes "fzn_global_cardinality" []
+      [.array [], .array [], .array [.int 0]] = true := by decide
+
+theorem c1_global_cardinality_closed_equal_lengths_accepted :
+    fullDecodes "fzn_global_cardinality_closed" []
+      [.array [.int 1], .array [.int 2], .array [.int 1]] = true := by decide
+
+theorem c1_global_cardinality_closed_short_counts_rejected :
+    fullDecodes "fzn_global_cardinality_closed" []
+      [.array [.int 1, .int 2], .array [.int 2, .int 3],
+       .array [.int 1]] = false := by decide
+
+-- `global_cardinality_low_up`: cover, lower and upper bounds are paired.
+theorem c1_global_cardinality_low_up_equal_lengths_accepted :
+    fullDecodes "fzn_global_cardinality_low_up" []
+      [.array [.int 1], .array [.int 2], .array [.int 0],
+       .array [.int 1]] = true := by decide
+
+theorem c1_global_cardinality_low_up_short_upper_rejected :
+    fullDecodes "fzn_global_cardinality_low_up" []
+      [.array [.int 1], .array [.int 2], .array [.int 0],
+       .array [.int 1, .int 1]] = false := by decide
+
+theorem c1_global_cardinality_low_up_closed_short_upper_rejected :
+    fullDecodes "fzn_global_cardinality_low_up_closed" []
+      [.array [.int 1], .array [.int 2], .array [.int 0],
+       .array [.int 1, .int 1]] = false := by decide
+
+-- `cumulative`: start, duration and resource share their index set.
+theorem c1_cumulative_equal_lengths_accepted :
+    fullDecodes "fzn_cumulative" []
+      [.array [.int 0], .array [.int 2], .array [.int 1], .int 3] =
+      true := by decide
+
+theorem c1_cumulative_short_resource_rejected :
+    fullDecodes "fzn_cumulative" []
+      [.array [.int 0, .int 5], .array [.int 2, .int 2],
+       .array [.int 1], .int 3] = false := by decide
+
+-- `fzn_write` reads `O[j]` for every `j` in `index_set(I)`.
+theorem c1_write_equal_lengths_accepted :
+    fullDecodes "fzn_write" []
+      [.array [.int 1], .int 1, .int 5, .array [.int 0, .int 5]] =
+      true := by decide
+
+theorem c1_write_short_output_rejected :
+    fullDecodes "fzn_write" []
+      [.array [.int 1, .int 2], .int 1, .int 5, .array [.int 0]] =
+      false := by decide
+
+-- `fzn_writes` pairs `I` with `O` and `P` with `V`.
+theorem c1_writes_equal_lengths_accepted :
+    fullDecodes "fzn_writes" []
+      [.array [.int 1], .array [.int 1], .array [.int 5],
+       .array [.int 0]] = true := by decide
+
+theorem c1_writes_short_output_rejected :
+    fullDecodes "fzn_writes" []
+      [.array [.int 1, .int 2], .array [.int 1], .array [.int 5],
+       .array [.int 0]] = false := by decide
+
+theorem c1_writes_short_values_rejected :
+    fullDecodes "fzn_writes" []
+      [.array [.int 1], .array [.int 1, .int 2], .array [.int 5],
+       .array [.int 0]] = false := by decide
+
+-- `fzn_link_set_to_booleans` has no GC2 gate: the handbook's superset
+-- condition is value-dependent when `s` is a variable set, so it is a GC1
+-- contract conjunct.  Here `{3}` is outside a two-element `bs`: the call
+-- decodes, and its formula is false.
+theorem c1_link_set_to_booleans_encoded_true :
+    fullInterpB ⟨"fzn_link_set_to_booleans"⟩
+      [.setOfInt (.enumeration [1]),
+       .array [.bool true, .bool false]] = true := by decide
+
+theorem c1_link_set_to_booleans_out_of_range_false :
+    fullInterpB ⟨"fzn_link_set_to_booleans"⟩
+      [.setOfInt (.enumeration [1, 3]),
+       .array [.bool true, .bool true]] = false := by decide
+
+theorem c1_link_set_to_booleans_out_of_range_decodes :
+    fullDecodes "fzn_link_set_to_booleans" []
+      [.setOfInt (.enumeration [1, 3]),
+       .array [.bool true, .bool true]] = true := by decide
+
+theorem c1_link_set_to_booleans_interval_out_of_range_false :
+    fullInterpB ⟨"fzn_link_set_to_booleans"⟩
+      [.setOfInt (.interval 1 3), .array [.bool true, .bool true]] =
+      false := by decide
+
+theorem c1_link_set_to_booleans_empty_interval_true :
+    fullInterpB ⟨"fzn_link_set_to_booleans"⟩
+      [.setOfInt (.interval 3 1), .array []] = true := by decide
+
+/-! ### Graph family
+
+The gate checks the index-set and node-range relations of the wrappers.
+The first two signature positions are `par` for every gated graph name
+(`graphGateParB`), so these `fullDecodes` calls supply two `par` entries. -/
+
+private def graphGateParams : List PredParamType :=
+  [.basic (.par .int), .basic (.par .int)]
+
+-- `fzn_subgraph`, int overload: N=2, E=2.
+theorem c1_subgraph_int_equal_lengths_accepted :
+    fullDecodes "fzn_subgraph" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = true := by decide
+
+theorem c1_subgraph_int_short_from_rejected :
+    fullDecodes "fzn_subgraph" graphGateParams
+      [.int 2, .int 2, .array [.int 1], .array [.int 2, .int 1],
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = false := by decide
+
+-- `fzn_subgraph`, enum overload.
+theorem c1_subgraph_enum_equal_lengths_accepted :
+    fullDecodes "fzn_subgraph" graphGateParams
+      [.array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = true := by decide
+
+theorem c1_subgraph_enum_endpoint_out_of_range_rejected :
+    fullDecodes "fzn_subgraph" graphGateParams
+      [.array [.int 1, .int 3], .array [.int 2, .int 1],
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = false := by decide
+
+-- `fzn_dag`/`connected`/`dconnected`: equal edge arrays and endpoints in
+-- `1..length(ns)`.
+theorem c1_dag_equal_lengths_accepted :
+    fullDecodes "fzn_dag" graphGateParams
+      [.array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = true := by decide
+
+-- Bug 17's call: to/es are empty and node 3 is outside 1..2.
+theorem c1_dag_mismatch_rejected :
+    fullDecodes "fzn_dag" graphGateParams
+      [.array [.int 1, .int 3], .array [],
+       .array [.bool true, .bool false], .array []] = false := by decide
+
+theorem c1_connected_equal_lengths_accepted :
+    fullDecodes "fzn_connected" graphGateParams
+      [.array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = true := by decide
+
+theorem c1_connected_short_es_rejected :
+    fullDecodes "fzn_connected" graphGateParams
+      [.array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.bool true, .bool false],
+       .array [.bool true]] = false := by decide
+
+theorem c1_dconnected_equal_lengths_accepted :
+    fullDecodes "fzn_dconnected" graphGateParams
+      [.array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = true := by decide
+
+theorem c1_dconnected_short_es_rejected :
+    fullDecodes "fzn_dconnected" graphGateParams
+      [.array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.bool true, .bool false],
+       .array [.bool true]] = false := by decide
+
+-- `fzn_reachable`: int `N,E,...` and enum overloads.
+theorem c1_reachable_int_equal_lengths_accepted :
+    fullDecodes "fzn_reachable" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .int 1, .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = true := by decide
+
+theorem c1_reachable_int_short_to_rejected :
+    fullDecodes "fzn_reachable" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 1],
+       .int 1, .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = false := by decide
+
+theorem c1_reachable_enum_equal_lengths_accepted :
+    fullDecodes "fzn_reachable" graphGateParams
+      [.array [.int 1, .int 2], .array [.int 2, .int 1], .int 1,
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = true := by decide
+
+theorem c1_reachable_enum_short_es_rejected :
+    fullDecodes "fzn_reachable" graphGateParams
+      [.array [.int 1, .int 2], .array [.int 2, .int 1], .int 1,
+       .array [.bool true, .bool false], .array [.bool true]] =
+      false := by decide
+
+theorem c1_dreachable_int_equal_lengths_accepted :
+    fullDecodes "fzn_dreachable" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .int 1, .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = true := by decide
+
+theorem c1_dreachable_int_short_from_rejected :
+    fullDecodes "fzn_dreachable" graphGateParams
+      [.int 2, .int 2, .array [.int 1], .array [.int 2, .int 1],
+       .int 1, .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = false := by decide
+
+-- `fzn_tree`/`dtree`: the duplicated `from ++ to` arrays have `2E`
+-- entries and `ns` has `N`.
+theorem c1_tree_int_equal_duplicated_edges_accepted :
+    fullDecodes "fzn_tree" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .int 1, .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = true := by decide
+
+theorem c1_tree_int_short_ns_rejected :
+    fullDecodes "fzn_tree" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .int 1, .array [.bool true], .array [.bool true, .bool false]] =
+      false := by decide
+
+theorem c1_tree_enum_equal_duplicated_edges_accepted :
+    fullDecodes "fzn_tree" graphGateParams
+      [.array [.int 1, .int 2], .array [.int 2, .int 1], .int 1,
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = true := by decide
+
+theorem c1_tree_enum_endpoint_out_of_range_rejected :
+    fullDecodes "fzn_tree" graphGateParams
+      [.array [.int 1, .int 3], .array [.int 2, .int 1], .int 1,
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = false := by decide
+
+theorem c1_dtree_int_equal_duplicated_edges_accepted :
+    fullDecodes "fzn_dtree" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .int 1, .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = true := by decide
+
+theorem c1_dtree_int_short_ns_rejected :
+    fullDecodes "fzn_dtree" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .int 1, .array [.bool true], .array [.bool true, .bool false]] =
+      false := by decide
+
+-- `fzn_path`/`dpath`: source and sink sit between `to` and `ns`.
+theorem c1_path_int_equal_duplicated_edges_accepted :
+    fullDecodes "fzn_path" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .int 1, .int 2, .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = true := by decide
+
+theorem c1_path_int_wrong_edge_count_rejected :
+    fullDecodes "fzn_path" graphGateParams
+      [.int 2, .int 3, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .int 1, .int 2, .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = false := by decide
+
+theorem c1_path_enum_equal_duplicated_edges_accepted :
+    fullDecodes "fzn_path" graphGateParams
+      [.array [.int 1, .int 2], .array [.int 2, .int 1], .int 1,
+       .int 2, .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = true := by decide
+
+theorem c1_path_enum_short_es_rejected :
+    fullDecodes "fzn_path" graphGateParams
+      [.array [.int 1, .int 2], .array [.int 2, .int 1], .int 1,
+       .int 2, .array [.bool true, .bool false],
+       .array [.bool true]] = false := by decide
+
+theorem c1_dpath_int_equal_duplicated_edges_accepted :
+    fullDecodes "fzn_dpath" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .int 1, .int 2, .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = true := by decide
+
+theorem c1_dpath_int_wrong_edge_count_rejected :
+    fullDecodes "fzn_dpath" graphGateParams
+      [.int 2, .int 3, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .int 1, .int 2, .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = false := by decide
+
+-- `fzn_bounded_path`/`bounded_dpath`: the weight array has `E` entries.
+theorem c1_bounded_path_int_equal_lengths_accepted :
+    fullDecodes "fzn_bounded_path" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.int 3, .int 4], .int 1, .int 2,
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false], .int 10] = true := by decide
+
+theorem c1_bounded_path_int_short_w_rejected :
+    fullDecodes "fzn_bounded_path" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.int 3], .int 1, .int 2,
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false], .int 10] = false := by decide
+
+theorem c1_bounded_path_enum_equal_lengths_accepted :
+    fullDecodes "fzn_bounded_path" graphGateParams
+      [.array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.int 3, .int 4], .int 1, .int 2,
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false], .int 10] = true := by decide
+
+theorem c1_bounded_path_enum_short_w_rejected :
+    fullDecodes "fzn_bounded_path" graphGateParams
+      [.array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.int 3], .int 1, .int 2,
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false], .int 10] = false := by decide
+
+theorem c1_bounded_dpath_int_equal_lengths_accepted :
+    fullDecodes "fzn_bounded_dpath" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.int 3, .int 4], .int 1, .int 2,
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false], .int 10] = true := by decide
+
+theorem c1_bounded_dpath_int_short_w_rejected :
+    fullDecodes "fzn_bounded_dpath" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.int 3], .int 1, .int 2,
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false], .int 10] = false := by decide
+
+-- `fzn_steiner`/`dsteiner`: weighted, no `source`; `dsteiner` has a root.
+theorem c1_steiner_equal_lengths_accepted :
+    fullDecodes "fzn_steiner" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.int 3, .int 4], .array [.bool true, .bool false],
+       .array [.bool true, .bool false], .int 10] = true := by decide
+
+theorem c1_steiner_short_w_rejected :
+    fullDecodes "fzn_steiner" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.int 3], .array [.bool true, .bool false],
+       .array [.bool true, .bool false], .int 10] = false := by decide
+
+theorem c1_dsteiner_equal_lengths_accepted :
+    fullDecodes "fzn_dsteiner" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.int 3, .int 4], .int 1,
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false], .int 10] = true := by decide
+
+theorem c1_dsteiner_short_w_rejected :
+    fullDecodes "fzn_dsteiner" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.int 3], .int 1,
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false], .int 10] = false := by decide
+
+-- `fzn_wst`/`dwst`: no `ns`; `from`, `to`, `w` and `es` have `E` entries.
+theorem c1_wst_equal_lengths_accepted :
+    fullDecodes "fzn_wst" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.int 3, .int 4], .array [.bool true, .bool false],
+       .int 10] = true := by decide
+
+theorem c1_wst_short_w_rejected :
+    fullDecodes "fzn_wst" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.int 3], .array [.bool true, .bool false],
+       .int 10] = false := by decide
+
+theorem c1_dwst_equal_lengths_accepted :
+    fullDecodes "fzn_dwst" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.int 3, .int 4], .int 1,
+       .array [.bool true, .bool false], .int 10] = true := by decide
+
+theorem c1_dwst_short_w_rejected :
+    fullDecodes "fzn_dwst" graphGateParams
+      [.int 2, .int 2, .array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.int 3], .int 1,
+       .array [.bool true, .bool false], .int 10] = false := by decide
+
+-- The gate reads the first two argument values, so those signature
+-- positions must be `par`; a variable prefix fails the conjunct even when
+-- the lengths are right.
+theorem c1_graph_gate_requires_par_prefix :
+    fullDecodes "fzn_dag"
+      [.array .int (.var (.par .int)), .array .int (.var (.par .int))]
+      [.array [.int 1, .int 2], .array [.int 2, .int 1],
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = false := by decide
+
+/-! ### LexSort, set/math, matrix and geost gates (C1)
+
+The remaining C1 gates.  Every mismatch is a malformed call (`fullDecodes`
+false, CLI exit 2); the positive cases show that equal/prefix shapes still
+decode.  Parameter lists are the predicate signatures, because these gates
+read `par` values (`fzn_sum_pred`'s `sets`, the sliding bounds/window and
+the geost statics). -/
+
+-- `fzn_arg_sort_int` reads `perm[1..#xs]`; singleton `xs` may have any
+-- (even empty) `perm`, because the loop is empty.
+theorem c1_arg_sort_equal_lengths_accepted :
+    fullDecodes "fzn_arg_sort_int" []
+      [.array [.int 2, .int 1], .array [.int 2, .int 1]] = true := by decide
+
+theorem c1_arg_sort_short_perm_rejected :
+    fullDecodes "fzn_arg_sort_int" []
+      [.array [.int 2, .int 1], .array [.int 2]] = false := by decide
+
+theorem c1_arg_sort_singleton_any_perm_accepted :
+    fullDecodes "fzn_arg_sort_int" []
+      [.array [.int 2], .array []] = true := by decide
+
+-- `fzn_sum_set` reads `weights[j]` for every `j` in `index_set(values)`.
+theorem c1_sum_set_longer_weights_accepted :
+    fullDecodes "fzn_sum_set" []
+      [.array [.int 1, .int 2], .array [.int 1, .int 2, .int 3],
+       .setOfInt (.enumeration [1]), .int 3] = true := by decide
+
+theorem c1_sum_set_short_weights_rejected :
+    fullDecodes "fzn_sum_set" []
+      [.array [.int 1, .int 2], .array [.int 1],
+       .setOfInt (.enumeration [1]), .int 1] = false := by decide
+
+private def sumPredParams : List PredParamType :=
+  [.basic (.var (.par .int)), .array .int (.par .setOfInt),
+   .array .int (.par .int), .basic (.var (.par .int))]
+
+-- `fzn_sum_pred` requires every set entry to be a coefficient index.
+theorem c1_sum_pred_in_range_accepted :
+    fullDecodes "fzn_sum_pred" sumPredParams
+      [.int 1, .array [.setOfInt (.enumeration [1])], .array [.int 5],
+       .int 5] = true := by decide
+
+theorem c1_sum_pred_out_of_range_rejected :
+    fullDecodes "fzn_sum_pred" sumPredParams
+      [.int 1, .array [.setOfInt (.enumeration [2])], .array [.int 5],
+       .int 5] = false := by decide
+
+theorem c1_sum_pred_interval_out_of_range_rejected :
+    fullDecodes "fzn_sum_pred" sumPredParams
+      [.int 1, .array [.setOfInt (.interval 0 2)], .array [.int 5],
+       .int 5] = false := by decide
+
+-- The `sets` argument is read by the gate, so its signature position must
+-- be `par`.
+theorem c1_sum_pred_requires_par_sets :
+    fullDecodes "fzn_sum_pred"
+      [.basic (.var (.par .int)), .array .int (.var (.par .setOfInt)),
+       .array .int (.par .int), .basic (.var (.par .int))]
+      [.int 1, .array [.setOfInt (.enumeration [1])], .array [.int 5],
+       .int 5] = false := by decide
+
+private def slidingPar3 : List PredParamType :=
+  [.basic (.par .int), .basic (.par .int), .basic (.par .int)]
+
+-- Sliding windows: nonempty `xs` and nonnegative width.  A window wider
+-- than `xs` stays decodable (it is vacuously true under GC4).
+theorem c1_sliding_sum_positive_accepted :
+    fullDecodes "fzn_sliding_sum" slidingPar3
+      [.int 0, .int 1, .int 1, .array [.int 5]] = true := by decide
+
+theorem c1_sliding_sum_empty_xs_rejected :
+    fullDecodes "fzn_sliding_sum" slidingPar3
+      [.int 0, .int 1, .int 1, .array []] = false := by decide
+
+theorem c1_sliding_sum_negative_width_rejected :
+    fullDecodes "fzn_sliding_sum" slidingPar3
+      [.int 0, .int 1, .int (-1), .array [.int 5]] = false := by decide
+
+theorem c1_sliding_sum_wide_window_accepted :
+    fullDecodes "fzn_sliding_sum" slidingPar3
+      [.int 0, .int 1, .int 5, .array [.int 5]] = true := by decide
+
+theorem c1_sliding_among_int_empty_xs_rejected :
+    fullDecodes "fzn_sliding_among_int" slidingPar3
+      [.int 0, .int 1, .int 1, .array [], .setOfInt (.enumeration [1])] =
+      false := by decide
+
+theorem c1_sliding_among_bool_negative_width_rejected :
+    fullDecodes "fzn_sliding_among_bool" slidingPar3
+      [.int 0, .int 1, .int (-1), .array [.bool true], .bool true] =
+      false := by decide
+
+-- `fzn_inverse` pairs its two arrays by position.
+theorem c1_inverse_equal_lengths_accepted :
+    fullDecodes "fzn_inverse" []
+      [.array [.int 1, .int 2], .array [.int 2, .int 1]] = true := by decide
+
+theorem c1_inverse_short_y_rejected :
+    fullDecodes "fzn_inverse" []
+      [.array [.int 1, .int 2], .array [.int 2]] = false := by decide
+
+theorem c1_inverse_longer_y_rejected :
+    fullDecodes "fzn_inverse" []
+      [.array [.int 1], .array [.int 1, .int 2]] = false := by decide
+
+-- LexChain matrices: every column has the same length.
+theorem c1_lex_chain_rectangular_accepted :
+    fullDecodes "fzn_lex_chain_less_int" []
+      [.array [.array [.int 1, .int 2], .array [.int 3, .int 4]]] =
+      true := by decide
+
+theorem c1_lex_chain_ragged_rejected :
+    fullDecodes "fzn_lex_chain_less_int" []
+      [.array [.array [.int 1, .int 2], .array [.int 3]]] = false := by
+  decide
+
+theorem c1_lex_chain_orbitope_rectangular_accepted :
+    fullDecodes "fzn_lex_chain_lesseq_orbitope" []
+      [.array [.array [.int 1, .int 2], .array [.int 3, .int 4]], .int 1] =
+      true := by decide
+
+theorem c1_lex_chain_orbitope_ragged_rejected :
+    fullDecodes "fzn_lex_chain_lesseq_orbitope" []
+      [.array [.array [.int 1], .array [.int 2, .int 3]], .int 1] =
+      false := by decide
+
+-- `fzn_diffn_k`/`_nonstrict_k`: same number of boxes, rectangular rows and
+-- matching row widths.
+theorem c1_diffn_k_rectangular_accepted :
+    fullDecodes "fzn_diffn_k" []
+      [.array [.array [.int 0, .int 0], .array [.int 5, .int 0]],
+       .array [.array [.int 1, .int 1], .array [.int 1, .int 1]]] =
+      true := by decide
+
+theorem c1_diffn_k_ragged_position_rejected :
+    fullDecodes "fzn_diffn_k" []
+      [.array [.array [.int 0, .int 0], .array [.int 5]],
+       .array [.array [.int 1, .int 1], .array [.int 1, .int 1]]] =
+      false := by decide
+
+theorem c1_diffn_k_width_mismatch_rejected :
+    fullDecodes "fzn_diffn_k" []
+      [.array [.array [.int 0], .array [.int 5]],
+       .array [.array [.int 1, .int 1], .array [.int 1, .int 1]]] =
+      false := by decide
+
+theorem c1_diffn_k_box_count_mismatch_rejected :
+    fullDecodes "fzn_diffn_k" []
+      [.array [.array [.int 0], .array [.int 5]],
+       .array [.array [.int 1]]] = false := by decide
+
+theorem c1_diffn_nonstrict_k_ragged_size_rejected :
+    fullDecodes "fzn_diffn_nonstrict_k" []
+      [.array [.array [.int 0], .array [.int 5]],
+       .array [.array [.int 1], .array [.int 1, .int 1]]] = false := by
+  decide
+
+-- The geost static gates: `k ≥ 0`, `#kind * k ≤ #xs`, rectangle rows, and
+-- (for `_bb`) the bound lengths.  The variable `kind` range stays GC3.
+private def geostParams : List PredParamType :=
+  [.basic (.par .int), .array .int (.par .int), .array .int (.par .int),
+   .array .int (.par .setOfInt), .array .int (.var (.par .int)),
+   .array .int (.var (.par .int))]
+
+private def geostBbParams : List PredParamType :=
+  geostParams ++ [.array .int (.var (.par .int)),
+                  .array .int (.var (.par .int))]
+
+theorem c1_geost_static_accepted :
+    fullDecodes "fzn_geost" geostParams
+      [.int 1, .array [.int 1, .int 1], .array [.int 0, .int 0],
+       .array [.setOfInt (.enumeration [1])], .array [.int 0],
+       .array [.int 1]] = true := by decide
+
+theorem c1_geost_short_xs_rejected :
+    fullDecodes "fzn_geost" geostParams
+      [.int 2, .array [.int 1, .int 1], .array [.int 0, .int 0],
+       .array [.setOfInt (.enumeration [1])], .array [.int 0],
+       .array [.int 1]] = false := by decide
+
+theorem c1_geost_bad_rectangle_row_rejected :
+    fullDecodes "fzn_geost" geostParams
+      [.int 1, .array [.int 1], .array [.int 0],
+       .array [.setOfInt (.enumeration [2])], .array [.int 0],
+       .array [.int 1]] = false := by decide
+
+theorem c1_geost_bb_static_accepted :
+    fullDecodes "fzn_geost_bb" geostBbParams
+      [.int 1, .array [.int 1, .int 1], .array [.int 0, .int 0],
+       .array [.setOfInt (.enumeration [1])], .array [.int 0],
+       .array [.int 1], .array [.int 0], .array [.int 10]] = true := by
+  decide
+
+theorem c1_geost_bb_short_upper_rejected :
+    fullDecodes "fzn_geost_bb" geostBbParams
+      [.int 1, .array [.int 1, .int 1], .array [.int 0, .int 0],
+       .array [.setOfInt (.enumeration [1])], .array [.int 0],
+       .array [.int 1], .array [.int 0], .array []] = false := by
+  decide
+
+theorem c1_geost_gate_requires_par_shape :
+    fullDecodes "fzn_geost"
+      [.basic (.par .int), .array .int (.par .int),
+       .array .int (.par .int), .array .int (.var (.par .setOfInt)),
+       .array .int (.var (.par .int)), .array .int (.var (.par .int))]
+      [.int 1, .array [.int 1, .int 1], .array [.int 0, .int 0],
+       .array [.setOfInt (.enumeration [1])], .array [.int 0],
+       .array [.int 1]] = false := by decide
+
+-- The exact individual graph equalities, not the old sum-only check: here
+-- `#from + #to = 2E` and the endpoint values are in range, but `#from` is
+-- one while `E = 2`.
+theorem c1_tree_int_ragged_sum_only_rejected :
+    fullDecodes "fzn_tree" graphGateParams
+      [.int 2, .int 2, .array [.int 1], .array [.int 2, .int 1, .int 2],
+       .int 1, .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = false := by decide
+
+theorem c1_tree_enum_ragged_sum_only_rejected :
+    fullDecodes "fzn_tree" graphGateParams
+      [.array [.int 1], .array [.int 2, .int 1, .int 2], .int 1,
+       .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = false := by decide
+
+theorem c1_path_enum_ragged_sum_only_rejected :
+    fullDecodes "fzn_path" graphGateParams
+      [.array [.int 1], .array [.int 2, .int 1, .int 2], .int 1,
+       .int 2, .array [.bool true, .bool false],
+       .array [.bool true, .bool false]] = false := by decide

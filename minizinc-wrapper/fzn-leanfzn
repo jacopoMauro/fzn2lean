@@ -28,7 +28,10 @@ buffered until the process exit status has been checked against the event's
 
 The wrapper never prints a verdict leanfzn did not send: `==========` and
 `=====UNSATISFIABLE=====` come only from a committed, exit-consistent terminal
-event, and a locally cancelled run makes no completion claim.
+event, and a locally cancelled run makes no completion claim.  For a
+satisfaction model, `-a` and `-n N` with N > 1 only ask for solutions LeanFzn
+cannot enumerate: the wrapper prints the one solution and a stderr note.
+Optimisation `-a`/`-i` still streams every improving solution.
 
 Environment: LEANFZN_BIN overrides the solver binary (default: the repo
 build at ../.lake/build/bin/leanfzn relative to this script).
@@ -565,9 +568,19 @@ def main():
         payload = machine.accept(event)
         kind = event["event"]
         if kind == "model":
-            if o["all"] and machine.mode == "satisfy":
-                note("-a: leanfzn reports one solution per satisfaction model; "
-                     "it cannot enumerate all solutions")
+            if machine.mode == "satisfy":
+                # A satisfaction run has exactly one solution; asking for more
+                # cannot make LeanFzn enumerate, so say so instead of implying
+                # completeness.  Optimisation keeps streaming every improving
+                # solution, so the note is satisfaction-only.
+                requested = []
+                if o["all"]:
+                    requested.append("-a")
+                if o["nsol"] is not None and o["nsol"] > 1:
+                    requested.append(f"-n {o['nsol']}")
+                if requested:
+                    note(f"{'/'.join(requested)}: leanfzn reports one solution per "
+                         "satisfaction model; it cannot enumerate all solutions")
         elif kind == "solution":
             by_name = dict(payload["entries"])
             for name in machine.outputs:

@@ -734,7 +734,18 @@ theorem compile_sat_link_extracted {m : Model}
     obtain ⟨params, hsig, hfor⟩ := hwf.constraintsChecked c hc
     have hchk := checkArg_bool_array_elem hsig hfor hpred hname harg hxmem
     exact bool_read_of_checkArg_slot hwf hslot hfor hchk hxi hmem
-  exact extractConstraint_holds_converse hnu halt hex hreads harr hbarr hsat
+  -- the array-element reads for the external all-different call
+  have halloc : ∀ (elems : ArrayLiteral) (x : Ident) (i : Nat),
+      Expr.array elems ∈ c.args →
+      BasicExpr.ident x ∈ elems →
+      nameIndex (slots.map Prod.fst) x.name = some i →
+      c.name.name = "fzn_all_different_int" →
+      ∃ p, a[i]! = Value.int p := by
+    intro elems x i harg hxmem hxi hname
+    obtain ⟨params, hsig, hfor⟩ := hwf.constraintsChecked c hc
+    have hchk := checkArg_allDiff_elem hsig hfor hpred hname harg hxmem
+    exact int_read_of_checkArg_slot hwf hslot hfor hchk hxi hmem
+  exact extractConstraint_holds_converse hnu halt hex hreads harr hbarr halloc hsat
 
 
 
@@ -4854,6 +4865,17 @@ theorem compile_sat_link_ext {m : Model}
     obtain ⟨params, hsig, hfor⟩ := hwf.constraintsChecked c hc
     have hchk := checkArg_bool_array_elem hsig hfor hpred hname harg hxmem
     exact bool_read_of_checkArg_elem_ext hvars hwf hslot hauxfresh hfor hchk hxi hmem
+  -- the array-element reads for the external all-different call
+  have halloc : ∀ (elems : ArrayLiteral) (x : Ident) (i : Nat),
+      Expr.array elems ∈ c.args →
+      BasicExpr.ident x ∈ elems →
+      nameIndex ((slots0 ++ auxs).map Prod.fst) x.name = some i →
+      c.name.name = "fzn_all_different_int" →
+      ∃ p, a[i]! = Value.int p := by
+    intro elems x i harg hxmem hxi hname
+    obtain ⟨params, hsig, hfor⟩ := hwf.constraintsChecked c hc
+    have hchk := checkArg_allDiff_elem hsig hfor hpred hname harg hxmem
+    exact int_read_of_checkArg_elem_ext hvars hwf hslot hauxfresh hfor hchk hxi hmem
   cases hnone : extractConstraint ((slots0 ++ auxs).map Prod.fst) c with
   | some dc' =>
       have hcdc : dc = dc' := by
@@ -4861,7 +4883,7 @@ theorem compile_sat_link_ext {m : Model}
         simp only [hnone] at hcc
         exact (Except.ok.inj hcc).symm
       subst hcdc
-      exact extractConstraint_holds_converse hnu halt hnone hreads harr hbarr hsat
+      exact extractConstraint_holds_converse hnu halt hnone hreads harr hbarr halloc hsat
   | none =>
       -- the fallback arm: the family linkers are generic over the
       -- slot list except the bool-reads chain (the ext derivation)
@@ -6913,6 +6935,104 @@ theorem sat_aux_varBoolTabValLit {m : Model}
                Expr.basic (.ident aux2)]
            , anns := [] } : ConstraintItem).name
         = Ident.mk "array_var_bool_element" from rfl)
+    hargsmap hp
+
+/-- The SAT bridge for the mixed external all-different array
+    (`allDiffLits`): the piece's all-identifier call over the pinned aux
+    chain makes the source mixed call hold.  The `hint` premise is the
+    integer discipline of the extracted positions (the source table's
+    identifiers read their declared integer slots, the aux positions
+    read their pinned literals). -/
+theorem sat_aux_allDiffLits {m : Model}
+    {slots0 auxs : List (String × List Value)} {dcs : List DomConstraint}
+    {a : List Value} {c : ConstraintItem} {elems : ArrayLiteral}
+    {auxes : List Ident} {is : List Nat}
+    (hnu : ((slots0 ++ auxs).map Prod.fst).Nodup)
+    (halt : a.length = (slots0 ++ auxs).length)
+    (hname : c.name.name = "fzn_all_different_int")
+    (hargs : c.args = [.array elems])
+    (hlen : auxes.length = (tabLitVals elems).length)
+    (hauxread : ∀ j, j < auxes.length →
+      ((assemble m (slots0 ++ auxs) dcs).toStore a) auxes[j]!
+        = some (.int (tabLitVals elems)[j]!))
+    (his : allDiffIndices ((slots0 ++ auxs).map Prod.fst) (mixSubst elems auxes)
+      = some is)
+    (hint : ∀ i, i ∈ is → ∃ p, a[i]! = Value.int p)
+    (hsat : (DomConstraint.allDiff is).SatisfiedBy a) :
+    c.Holds fullInterp ((assemble m (slots0 ++ auxs) dcs).toStore a) := by
+  -- the substituted table's evaluation at the extended store
+  have hreadlist : (mixSubst elems auxes).mapM
+      (BasicExpr.eval ((assemble m (slots0 ++ auxs) dcs).toStore a))
+      = some (is.map (fun i => a[i]!)) := by
+    have hin : ∀ i, i ∈ is → i < a.length := by
+      intro i hi
+      have hilt := allDiffIndices_lt (mixSubst elems auxes) is his i hi
+      have hlen2 : ((slots0 ++ auxs).map Prod.fst).length
+          = (slots0 ++ auxs).length := by simp
+      omega
+    exact eval_allDiff_array (m := m) hnu halt (mixSubst elems auxes) is his hin
+  -- the source table's evaluation (the literal/aux congruence)
+  have hvals : elems.mapM
+      (BasicExpr.eval ((assemble m (slots0 ++ auxs) dcs).toStore a))
+      = some (is.map (fun i => a[i]!)) := by
+    rw [← mapM_eval_mixSubst hlen hauxread]
+    exact hreadlist
+  -- the integer view of the extracted reads (the global's shape)
+  obtain ⟨l, hl⟩ := valueInts_map_exists hint
+  have hvs : is.map (fun i => a[i]!) = AllDiffCounting.toVals l :=
+    eq_toVals_of_valueInts hl
+  have hdiff : valuesAllDifferent (AllDiffCounting.toVals l) = true := by
+    rw [← hvs]
+    exact (valuesAllDifferent_iff_nodup _).mpr hsat
+  -- the piece: the all-identifier call over the substituted table
+  have hp : ({ name := Ident.mk "fzn_all_different_int"
+             , args := [Expr.array (mixSubst elems auxes)]
+             , anns := [] } : ConstraintItem).Holds fullInterp
+      ((assemble m (slots0 ++ auxs) dcs).toStore a) := by
+    refine ⟨[.array (is.map (fun i => a[i]!))], ?_, ?_⟩
+    · show (do
+          let v1 ← (Expr.array (mixSubst elems auxes)).eval
+            ((assemble m (slots0 ++ auxs) dcs).toStore a)
+          pure [v1]) = _
+      have harr : (Expr.array (mixSubst elems auxes)).eval
+          ((assemble m (slots0 ++ auxs) dcs).toStore a)
+          = some (.array (is.map (fun i => a[i]!))) := by
+        show ((mixSubst elems auxes).mapM
+            (BasicExpr.eval ((assemble m (slots0 ++ auxs) dcs).toStore a))).map
+            Value.array = _
+        rw [hreadlist]
+        rfl
+      rw [harr]
+      rfl
+    · have hg : "fzn_all_different_int" ∈ globalsNames := by
+        simp [globalsNames, allDiffNames]
+      have ha' : "fzn_all_different_int" ∈ allDiffNames := by
+        simp [allDiffNames]
+      simp only [fullInterp, if_pos hg, globalsInterp, if_pos ha',
+        AllDiffCounting.allDiffInterp, AllDiffCounting.oneIntArr, hl]
+      exact (AllDiffCounting.intPairwiseDistinctB_iff l).mp hdiff
+  -- the source's arguments evaluate as the piece's
+  have hargsmap : c.args.mapM
+        (Expr.eval ((assemble m (slots0 ++ auxs) dcs).toStore a))
+      = ({ name := Ident.mk "fzn_all_different_int"
+         , args := [Expr.array (mixSubst elems auxes)]
+         , anns := [] } : ConstraintItem).args.mapM
+        (Expr.eval ((assemble m (slots0 ++ auxs) dcs).toStore a)) := by
+    rw [hargs]
+    show (do
+        let v1 ← Option.map Value.array (elems.mapM
+          (BasicExpr.eval ((assemble m (slots0 ++ auxs) dcs).toStore a)))
+        pure [v1]) = (do
+        let v1 ← Option.map Value.array ((mixSubst elems auxes).mapM
+          (BasicExpr.eval ((assemble m (slots0 ++ auxs) dcs).toStore a)))
+        pure [v1])
+    rw [mapM_eval_mixSubst hlen hauxread]
+  exact holds_of_eval_args_eq (nm := Ident.mk "fzn_all_different_int")
+    (ident_eq_of_name hname)
+    (show ({ name := Ident.mk "fzn_all_different_int"
+           , args := [Expr.array (mixSubst elems auxes)]
+           , anns := [] } : ConstraintItem).name
+        = Ident.mk "fzn_all_different_int" from rfl)
     hargsmap hp
 
 /-- Every identifier ARGUMENT of a well-formed model constraint is
@@ -9140,6 +9260,94 @@ theorem compile_exact {m : Model}
               (vpos := slots0.length + (i2 + (tabBoolVals tab).length)) (is := is)
               hnu halt hnamec hargsc hxi hlen hmix hauxread haux2 hkk haux2read his
               hsatdc
+        | allDiffLits elems =>
+            -- the mixed external all-different array: one pinned aux
+            -- slot per integer literal; the piece is the all-identifier
+            -- call over the substituted table
+            have hinv := auxShapeOf_allDiffLits_inv hshape
+            have hnamec : c.name.name = "fzn_all_different_int" := hinv.1
+            have hargsc : c.args = [Expr.array elems] := hinv.2.1
+            have hok : allDiffLitOkB elems = true := hinv.2.2
+            have hmix : mixedOk elems := mixedOk_of_allDiffLitOkB hok
+            have hpins := (haux ((AuxShape.expand (.allDiffLits elems)
+              (Ident.mk (auxName (auxTaken m slots0) i2)))[0]!)
+              (List.mem_cons_self)).2.2.2
+            obtain ⟨dc, hdcmem, hcc, hsatdc⟩ :=
+              hpieceSat ((AuxShape.expand (.allDiffLits elems)
+                (Ident.mk (auxName (auxTaken m slots0) i2)))[0]!)
+                List.mem_cons_self
+            -- the piece's compile inversion
+            obtain ⟨is, his, hdcform⟩ := compileConstraint_allDiff_inv hcc
+            rw [hslots] at his
+            rw [hslots] at hnu halt hmem
+            -- the pinned reads of the aux chain
+            have hauxread : ∀ j, j < (auxChain (Ident.mk
+                (auxName (auxTaken m slots0) i2))
+                (tabLitVals elems).length).length →
+                ((assemble m (slots0 ++ modelAuxSlots m) dcs).toStore a)
+                  (auxChain (Ident.mk (auxName (auxTaken m slots0) i2))
+                    (tabLitVals elems).length)[j]!
+                  = some (.int (tabLitVals elems)[j]!) := by
+              intro j hj
+              rw [auxChain_length] at hj
+              have h := auxChain_reads (m := m) (slots0 := slots0)
+                (dcs := dcs) (taken := auxTaken m slots0) (n := i2)
+                (N := (tabLitVals elems).length)
+                (vs := (tabLitVals elems).map Value.int)
+                (by intro s hs; exact List.mem_append.mpr (Or.inl hs))
+                (fun j2 p hp => (modelAuxSlots_spec hslots0).1 j2 p hp)
+                hnu halt hmem (fun i2' hi2' => by
+                  have h2 := hpins i2' (by
+                    rw [pinsK_length_allDiffLits]
+                    exact hi2')
+                  rw [pinsK_allDiffLits] at h2
+                  exact h2)
+                j hj
+              rw [getElem!_map_eq (tabLitVals elems) Value.int hj] at h
+              exact h
+            have hlen : (auxChain (Ident.mk (auxName (auxTaken m slots0) i2))
+                (tabLitVals elems).length).length = (tabLitVals elems).length :=
+              auxChain_length _ _
+            -- the integer discipline of the extracted positions
+            have hint : ∀ i, i ∈ is → ∃ p, a[i]! = Value.int p := by
+              intro i hi
+              obtain ⟨x, hxmem, hxi⟩ :=
+                allDiffIndices_mem (mixSubst elems (auxChain (Ident.mk
+                  (auxName (auxTaken m slots0) i2))
+                  (tabLitVals elems).length)) is his i hi
+              rcases mem_mixSubst_ident_cases hmix hlen hxmem with hxorig | hxaux
+              · -- an original identifier: read its declared int slot
+                have harg : Expr.array elems ∈ c.args := by
+                  rw [hargsc]
+                  exact List.mem_cons_self
+                obtain ⟨params, hsig, hfor⟩ := hwf.constraintsChecked c hc'
+                have hchk := checkArg_allDiff_elem hsig hfor hpred hnamec harg hxorig
+                exact int_read_of_checkArg_elem_ext hvarsbasic hwf hslots0
+                  hauxfresh hfor hchk hxi hmem
+              · -- a pinned aux: its singleton domain fixes an integer
+                obtain ⟨j, hjlt, hjget⟩ := List.mem_iff_getElem.mp hxaux
+                have hbang : (auxChain (Ident.mk
+                    (auxName (auxTaken m slots0) i2))
+                    (tabLitVals elems).length)[j]! = x := by
+                  rw [List.getElem!_eq_getElem?_getD,
+                    List.getElem?_eq_getElem hjlt]
+                  exact hjget
+                have hread := hauxread j hjlt
+                rw [hbang] at hread
+                have hmodel : ((assemble m (slots0 ++ modelAuxSlots m)
+                    dcs).toStore a) x = some a[i]! :=
+                  toStore_read_model (m := m) hnu halt hxi
+                rw [hmodel] at hread
+                exact ⟨_, Option.some.inj hread⟩
+            rw [hdcform] at hsatdc
+            rw [hslots]
+            exact sat_aux_allDiffLits (m := m) (slots0 := slots0)
+              (auxs := modelAuxSlots m)
+              (dcs := dcs) (c := c) (elems := elems)
+              (auxes := auxChain (Ident.mk (auxName (auxTaken m slots0) i2))
+                (tabLitVals elems).length)
+              (is := is)
+              hnu halt hnamec hargsc hlen hauxread his hint hsatdc
         | andTrue x y =>
             -- the args + name inversion: c is bool_and(x, y, true)
             have hargsc : c.args = [.basic (.ident x), .basic (.ident y),
@@ -12255,7 +12463,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             -- the compile inversion: the three names resolve, the form
@@ -12407,7 +12616,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             -- the compile inversion: the three names resolve, the form
@@ -12556,7 +12766,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             -- the compile inversion: the three names resolve, the form
@@ -12694,7 +12905,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             -- the compile inversion: the three names resolve, the form
@@ -12850,7 +13062,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             -- the compile inversion: the three names resolve, the form
@@ -13008,7 +13221,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             -- the compile inversion: the three names resolve, the form
@@ -13143,7 +13357,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             -- the compile inversion: the two names resolve, the form
@@ -13241,7 +13456,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             -- the compile inversion: the two names resolve, the form
@@ -13338,7 +13554,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             obtain ⟨i, ir, hxi, hri, hdcform⟩ :=
@@ -13419,7 +13636,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             obtain ⟨i, ir, hxi, hri, hdcform⟩ :=
@@ -13500,7 +13718,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             obtain ⟨i, iAUX, ir, hxi, hAUXi, hri, hdcform⟩ :=
@@ -13603,7 +13822,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             obtain ⟨iAUX, i, ir, hAUXi, hxi, hri, hdcform⟩ :=
@@ -13707,7 +13927,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             obtain ⟨i, iAUX, ir, hxi, hAUXi, hri, hdcform⟩ :=
@@ -13810,7 +14031,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             obtain ⟨iAUX, i, ir, hAUXi, hxi, hri, hdcform⟩ :=
@@ -13908,7 +14130,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             obtain ⟨i, iAUX, ir, hxi, hAUXi, hri, hdcform⟩ :=
@@ -14005,7 +14228,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             obtain ⟨iAUX, i, ir, hAUXi, hxi, hri, hdcform⟩ :=
@@ -14103,7 +14327,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             obtain ⟨i, iAUX, ir, hxi, hAUXi, hri, hdcform⟩ :=
@@ -14200,7 +14425,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             obtain ⟨iAUX, i, ir, hAUXi, hxi, hri, hdcform⟩ :=
@@ -14298,7 +14524,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             obtain ⟨i, j, iAUX, hxi, hyi, hAUXi, hdcform⟩ :=
@@ -14396,7 +14623,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             obtain ⟨i, j, iAUX, hxi, hyi, hAUXi, hdcform⟩ :=
@@ -14486,7 +14714,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             obtain ⟨i, j, k, hxi, hyi, hki, hdcform⟩ :=
@@ -14619,7 +14848,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             obtain ⟨i, j, k, hxi, hyi, hki, hdcform⟩ :=
@@ -15648,7 +15878,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             -- the piece's compile inversion
@@ -15760,7 +15991,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             -- the pin: the aux slot at i2 carries [.int k]
@@ -16146,7 +16378,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             -- the piece's compile inversion
@@ -16282,7 +16515,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             -- the piece's compile inversion
@@ -16511,7 +16745,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             -- the piece's compile inversion
@@ -16648,7 +16883,8 @@ theorem compile_covers_agree {m : Model}
               simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
                 at hpiece
               rcases hpiece with hpiece | hcontr
-              · exact hpiece
+              · try rw [nextAuxIdent_auxName] at hpiece
+                exact hpiece
               · exact absurd hcontr (by simp)
             subst hc'eq
             -- the piece's compile inversion
@@ -16835,6 +17071,118 @@ theorem compile_covers_agree {m : Model}
               rw [extAssign_length, List.length_append]
             exact (DomConstraint.satisfiedB_iff _ _).mpr
               (compile_holds_link hnu halt' hcc hh)
+        | allDiffLits elems =>
+            -- the mixed external all-different array: one pinned aux
+            -- slot per integer literal; the piece is the all-identifier
+            -- call over the substituted table.  The source's pairwise
+            -- distinctness transports through the equal evaluations.
+            have hinv := auxShapeOf_allDiffLits_inv hshape
+            have hnamec : c.name.name = "fzn_all_different_int" := hinv.1
+            have hargsc : c.args = [Expr.array elems] := hinv.2.1
+            -- the source's semantic facts at the satisfying store
+            obtain ⟨vs, hvs, hdiff⟩ :=
+              holds_fzn_all_different_int hnamec hargsc (hcons c hcmem)
+            -- the piece's form
+            have hc'eq : c' =
+                { name := Ident.mk "fzn_all_different_int"
+                , args := [Expr.array (mixSubst elems (auxChain (Ident.mk
+                  (auxName (auxTaken m slots0) i2))
+                  (tabLitVals elems).length))]
+                , anns := [] } := by
+              simp only [AuxShape.expand, List.mem_cons, List.not_mem_nil]
+                at hpiece
+              rcases hpiece with hpiece | hcontr
+              · exact hpiece
+              · exact absurd hcontr (by simp)
+            subst hc'eq
+            -- the piece's compile inversion
+            obtain ⟨is, his, hdcform⟩ := compileConstraint_allDiff_inv hcc
+            -- the pinned aux reads at the extended store
+            have hauxread : ∀ j, j < (auxChain (Ident.mk
+                (auxName (auxTaken m slots0) i2))
+                (tabLitVals elems).length).length →
+                ((assemble m (slots0 ++ modelAuxSlots m) dcs).toStore
+                  (extAssign store slots0 (modelAuxSlots m)))
+                  (auxChain (Ident.mk (auxName (auxTaken m slots0) i2))
+                    (tabLitVals elems).length)[j]!
+                  = some (.int (tabLitVals elems)[j]!) := by
+              intro j hj
+              rw [auxChain_length] at hj
+              have h := auxChain_reads_cov (m := m) (slots0 := slots0)
+                (dcs := dcs) (store := store) (taken := auxTaken m slots0)
+                (n := i2) (N := (tabLitVals elems).length)
+                (vs := (tabLitVals elems).map Value.int)
+                (by intro s hs; exact List.mem_append.mpr (Or.inl hs))
+                (fun j p hp => (modelAuxSlots_spec hslots0).1 j p hp)
+                hnu (by rw [extAssign_length, List.length_append])
+                (fun i2' hi2' => by
+                  have h2 := hpins i2' (by
+                    rw [pinsK_length_allDiffLits]
+                    exact hi2')
+                  rw [pinsK_allDiffLits] at h2
+                  exact h2)
+                j hj
+              rw [getElem!_map_eq (tabLitVals elems) Value.int hj] at h
+              exact h
+            have hlen : (auxChain (Ident.mk (auxName (auxTaken m slots0) i2))
+                (tabLitVals elems).length).length
+                = (tabLitVals elems).length :=
+              auxChain_length _ _
+            -- the store reads at the table's names agree
+            have hid : ∀ w, (.ident w : BasicExpr) ∈ elems →
+                ((assemble m (slots0 ++ modelAuxSlots m) dcs).toStore
+                  (extAssign store slots0 (modelAuxSlots m))) w = store w := by
+              intro w hw
+              apply hagree c hcmem w
+              rw [hargsc]
+              apply List.mem_flatMap.mpr
+              refine ⟨Expr.array elems, List.mem_cons_self, ?_⟩
+              rw [Expr.idents]
+              exact mem_flatMap_idents_of_mem hw
+            -- the source/target table-read congruence
+            have hvs' : (mixSubst elems (auxChain (Ident.mk
+                (auxName (auxTaken m slots0) i2))
+                (tabLitVals elems).length)).mapM
+                (BasicExpr.eval ((assemble m (slots0 ++ modelAuxSlots m)
+                  dcs).toStore (extAssign store slots0 (modelAuxSlots m))))
+                = some vs := by
+              rw [mapM_eval_mixSubst_congr (s := store) hlen hauxread hid]
+              exact hvs
+            -- the extracted positions read the source values
+            have halt' : (extAssign store slots0 (modelAuxSlots m)).length
+                = (slots0 ++ modelAuxSlots m).length := by
+              rw [extAssign_length, List.length_append]
+            have hreadlist : (mixSubst elems (auxChain (Ident.mk
+                (auxName (auxTaken m slots0) i2))
+                (tabLitVals elems).length)).mapM
+                (BasicExpr.eval ((assemble m (slots0 ++ modelAuxSlots m)
+                  dcs).toStore (extAssign store slots0 (modelAuxSlots m))))
+                = some (is.map (fun i =>
+                    (extAssign store slots0 (modelAuxSlots m))[i]!)) := by
+              have hin : ∀ i, i ∈ is →
+                  i < (extAssign store slots0 (modelAuxSlots m)).length := by
+                intro i hi
+                have h1 := allDiffIndices_lt (mixSubst elems (auxChain
+                  (Ident.mk (auxName (auxTaken m slots0) i2))
+                  (tabLitVals elems).length)) is his i hi
+                rw [List.length_map] at h1
+                rw [halt']
+                exact h1
+              exact eval_allDiff_array (m := m) hnu halt'
+                (mixSubst elems (auxChain (Ident.mk
+                  (auxName (auxTaken m slots0) i2))
+                  (tabLitVals elems).length)) is his hin
+            have hmap : is.map (fun i =>
+                (extAssign store slots0 (modelAuxSlots m))[i]!) = vs := by
+              apply Option.some.inj
+              rw [← hreadlist, hvs']
+            -- the `.allDiff` constraint's declarative semantics
+            refine (DomConstraint.satisfiedB_iff _ _).mpr ?_
+            rw [hdcform]
+            show (is.map (fun i =>
+              (extAssign store slots0 (modelAuxSlots m))[i]!)).Nodup
+            rw [hmap]
+            exact (valuesAllDifferent_iff_nodup vs).mp hdiff
         | orFalse x y =>
             -- the args + name inversion: c is bool_or(x, y, false)
             have hargsc : c.args = [Expr.basic (.ident x), Expr.basic (.ident y),

@@ -98,9 +98,12 @@ class HarnessSelfTest(unittest.TestCase):
             [sys.executable, str(HARNESS), "--predicate", "int_eq",
              "--out", str(ROOT / "tmp/w5/policy-probe")],
             capture_output=True, text=True, cwd=str(ROOT))
-        if (ROOT / ".lake/build/bin/tests_upstream_values").is_file():
-            self.skipTest("value oracle is built; the failure path is covered "
-                          "by the harness self-test on a missing tool")
+        configured = os.environ.get("LEANFZN_DIFF_ORACLE")
+        if ((ROOT / ".lake/build/bin/tests_upstream_values").is_file()
+                or (configured and Path(configured).is_file())):
+            self.skipTest("value oracle is built or configured explicitly; "
+                          "the failure path is covered by the harness "
+                          "self-test on a missing tool")
         self.assertEqual(result.returncode, 1, msg=result.stdout + result.stderr)
         self.assertIn("missing tool", result.stderr)
 
@@ -542,6 +545,24 @@ class SolverVerdictTests(unittest.TestCase):
             allow_documented=True,
             require_solver_checks=True)
         self.assertEqual(st, 1)
+
+    def test_satisfaction_success_rejects_malformed_witness_stream(self):
+        mzn = "#!/bin/sh\necho '----------'\nexit 0\n"
+        for trailing_line, detail in (
+            ("==========", "status marker"),
+            ("v0 = 1;", "unterminated"),
+        ):
+            with self.subTest(trailing_line=trailing_line):
+                lf = ("#!/bin/sh\n"
+                      "if [ \"$1\" = solve ]; then\n"
+                      "  echo 'v0 = 1;'\n  echo 'v1 = 1;'\n  echo '----------'\n"
+                      f"  echo '{trailing_line}'\n"
+                      "fi\nexit 0\n")
+                tally = self._run_compare(True, mzn, lf)
+                self.assertEqual(len(tally.solver_error), 1)
+                self.assertIn(detail, tally.solver_error[0]["detail"])
+                self.assertEqual(tally.solver_agree, 0)
+                self.assertEqual(tally.solver_witnesses_checked, 0)
 
     def test_exit_1_extra_output_and_exit_3_4_proof_markers_are_solver_error(self):
         mzn = "#!/bin/sh\necho '----------'\nexit 0\n"

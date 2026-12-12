@@ -1154,7 +1154,7 @@ theorem wf_expandInit {m : Model} (hwf : WellFormed fullSig m)
                         exact ⟨_, hsig, vs, hF, hev, by
                           simpa [intEqConstraint] using
                             fullDecodes_true_of_not_mem_globals
-                              int_eq_not_globals _ _⟩
+                              int_eq_not_globals (by decide) _ _⟩
                       · simp [expandInitDecl, initConstraint, hty] at hpc
                   | bool b =>
                       by_cases hty : ty.base = .bool
@@ -1184,7 +1184,7 @@ theorem wf_expandInit {m : Model} (hwf : WellFormed fullSig m)
                         exact ⟨_, hsig, vs, hF, hev, by
                           simpa [boolNotConstraint] using
                             fullDecodes_true_of_not_mem_globals
-                              bool_not_not_globals _ _⟩
+                              bool_not_not_globals (by decide) _ _⟩
                       · simp [expandInitDecl, initConstraint, hty] at hpc
 
 theorem wf_fragment {m : Model} (hwf : WellFormed fullSig m)

@@ -1045,6 +1045,7 @@ def main() -> int:
     extra_names = sorted(set(by_family) - set(family_names))
     missing_families = [name for name in family_names
                         if name not in by_family]
+    reported_families = [name for name in family_names if name in by_family] + extra_names
     excluded = []
     for r in results:
         if r["comparison"] in ("unsupported", "core_unknown", "core_none",
@@ -1068,8 +1069,7 @@ def main() -> int:
         "agreement_rate": (agree / comparisons) if comparisons else None,
         "families_all_present": not missing_families,
         "missing_families": missing_families,
-        "by_family": {name: by_family[name] for name in
-                      family_names + extra_names},
+        "by_family": {name: by_family[name] for name in reported_families},
         "excluded_cases": excluded,
     }
     report = {
@@ -1100,7 +1100,7 @@ def main() -> int:
         f"agreement_rate={agreement_text}",
         "FUZZ FAMILIES " + " ".join(
             f"{name}={by_family[name]['agree']}/{by_family[name]['models']}"
-            for name in family_names + extra_names),
+            for name in reported_families),
         f"FUZZ FAMILIES-MISSING "
         f"{','.join(missing_families) if missing_families else 'none'}",
         "unsupported is never counted as agreement",

@@ -18,12 +18,45 @@ class ValidationScripts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             mzn = self.executable(folder / 'minizinc', '''import os, sys
-if '--version' in sys.argv:
+from pathlib import Path
+argv = sys.argv[1:]
+model = next((a for a in argv if a.endswith('.mzn')), '')
+if '--version' in argv:
     print('MiniZinc version 2.10.0')
-elif '-c' in sys.argv:
-    sys.exit(1 if os.environ['TEST_MODE'] == 'compile_failure' else 0)
+elif '-c' in argv:
+    if os.environ['TEST_MODE'] == 'compile_failure':
+        sys.exit(1)
+    if '--fzn' in argv:
+        body = ('constraint fzn_all_different_int(x);\\n'
+                if os.environ.get('MZN_SOLVER_PATH')
+                else 'constraint int_ne(x[1], x[2]);\\n')
+        Path(argv[argv.index('--fzn') + 1]).write_text(body)
 else:
-    print('q = [1]\\nvalue = 51\\n==========\\n=====UNSATISFIABLE=====\\n=====UNSUPPORTED=====\\nlength = 6\\n%%%mzn-stat: failures=0')
+    name = Path(model).name
+    if name == 'queens.mzn':
+        print('q = [1]\\n----------')
+        if '-a' in argv or '-n' in argv:
+            flag = ('-n ' + argv[argv.index('-n') + 1]
+                    if '-n' in argv else '-a')
+            print('fzn-leanfzn: ' + flag + ': leanfzn reports one solution '
+                  'per satisfaction model; it cannot enumerate all solutions',
+                  file=sys.stderr)
+    elif name == 'all_different_example.mzn':
+        print('x = [1, 2, 3, 4]\\n----------')
+    elif name == 'packing.mzn':
+        print('take = [false], value = 0\\n----------\\n'
+              'take = [true], value = 51\\n----------\\n==========')
+        if '-s' in argv:
+            print('%%%mzn-stat: failures=0')
+    elif name == 'unsat.mzn':
+        print('=====UNSATISFIABLE=====')
+    elif name == 'float.mzn':
+        print('=====UNSUPPORTED=====')
+        print('leanfzn: unsupported model: LeanFzn does not support '
+              'floating-point variables or values (found a float marker)',
+              file=sys.stderr)
+    elif name == 'golomb.mzn':
+        print('length = 6')
     sys.exit(1 if os.environ['TEST_MODE'] == 'run_failure' else 0)
 ''')
             solver = self.executable(folder / 'leanfzn', '''import os, sys

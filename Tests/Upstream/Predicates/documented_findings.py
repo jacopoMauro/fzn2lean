@@ -39,6 +39,11 @@ such instance exists -- an `fzn_cumulative` call whose negative resource sits
 at a read position survives every trim -- `classify` reports the classes and
 withholds the rewrite (`rewrite` is `None`, the rewritten arguments are the
 instance itself), because pretending to normalise it would be a false claim.
+
+A class whose length relation has become a GC2 well-formedness gate keeps its
+predicate as the value-level record but is no longer compared: the decoder
+rejects the instance first and the harness reports it under `lean_malformed`.
+The JSON entry's `gc2` field and the predicate docstrings name those classes.
 """
 
 from __future__ import annotations
@@ -131,13 +136,20 @@ CONTRACTS: dict[str, Callable[[tuple], bool]] = {
 # reported result too, not a silent pass.
 
 def _cumulative_tail(args: tuple) -> bool:
-    """A `duration`/`resource` array longer than `start`.
+    """A `duration`/`resource` array whose length differs from `start`.
 
-    Upstream reads `duration[i]`/`resource[i]` only for `i in
-    index_set(start)`, so the tail cannot change its answer; LeanFzn requires
-    equal lengths (`cumulativeProp`) and rejects the call.
+    This is the value-level record of the disagreement: LeanFzn's
+    `cumulativeProp` requires equal lengths and answers false, while the std
+    decomposition reads `duration[i]`/`resource[i]` only for
+    `i in index_set(start)` and can answer sat on a short array (the V2 run
+    of 2026-12-04 found `start = [1], duration = [], resource = [0]` sat
+    under `-G std`).  Since C1 the equal-length relation is a GC2 gate
+    (`packSchedDecodes`), so these instances are rejected as malformed
+    before the harness compares them and are reported under
+    `lean_malformed`; the predicate stays as the reviewed record and is
+    exercised by the fixture tests.
     """
-    return len(args[0]) < max(len(args[1]), len(args[2]))
+    return len(args[0]) != len(args[1]) or len(args[0]) != len(args[2])
 
 
 def _cumulative_sign(args: tuple) -> bool:
@@ -212,42 +224,107 @@ def _cumulatives_resource_over_bound(args: tuple) -> bool:
     return False
 
 
+def _cumulatives_decomp_machine(args: tuple) -> bool:
+    """A task's machine number falls outside `1..len(bound)` (class-only).
+
+    The decomposition form has no `min_machine` argument: LeanFzn reads the
+    machine numbers 1-based and gates on `1 <= machine[i] <= bound.length`
+    (`cumulativesShapeB` via `cumulativesProp`), while the std
+    `fzn_cumulatives_decomp.mzn` posts one `cumulative` per machine in
+    `index_set(bound)` and leaves a task on any other machine unconstrained.
+    Only `i < start.length` is read on both sides, as for `fzn_cumulatives`.
+    """
+    start, machine, bound = args[0], args[3], args[4]
+    if len(machine) < len(start):
+        return False
+    return any(not 1 <= int(machine[i]) <= len(bound)
+               for i in range(len(start)))
+
+
+def _seq_precede_all_negative(args: tuple) -> bool:
+    """A nonempty array whose values are all negative.
+
+    The documented sentence ("i precedes i+1 for all positive i") is vacuous
+    here and LeanFzn answers true (GC1, GC4).  The std decomposition declares
+    `H` over `lb_array(xs)..ub_array(xs)` but assigns `H[f] = max(xs[f], 0)`,
+    and `0` is outside that range when every value is negative, so std
+    answers unsat (`specification/bug_minizinc.md`, item 4).
+    """
+    xs = args[0]
+    return bool(xs) and max(xs) < 0
+
+
+def _set_le_reif_empty_false(args: tuple) -> bool:
+    """`set_le_reif({}, t, false)`.
+
+    `{}` is the least set in the documented order (G5), so `{} <= t` holds
+    and `b` must be true; LeanFzn answers false for `b = false`.  The std
+    `nosets.mzn` body starts `if ub(s) = {} then true`, which drops `b`, so
+    std answers sat (`specification/bug_minizinc.md`, item 8).
+    """
+    s, _t, b = args
+    return not s and b is False
+
+
+def _bin_packing_assumption(args: tuple) -> bool:
+    """`fzn_bin_packing(c, bin, w)` with a nonempty `bin` and a negative
+    capacity or weight.
+
+    The handbook states the sentence under "Assumptions: forall i,
+    w[i] >= 0; c >= 0" and `binPackingProp` keeps both as conjuncts, so
+    LeanFzn answers false.  The FlatZinc-level std decomposition does not
+    check them (only the `bin_packing` wrapper asserts them).
+    """
+    capacity, bins, weights = args
+    return bool(bins) and (capacity < 0 or any(w < 0 for w in weights))
+
+
 def _sum_set_tail(args: tuple) -> bool:
     return len(args[0]) < len(args[1])
 
 
-def _gcc_low_up_cover_longer(args: tuple) -> bool:
-    """`cover.len > upper_bound.len` and LeanFzn's actual gate fires.
+def _geost_single_object_bad_kind(args: tuple) -> bool:
+    """`fzn_geost` with one object whose `kind` has no `shape` entry.
 
-    LeanFzn's `fzn_global_cardinality_low_up` rejects a cover position `i`
-    when the counts it derives run past `upper_bound`, i.e. when `i >=
-    upper_bound.length`.  That needs the values to actually occur: with
-    `upper_bound = []` and a cover longer than 1 the derived count is never
-    read, LeanFzn and upstream both answer sat, and the pair is an
-    *agreement* (measured: `xs = [1], cover = [2], low = [0], up = []` both
-    sat).  So the class is the long cover *and* a cover entry whose count
-    reaches `lower_bound` before `cover` (or `values`) runs out -- a decidable
-    stand-in for "the over-long read is live".
+    LeanFzn's `geostGates` requires every `kind[o]` to be in
+    `1..shape.length`, because the rectangle set `shape[kind[o]]` must exist.
+    Upstream's `fzn_geost.mzn` only reads `shape[kind[o]]` inside the
+    object-pair loop; a single object makes that loop vacuous, so the
+    out-of-range kind is never looked up and the model is satisfiable.
     """
-    _xs, cover, _low, up = args
-    return len(cover) > len(up) and bool(up)
+    _k, _rs, _ro, shape, _xs, kind = args
+    return len(kind) == 1 and not (1 <= kind[0] <= len(shape))
 
 
-def _gcc_cover_longer_than_low_or_up(args: tuple) -> bool:
-    """`cover` is longer than `lower_bound` or longer than `upper_bound`.
+def _geost_bb_no_objects_short_bounds(args: tuple) -> bool:
+    """`fzn_geost_bb` with no objects and fewer than `k` bound entries.
 
-    LeanFzn's `gccLowUpProp` requires `cover.length <= low.length` and
-    `cover.length <= up.length`, so a cover past *either* bound array is
-    rejected; the class is exactly that condition, and its name (and this
-    helper's) state it.
+    LeanFzn's `geostBbGates` (`Sched2.lean`) requires
+    `k <= lower_bound.length` and `k <= upper_bound.length` unconditionally.
+    Upstream's `fzn_geost_bb.mzn` posts the bounds inside
+    `forall (o in OBJECTS)`, where `OBJECTS = index_set(kind)`; when `kind` is
+    empty that loop is vacuous, the bounds are never read, and the model is
+    satisfiable.  The `fzn_geost` conjunct is also vacuous for the same
+    reason, so LeanFzn's false is a fail-closed over-rejection on this shape.
     """
-    _xs, cover, low, up = args
-    return len(cover) > len(up) or len(cover) > len(low)
+    k, _rs, _ro, _shape, _xs, kind, lower, upper = args
+    return not kind and (len(lower) < k or len(upper) < k)
 
 
-def _gcc_short_cover(args: tuple) -> bool:
-    _xs, cover, _low, up = args
-    return len(cover) < len(up)
+def _link_set_out_of_range(args: tuple) -> bool:
+    """`s` has a possible value outside `1..#bs`.
+
+    The handbook's shape condition ("the index set of `bs` must be a
+    superset of the possible values of `s`") is a GC1 conjunct in
+    `linkSetBoolsProp`: LeanFzn answers false, while the std decomposition
+    ignores set elements that no `bs` position names.  The class requires
+    the std representation conjunct to hold as well, because when it fails
+    both sides answer false and there is no divergence to record.
+    """
+    s, bs = args
+    out_of_range = any(not (1 <= x <= len(bs)) for x in s)
+    represented = all(bs[i] == ((i + 1) in s) for i in range(len(bs)))
+    return out_of_range and represented
 
 
 # Classes reported as findings but with no checked witness in
@@ -271,9 +348,11 @@ CLASSES: dict[str, dict[str, tuple[Callable[[tuple], bool], str]]] = {
                                                   "empty_tasks"),
         # LeanFzn: `0 <= d` and `0 <= r` for every entry (SC-16).
         "negative duration or resource": (_cumulative_sign, "trailing"),
-        # LeanFzn: `start.length = dur.length = res.length`; upstream reads
-        # `duration[i]` only for `i in index_set(start)` and accepts a longer
-        # array (SC-16).
+        # LeanFzn: `start.length = dur.length = res.length`; the equality is
+        # a GC2 gate since C1, so the class is reported as `lean_malformed`
+        # rather than compared.  The predicate stays as the value-level
+        # record (upstream reads `duration[i]` only for
+        # `i in index_set(start)` and accepts a longer array; SC-16).
         "unequal array lengths": (_cumulative_tail, "trailing"),
     },
     "fzn_cumulatives": {
@@ -288,33 +367,54 @@ CLASSES: dict[str, dict[str, tuple[Callable[[tuple], bool], str]]] = {
         "resource above the machine bound": (_cumulatives_resource_over_bound,
                                              "trailing"),
     },
+    "fzn_cumulatives_decomp": {
+        "machine outside the bound range": (_cumulatives_decomp_machine,
+                                            "immutable"),
+    },
+    "fzn_seq_precede_chain_int": {
+        # Upstream defect (GC1): LeanFzn's reading is the documented one.
+        "all values negative": (_seq_precede_all_negative, "immutable"),
+    },
+    "set_le_reif": {
+        # Upstream defect (GC1): LeanFzn's reading is the documented one.
+        "empty first set with b false": (_set_le_reif_empty_false,
+                                         "immutable"),
+    },
+    "fzn_bin_packing": {
+        # A call outside the documented contract (GC1), not an upstream
+        # defect: LeanFzn keeps the stated assumptions.
+        "documented assumption violated": (_bin_packing_assumption,
+                                           "immutable"),
+    },
     "fzn_sum_set": {
         # `sumSetProp`: `values.length <= weights.length`; upstream reads
         # `weights[j]` for `j in index_set(values)` and ignores a longer
         # `weights` (SC-18).
         "weights longer than values": (_sum_set_tail, "trailing"),
     },
-    "fzn_global_cardinality_low_up": {
-        # `cover.len > upper_bound.len` with a nonempty `upper_bound`: LeanFzn
-        # rejects the over-long read, upstream builds counters from `cover`
-        # only and satisfies the model.  `upper_bound = []` is an *agreement*
-        # (`xs = [1], cover = [2], low = [0], up = []` is sat on both sides),
-        # so the class requires a nonempty `upper_bound`.
-        "cover longer than upper_bound": (_gcc_low_up_cover_longer,
-                                          "immutable"),
+    "fzn_geost": {
+        # `geostGates` requires a `shape` entry for every object; upstream
+        # reads `shape[kind[o]]` only inside the `o1 < o2` pair loop, which
+        # is vacuous for a single object.  The witnessed instance separates
+        # the two readings (`lean = false`, upstream `sat`).
+        "single object with out-of-range kind":
+            (_geost_single_object_bad_kind, "immutable"),
     },
-    "fzn_global_cardinality_low_up_closed": {
-        # Both bound arrays matter here: LeanFzn rejects a cover position past
-        # `upper_bound` *or* past `lower_bound` (the closed variant posts the
-        # low/up and the closed cardinality conjuncts), and upstream's
-        # `fzn_global_cardinality_low_up` conjunct reads `ub[i]` only for
-        # `i < cover.length`.
-        "cover longer than lower_bound or upper_bound":
-            (_gcc_cover_longer_than_low_or_up, "immutable"),
-        # A *short* cover: upstream reads `lb[i]` for `i < cover.length` only,
-        # so a `lower_bound` position past the cover is unconstrained, while
-        # the plain `global_cardinality` over `values` still decides the model.
-        "short cover": (_gcc_short_cover, "immutable"),
+    "fzn_geost_bb": {
+        # `geostBbGates` requires `k`-long bounds even when there is no
+        # object to bound; upstream's `forall (o in OBJECTS)` never reads
+        # them.  Class-only would be wrong: the witness below separates the
+        # two readings (`lean = false`, upstream `sat`).
+        "no objects with short bounds": (_geost_bb_no_objects_short_bounds,
+                                         "immutable"),
+    },
+    "fzn_link_set_to_booleans": {
+        # The GC1 conjunct: the handbook requires the index set of `bs` to be
+        # a superset of the possible values of `s`; the std decomposition
+        # loops over `index_set(bs)` only and ignores an out-of-range set
+        # element.  LeanFzn answers false, so the separating instances are
+        # exactly the ones where the std representation conjunct also holds.
+        "set outside 1..#bs": (_link_set_out_of_range, "immutable"),
     },
 }
 
@@ -329,9 +429,15 @@ CLASSES: dict[str, dict[str, tuple[Callable[[tuple], bool], str]]] = {
 SHAPE: dict[str, list[str]] = {
     "fzn_cumulative": ["ints", "ints", "ints", "int"],
     "fzn_cumulatives": ["ints", "ints", "ints", "ints", "ints", "bool", "int"],
+    "fzn_cumulatives_decomp": ["ints", "ints", "ints", "ints", "ints", "bool"],
+    "fzn_seq_precede_chain_int": ["ints"],
+    "set_le_reif": ["set", "set", "bool"],
+    "fzn_bin_packing": ["int", "ints", "ints"],
     "fzn_sum_set": ["ints", "ints", "set", "int"],
-    "fzn_global_cardinality_low_up": ["ints", "ints", "ints", "ints"],
-    "fzn_global_cardinality_low_up_closed": ["ints", "ints", "ints", "ints"],
+    "fzn_geost": ["int", "ints", "ints", "sets", "ints", "ints"],
+    "fzn_geost_bb": ["int", "ints", "ints", "sets", "ints", "ints",
+                     "ints", "ints"],
+    "fzn_link_set_to_booleans": ["set", "bools"],
 }
 
 
@@ -346,9 +452,21 @@ def _plain(a):
     if a.kind == "array":
         out = []
         for v in a.value:
-            if v.kind != "int":
-                raise ClassError(f"array element is {v.kind!r}, not an int")
-            out.append(int(v.value))
+            if v.kind == "int":
+                out.append(int(v.value))
+            elif v.kind == "bool":
+                out.append(bool(v.value))
+            else:
+                raise ClassError(
+                    f"array element is {v.kind!r}, not int or bool")
+        return out
+    if a.kind == "setarray":
+        out = []
+        for v in a.value:
+            if v.kind != "set":
+                raise ClassError(
+                    f"set array element is {v.kind!r}, not a set")
+            out.append(frozenset(int(x) for x in v.value))
         return out
     raise ClassError(f"unsupported argument kind {a.kind!r}")
 

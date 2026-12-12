@@ -6,9 +6,11 @@ The list-based solver is isolated under Legacy and is never dispatched here.
 -/
 
 import LeanFzn.Parser.Parser
+import LeanFzn.Parser.FloatScan
 import LeanFzn.Checker.Runtime.Check
 import LeanFzn.Integration.Config.Parse
 import LeanFzn.Integration.Public.Driver
+import Std.Async
 
 namespace LeanFzn.Cli
 open LeanFzn.Solver.Propagation.DomainFiltering LeanFzn.Semantics LeanFzn.Parser LeanFzn.Semantics.Evaluation LeanFzn.Solver.Propagation LeanFzn.Solver.Reference LeanFzn.Compiler LeanFzn.Integration
@@ -29,19 +31,22 @@ private def readFileArg (path : String) : IO (Except String String) := do
     return .error s!"cannot read '{path}': {e}"
 
 /-- Argument-level source failure, split into the protocol's early error
-    classes: a usage error, a file read failure, or a model parse failure. -/
+    classes: a usage error, a file read failure, a model parse failure, or a
+    parsed-failure classification outside the supported language. -/
 private inductive SourceError where
   | usage (message : String)
   | fileIO (message : String)
   | modelParse (message : String)
+  | unsupported (message : String)
 
 private def SourceError.message : SourceError → String
-  | .usage m | .fileIO m | .modelParse m => m
+  | .usage m | .fileIO m | .modelParse m | .unsupported m => m
 
 private def SourceError.kind : SourceError → ErrorKind
   | .usage _ => .usage
   | .fileIO _ => .fileIO
   | .modelParse _ => .modelParse
+  | .unsupported _ => .unsupportedScope
 
 private def readSource (args : List String) : IO (Except SourceError String) := do
   match args with
@@ -57,13 +62,19 @@ private def readSource (args : List String) : IO (Except SourceError String) := 
       return .error (.usage usageString)
 
 /-- Read the model source (a file, `-`, or stdin) and parse it; the carried
-    error keeps its usage/file/parse class and message for the CLI. -/
+    error keeps its usage/file/parse class and message for the CLI.  Only
+    after the parser has failed, a float marker outside comments and strings
+    reclassifies the failure as unsupported scope; the accepted language is
+    unchanged. -/
 private def parseModelSource (args : List String) : IO (Except SourceError Model) := do
   match ← readSource args with
   | .error e => return .error e
   | .ok src =>
       match Parser.parseModel src with
-      | .error e => return .error (.modelParse s!"parse error: {e}")
+      | .error e =>
+          match firstFloatHint? src with
+          | some hint => return .error (.unsupported hint.message)
+          | none => return .error (.modelParse s!"parse error: {e}")
       | .ok model => return .ok model
 
 /-- Select the report mode and remove its flags from the solver arguments.
@@ -123,7 +134,8 @@ and the first one that is not accepted determines the exit code.
 -/
 
 /-- The `check` subcommand: parse the model, run the verified front
-    door, and report the classified verdict. -/
+    door, and report the classified verdict.  A failed parse whose source
+    contains a float marker is unsupported scope (3), not a parse error (2). -/
 private def runCheck (modelPath solPath : String) : IO UInt32 := do
   match ← readFileArg modelPath with
   | .error e =>
@@ -132,8 +144,13 @@ private def runCheck (modelPath solPath : String) : IO UInt32 := do
   | .ok msrc =>
     match Parser.parseModel msrc with
     | .error e =>
-        IO.eprintln s!"leanfzn: parse error: {e}"
-        return 2
+        match firstFloatHint? msrc with
+        | some hint =>
+            IO.eprintln s!"leanfzn: {hint.message}"
+            return ErrorKind.unsupportedScope.exitCode
+        | none =>
+            IO.eprintln s!"leanfzn: parse error: {e}"
+            return 2
     | .ok model =>
       match ← readFileArg solPath with
       | .error e =>
@@ -175,6 +192,48 @@ Kernel-only options and `--engine=kernel` are usage errors; no option silently
 selects another engine. The preserved old API lives in LeanFzn/Legacy.
 -/
 
+/-- Emit the interrupted-run diagnostics and exit with the conventional
+    `128 + signal` status.  This runs on a dedicated watcher task, so it is
+    scheduled even while the main thread is inside the pure search loop. -/
+private def exitOnSignal (o : SearchConfig)
+    (ps? : Option LeanFzn.Core.PhaseCtx) (name : String) (code : UInt8) : IO Unit := do
+  match ps? with
+  | some ps => ps.report "interrupted" ps.startMs
+  | none => pure ()
+  LeanFzn.Core.emitInterruptedStats o name
+  (← IO.getStdout).flush
+  (← IO.getStderr).flush
+  IO.Process.exit code
+
+/-- SIGTERM/SIGINT watchers for `--stats`.  They are installed before the
+    model is read, so a front-end or search timeout reports the same
+    interrupted line.  Without `--stats` the default signal disposition is
+    untouched.  The returned action stops the waiters and cancels the watcher
+    tasks; without it a repeating signal waiter keeps the event loop alive
+    after a completed run. -/
+private def installSignalStats (o : SearchConfig)
+    (ps? : Option LeanFzn.Core.PhaseCtx) : IO (IO Unit) := do
+  if !o.stats then return pure ()
+  let term ← Std.Async.Signal.Waiter.mk .sigterm true
+  let intr ← Std.Async.Signal.Waiter.mk .sigint true
+  let termTask ← term.wait
+  let intrTask ← intr.wait
+  let termWatcher ← IO.asTask (prio := Task.Priority.dedicated) (α := Unit) do
+    try
+      let _ ← termTask.block
+      exitOnSignal o ps? "SIGTERM" 143
+    catch _ => pure ()
+  let intrWatcher ← IO.asTask (prio := Task.Priority.dedicated) (α := Unit) do
+    try
+      let _ ← intrTask.block
+      exitOnSignal o ps? "SIGINT" 130
+    catch _ => pure ()
+  return do
+    term.stop
+    intr.stop
+    IO.cancel termWatcher
+    IO.cancel intrWatcher
+
 private def runSolveWithSink (sink : ReportSink) (args : List String) : IO UInt32 := do
   -- Dev diagnostic only (PLAN E1): consumed before the option parser so it
   -- never becomes part of the certified `SearchConfig`.
@@ -191,27 +250,31 @@ private def runSolveWithSink (sink : ReportSink) (args : List String) : IO UInt3
       return (← sink.finishError .usage e)
   | .ok (o, srcArgs) =>
       let ps? ← if phaseStats then some <$> LeanFzn.Core.PhaseCtx.new else pure none
-      let parseStart := match ps? with
-        | some ps => ps.startMs
-        | none => 0
-      match ← parseModelSource srcArgs with
-      | .error e =>
-          IO.eprintln s!"leanfzn: {e.message}"
-          return (← sink.finishError e.kind e.message)
-      | .ok model =>
-          let rc ← match ps? with
-            | some ps =>
-                ps.report "parse" parseStart
-                LeanFzn.Core.runModelPhasedWithSink sink ps o model
-            | none => LeanFzn.Core.runModelWithSink sink o model
-          if o.threads > 1 then
-            -- The portfolio's other workers may still be inside a long pure
-            -- search round; exit directly so a completed proof is reported at
-            -- its own wall time instead of after task-manager finalization.
-            (← IO.getStdout).flush
-            (← IO.getStderr).flush
-            IO.Process.exit (UInt8.ofNat rc.toNat)
-          return rc
+      let stopSignals ← installSignalStats o ps?
+      try
+        let parseStart := match ps? with
+          | some ps => ps.startMs
+          | none => 0
+        match ← parseModelSource srcArgs with
+        | .error e =>
+            IO.eprintln s!"leanfzn: {e.message}"
+            return (← sink.finishError e.kind e.message)
+        | .ok model =>
+            let rc ← match ps? with
+              | some ps =>
+                  ps.report "parse" parseStart
+                  LeanFzn.Core.runModelPhasedWithSink sink ps o model
+              | none => LeanFzn.Core.runModelWithSink sink o model
+            if o.threads > 1 then
+              -- The portfolio's other workers may still be inside a long pure
+              -- search round; exit directly so a completed proof is reported at
+              -- its own wall time instead of after task-manager finalization.
+              (← IO.getStdout).flush
+              (← IO.getStderr).flush
+              IO.Process.exit (UInt8.ofNat rc.toNat)
+            return rc
+      finally
+        stopSignals
 
 private def runSolve (args : List String) : IO UInt32 := do
   match parseReportMode args with
@@ -244,7 +307,12 @@ def main (args : List String) : IO UInt32 := do
               IO.println (repr model)
               return 0
           | .error e =>
-              IO.eprintln s!"leanfzn: parse error: {e}"
-              return 1
+              match firstFloatHint? src with
+              | some hint =>
+                  IO.eprintln s!"leanfzn: {hint.message}"
+                  return 3
+              | none =>
+                  IO.eprintln s!"leanfzn: parse error: {e}"
+                  return 1
 
 end LeanFzn.Cli

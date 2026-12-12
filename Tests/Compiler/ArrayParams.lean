@@ -394,12 +394,17 @@ def varBoolElemCompiledB (is : List Nat) (i k : Nat) :
       (is' == is) && (i' == i) && (k' == k)
   | _ :: rest => varBoolElemCompiledB is i k rest
 
-/-- Does the compiled list contain the pinned slot-table element
-    constraint over the literal table? -/
+/-- Does the compiled list contain the checked table encoding of the
+    literal element?  The table reifies `i = 1`, `i = 2` and `i = 3` into
+    fresh Booleans and pins the two non-matching entries false; the fixed
+    model allocates index slot 3 and fresh Booleans 0..2. -/
 def elemValCompiledB : List DomConstraint → Bool
-  | [] => false
-  | .arrayIntElementSlot [10, 20, 30] _ _ :: _ => true
-  | _ :: rest => elemValCompiledB rest
+  | cs =>
+      cs.contains (.linEqReif [1] [3] 1 0) &&
+      cs.contains (.linEqReif [1] [3] 2 1) &&
+      cs.contains (.linEqReif [1] [3] 3 2) &&
+      cs.contains (.boolClauseSlot [] [0]) &&
+      cs.contains (.boolClauseSlot [] [2])
 
 def main : IO UInt32 := do
   let mut st : St := { passed := 0, failed := 0 }
@@ -514,7 +519,7 @@ def main : IO UInt32 := do
   let meu := parseOrPanic elemValSatSrc
   st ← st.check "constElemValL: compileModelFull accepts the shape"
     (match compileModelFull meu with | .ok _ => true | .error _ => false)
-  st ← st.check "constElemValL: the compiled form IS the slot-table element"
+  st ← st.check "constElemValL: the compiled form IS the packed element table"
     (match compileModelFull meu with
      | .ok p => elemValCompiledB p.constraints
      | .error _ => false)

@@ -498,7 +498,7 @@ def propsOfTest (p : CompiledProblem DomConstraint) (T : LitTable) (init : Array
           (by simpa [hx] using List.mem_toArray.mp x.2)
     | .linLe cs is b =>
         linLePropWith p T cs is b
-          (by simpa [hx] using List.mem_toArray.mp x.2)
+          (linImplied_of_mem (by simpa [hx] using List.mem_toArray.mp x.2))
     | dc =>
         propCheckV2With p T dc init
           (by
@@ -533,7 +533,8 @@ theorem propsOfTest_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable
   case h_5 cs is b r heq =>
     exact linNeReifPropWith_pruneSound cs is b r (heq ▸ List.mem_toArray.mp x.2)
   case h_6 cs is b heq =>
-    exact linLePropWith_pruneSound cs is b (heq ▸ List.mem_toArray.mp x.2)
+    exact linLePropWith_pruneSound cs is b
+      (linImplied_of_mem (heq ▸ List.mem_toArray.mp x.2))
   case h_7 =>
     exact propCheckV2With_pruneSound p T x.val init
       (hinit x.val (List.mem_toArray.mp x.2)) (List.mem_toArray.mp x.2)

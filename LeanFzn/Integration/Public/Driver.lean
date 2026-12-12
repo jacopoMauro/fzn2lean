@@ -40,6 +40,15 @@ private def emitStats (o : SearchConfig) (complete : Bool)
     | none => ""
   IO.eprintln s!"leanfzn: stats: steps=- decisions={counter (·.decisions)} maxLevel={counter (·.maxLevel)} conflicts={counter (·.conflicts)} learned={counter (·.learned)} learnedLitsBefore={counter (·.learnedLitsBefore)} learnedLitsAfter={counter (·.learnedLitsAfter)} learnedUnits={counter (·.learnedUnits)} reductions={counter (·.reductions)} reducedClauses={counter (·.reducedClauses)} reasonsTrimmed={counter (·.reasonsTrimmed)} propagations={counter (·.propagations)} rounds={rounds} incumbents={incumbents} restarts=- complete={if complete then 1 else 0} gaveUp={gaveUp}{causeField}{seedField}"
 
+/-- The `--stats` line for a run interrupted by SIGTERM/SIGINT.  The search
+    state is pure and is not reachable from the signal watcher task, so the
+    action counters are `-`; `cause` records the signal and `complete=0` keeps
+    the run distinct from a completed proof.  Wall/phase/RSS context comes from
+    the `interrupted` phase line when `--phase-stats` is also enabled. -/
+def emitInterruptedStats (o : SearchConfig) (signalName : String) : IO Unit := do
+  if !o.stats then return
+  IO.eprintln s!"leanfzn: stats: steps=- decisions=- maxLevel=- conflicts=- learned=- learnedLitsBefore=- learnedLitsAfter=- learnedUnits=- reductions=- reducedClauses=- reasonsTrimmed=- propagations=- rounds=- incumbents=- restarts=- complete=0 gaveUp=1 cause=\"interrupted by {signalName}\""
+
 /-- Feed a store to the sink, discarding the per-solution `Bool`; the sink
     records the failure and later calls become no-ops. -/
 private def sinkEmit (sink : ReportSink) (model : Model) : Store → IO Unit :=

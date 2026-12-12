@@ -42,6 +42,8 @@ def val_of(kind: str, value):
         return _Arg("array", [_Arg(inner, v) for v in value])
     if kind == "set":
         return _Arg("set", value)
+    if kind == "sets":
+        return _Arg("setarray", [_Arg("set", s) for s in value])
     if kind == "int":
         return _Arg("int", value)
     if kind == "bool":
@@ -94,8 +96,8 @@ class ExtractorTests(unittest.TestCase):
     def test_class_module_decides_the_recorded_witnesses(self):
         """A recorded witness object falls in one of its name's classes.
 
-        `fzn_global_cardinality_low_up_closed` carries a `witness` (short
-        cover); the other classes are exercised by the harness run itself.
+        `fzn_cumulatives` carries a class-only boundary pin; the witnessed
+        classes are exercised by the harness run itself.
         """
         findings = json.loads((PREDICATES / "documented_findings.json").read_text())
         classes = load_classes()
@@ -210,25 +212,22 @@ class ExtractorTests(unittest.TestCase):
         self.assertIn("an array longer than start",
                       findings["fzn_cumulatives"]["class_only"])
 
-    def test_the_closed_gcc_class_names_describe_the_condition(self):
-        """The closed-variant cover class is longer-than-low *or* up.
+    def test_the_gated_gcc_low_up_names_have_no_findings(self):
+        """Every recorded GCC low-up class became a GC2 gate.
 
-        LeanFzn's `gccLowUpProp` requires `cover.length` to fit both bound
-        arrays, so the class is the cover longer than `lower_bound` or
-        `upper_bound`; the predicate, the class name and the helper's name
-        must all say that.
+        `countingDecodes` requires `#cover = #lower_bound = #upper_bound`,
+        so the old class-only rows (`cover longer than upper_bound`,
+        `short cover`) are malformed before classification.  The C1 plan
+        asks for those dead class-only records to be removed, not kept as
+        value-level findings.
         """
+        findings = json.loads(
+            (PREDICATES / "documented_findings.json").read_text())
         classes = load_classes()
-        known = classes.known_classes("fzn_global_cardinality_low_up_closed")
-        self.assertIn("cover longer than lower_bound or upper_bound", known)
-        self.assertNotIn("cover longer than a bound array", known)
-        # Longer than `lower_bound` only is inside the class.
-        low_only = [val_of("ints", [1]), val_of("ints", [1, 2]),
-                    val_of("ints", [0]), val_of("ints", [1, 1])]
-        witnessed, extra = classes.classify_all(
-            "fzn_global_cardinality_low_up_closed", low_only)
-        self.assertIn("cover longer than lower_bound or upper_bound",
-                      witnessed + extra)
+        for name in ("fzn_global_cardinality_low_up",
+                     "fzn_global_cardinality_low_up_closed"):
+            self.assertNotIn(name, findings)
+            self.assertEqual(classes.known_classes(name), set())
 
     def test_classify_and_classify_all_agree_on_every_witness(self):
         """`classify` is the single source of hits; `classify_all` splits it.

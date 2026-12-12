@@ -2,7 +2,7 @@
 
 ## Executive assessment
 
-Review date: **16 November 2026**. Scope begins at FlatZinc and excludes the
+Review date: **6 December 2026**. Scope begins at FlatZinc and excludes the
 MiniZinc translator. This is a source-contract review against the pinned
 handbook and immutable libminizinc commit
 `c3448c48e7f05f13805616cfd1b9e94972eef58c`. It is an agent review,
@@ -17,8 +17,11 @@ implementation location, edge cases, source link/hash and finding links.
 
 **The inventory review is complete for this declared scope, with no open
 recorded findings. Upstream semantic equivalence remains unproved, and the
-13 restricted rows now have explicit public admission policies (eight gated,
-five excluded). Independent upstream correspondence remains a T3 obligation.** All **15 findings** are
+11 remaining restricted rows have explicit public admission policies (six
+gated, five excluded); task C6 lifted `fzn_cumulative` and
+`fzn_global_cardinality_low_up_closed` to `reviewed` after their length
+premises became GC2 decoder gates. Independent upstream correspondence remains
+a T3 obligation.** All **15 findings** are
 repaired and regression-tested. An inventory completion is not permission to call every entry
 conformant. Unlisted globals, reified/float/optional overloads and other native
 ABIs are unsupported unless explicitly inventoried; the 118 high-level global
@@ -26,8 +29,8 @@ names in the historical catalogue below are not 118 implemented native ABIs.
 
 | Disposition | Rows | Meaning |
 | --- | ---: | --- |
-| `reviewed` | 183 | Source comparison found no discrepancy for well-typed, defined inputs within the stated fragment; not a kernel-checked upstream equivalence theorem. |
-| `restricted` | 13 | Internal interpretations with explicit public source admission: eight gated families, five excluded native contracts; upstream correspondence remains unproved. |
+| `reviewed` | 185 | Source comparison found no discrepancy for well-typed, defined inputs within the stated fragment; not a kernel-checked upstream equivalence theorem. |
+| `restricted` | 11 | Internal interpretations with explicit public source admission: six gated families, five excluded native contracts; upstream correspondence remains unproved. |
 | `extension` | 15 | Project-specific spelling or a signature extension; not strict native ABI conformance. |
 | `nonconformant` | 0 | A concrete signature/semantic discrepancy or an unestablished representation contract remains; linked findings prevent a clean conformance gate. |
 | `unsupported` | 70 | No implementation signature or explicitly excluded input family. |
@@ -38,13 +41,23 @@ defined inputs in the stated fragment; it is not a total native-input theorem.
 `restricted` rows retain ABI/semantic restrictions; the public entry points now
 enforce or exclude them. Their internal interpretations are not total native APIs.
 
-## T2 admission review — 17 November 2026
+## T2 admission review — 17 November 2026 (shape gates revised 6 December 2026)
 
-The pinned source definitions for all thirteen restricted predicates and the
-closed-cardinality wrapper dependencies were re-read for this change. The two
-new wrapper evidence files were byte-checked against the immutable upstream commit. `Semantics/Admission.lean` defines `ConstraintAdmitted`
-and `Admitted`; `admittedB_iff` and `firstFailure_none_iff` verify the executable
-gates. `checkModelSolution`, its fast twin and prepared checking return
+The pinned source definitions for the original thirteen restricted predicates
+and the closed-cardinality wrapper dependencies were re-read for this change.
+The two new wrapper evidence files were byte-checked against the immutable
+upstream commit. `Semantics/Admission.lean` defines `ConstraintAdmitted` and
+`Admitted`; `admittedB_iff` and `firstFailure_none_iff` verify the executable
+gates. Task C1 moved the positional length relations of `fzn_cumulative` and
+`fzn_global_cardinality_low_up_closed` out of admission into the family
+decodability predicates, so a mismatched call is now malformed (exit 2) before
+admission is consulted. Task C6 (6 December 2026) then lifted those two rows to
+`reviewed`: their length premise is a GC2 decoder gate
+(`packSchedDecodes`/`countingDecodes`), their remaining value premise is an
+admission gate, and `fullDecodes_agree`, `WellFormed.constraintsDecode`,
+`checkModelSolution_admitted` and `compileModelFull_admitted` preserve the
+gates on the public paths. The eleven rows below retain explicit public
+admission policies (six gated, five excluded). `checkModelSolution`, its fast twin and prepared checking return
 unsupported before evaluating a call outside the source fragment.
 `compileModelFull_admitted` proves successful source compilation establishes
 admission; the compiler and phase-statistics path check it **before literal
@@ -53,13 +66,24 @@ folding**. Thus a restricted ground call cannot be misreported as source UNSAT.
 | Restricted inventory entry | Public admitted contract | Enforcement / reason |
 | --- | --- | --- |
 | `fzn_bin_packing` | Equal bin/weight lengths, nonnegative constant/parameter capacity and weights | Parameter-only evaluation, not shape-store dummy values. Nonnegative capacity makes checks of unoccupied declared bins harmless; empty bins are admitted only in this subset. |
-| `fzn_cumulative` | Equal three task-array lengths, nonnegative constant/parameter durations and resources | Establishes the pinned wrapper's lower-bound premises. Variable durations/resources are explicitly unsupported even when a candidate solution supplies positive values. |
 | `fzn_cumulatives` | Task-array length inequalities, constant machine entries within `1..bound.length`, `min_machine = 1` | Requires valid reads even when raw implications mask them. Original offset metadata is outside this normalized ABI. |
 | `fzn_cumulatives_decomp` | Same length and machine-entry gates, without `min_machine` | Negative durations/resources retain the native event semantics; they are not silently required nonnegative. |
 | `fzn_regular`, `fzn_regular_nfa`, `fzn_cost_regular` | Nonnegative dimensions, set-valued final states, flat row-major matrices of exactly `Q*S` entries | `Regular.regularDecodes` over statically known shapes/parameters; the interpreter checks actual word symbols and reached states. Empty-word semantics are preserved. |
-| `fzn_global_cardinality_low_up_closed` | Equal cover/lower/upper lengths; for empty inputs all lower/upper bounds permit count zero | Checks the delegated wrapper assertions. Prop and Bool also implement the native `sum(low) <= length(xs) <= sum(up)`. The internal aggregate sums all entries; extra bound entries are outside public admission. Duplicate cover values show the aggregate is not redundant. |
 | `fzn_geost`, `fzn_geost_bb`, `fzn_geost_smallest_bb` | No public native call admitted | Shape/rectangle index and domain metadata are not established by decoded flat values. Even empty/ground calls are unsupported. |
 | `fzn_cost_mdd`, `fzn_mdd_nondet` | No public native call admitted | The internal canonical-cost/walk relations do not establish native activation contracts. The former canonical subset is not published as native checking support. |
+
+`fzn_cumulative` and `fzn_global_cardinality_low_up_closed` are no longer in
+this restricted table after the C6 lift. Their public admitted contract is
+`fzn_cumulative`: equal task-array lengths (`packSchedDecodes`) plus
+parameter/literal nonnegative durations and resources (`ConstraintAdmitted`);
+`fzn_global_cardinality_low_up_closed`: equal cover/lower/upper lengths
+(`countingDecodes`) plus the empty-input zero-count bounds
+(`ConstraintAdmitted`). The preservation chain is
+`fullDecodes_agree`, `WellFormed.constraintsDecode`/`wellFormedB_iff`,
+`checkModelSolution_admitted` and `compileModelFull_admitted`. The C6 premise
+table in `flatzinc_specification_assumptions.md` lists all thirteen rows, and
+`Tests/Cli/test_restricted_rows.py` refuses the eleven retained rows' outside
+calls with exit 2 or 3.
 
 Array lower indices are fixed to 1 by `Syntax.IndexSet` and the parser;
 `WellFormed.parameterTypes`, `variableArrayLengths` and
@@ -78,7 +102,11 @@ be unsupported by the scalar solver compiler.
 
 `Tests/Semantics/Admission.lean` kernel-checks gate boundaries;
 `Tests/Cli/test_admission.py` checks positive, false and unsupported cases through
-the actual checker/solver, phase-statistics and portfolio entries. The inventory
+the actual checker/solver, phase-statistics and portfolio entries. Task C6 adds
+`Tests/Cli/test_restricted_rows.py`, which exercises an inside call and an
+outside call for every retained row on the checker, plain solve,
+`--phase-stats` and `--threads=2` paths; refusals must exit 2 or 3 and print no
+verdict marker. The inventory
 validator requires explicit checker/solver scope, gate and regression evidence
 for each restricted row. This is a renewed review of admission obligations,
 not an upstream-equivalence proof or a completion of T1/T3.
@@ -131,7 +159,7 @@ the checks above.
 | SC-01 | Both upstream overloads are registered; decoders use the native argument order and explicit N/E | Arity/order rejection, N/E length and isolated-node witnesses |
 | SC-02 | Set-valued `F`, enforced state/symbol bounds and union-accumulating NFA frontier | Set/indicator `F`, empty word, bad transition and NFA union cases |
 | SC-03 | Flat row-major matrix ABI with recovered dimensions, or explicit rejection where dimensions are not recoverable | Flat/nested shape, length and dimension-recovery witnesses |
-| SC-04 | Per-read shape/partiality gates preserving raw three-valued masking; six residual rows are explicitly restricted | Mismatched-length, out-of-range, first-true and last-write witnesses (T10-W1..W4) |
+| SC-04 | Per-read shape/partiality gates preserving raw three-valued masking; five residual rows are explicitly restricted after the C6 lift | Mismatched-length, out-of-range, first-true and last-write witnesses (T10-W1..W4) |
 | SC-05 | Graph relations transcribed with explicit node/edge validity, endpoint and degree conjuncts | DAG unselected-node, isolated node and path degree witnesses |
 | SC-06 | Literal deterministic `fzn_mdd`; cost MDD gated to the canonical layered fragment; nondeterministic walk remains restricted | Reviewer self-loop counterexample, deterministic accept/reject, cost-total and canonical-gate witnesses |
 | SC-07 | Negative widths rejected; zero-width windows check the window bounds; vacuous overlong windows kept | Zero-width, negative-width and overlong-window witnesses |
@@ -364,7 +392,7 @@ approve a row because the implementation has a theorem named `_iff`.
 | `fzn_count_neq` | reviewed | [Counting](../../LeanFzn/Semantics/Globals/Counting.lean#L477) | —; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_count_neq.mzn) |
 | `fzn_count_neq_par` | reviewed | [Counting](../../LeanFzn/Semantics/Globals/Counting.lean#L481) | —; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_count_neq_par.mzn) |
 | `fzn_count_neq_set` | reviewed | [Counting](../../LeanFzn/Semantics/Globals/Counting.lean#L529) | —; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_count_neq_set.mzn) |
-| `fzn_cumulative` | restricted | [PackSched](../../LeanFzn/Semantics/Globals/PackSched.lean#L1237) | SC-09; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_cumulative.mzn) |
+| `fzn_cumulative` | reviewed | [PackSched](../../LeanFzn/Semantics/Globals/PackSched.lean#L1237) | SC-09; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_cumulative.mzn) |
 | `fzn_cumulatives` | restricted | [Sched2](../../LeanFzn/Semantics/Globals/Sched2.lean#L768) | SC-04, SC-12; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_cumulatives.mzn) |
 | `fzn_cumulatives_decomp` | restricted | [Sched2](../../LeanFzn/Semantics/Globals/Sched2.lean#L773) | SC-04, SC-12; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_cumulatives_decomp.mzn) |
 | `fzn_dag` | reviewed | [Graph](../../LeanFzn/Semantics/Globals/Graph.lean#L1260) | SC-05; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_dag.mzn) |
@@ -392,7 +420,7 @@ approve a row because the implementation has a theorem named `_iff`.
 | `fzn_global_cardinality` | reviewed | [Counting](../../LeanFzn/Semantics/Globals/Counting.lean#L489) | SC-04, SC-10; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_global_cardinality.mzn) |
 | `fzn_global_cardinality_closed` | reviewed | [Counting](../../LeanFzn/Semantics/Globals/Counting.lean#L493) | SC-04, SC-10; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_global_cardinality_closed.mzn) |
 | `fzn_global_cardinality_low_up` | reviewed | [Counting](../../LeanFzn/Semantics/Globals/Counting.lean#L497) | SC-04; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_global_cardinality_low_up.mzn) |
-| `fzn_global_cardinality_low_up_closed` | restricted | [Counting](../../LeanFzn/Semantics/Globals/Counting.lean#L501) | SC-04; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_global_cardinality_low_up_closed.mzn) |
+| `fzn_global_cardinality_low_up_closed` | reviewed | [Counting](../../LeanFzn/Semantics/Globals/Counting.lean#L501) | SC-04; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_global_cardinality_low_up_closed.mzn) |
 | `fzn_if_then_else_bool` | reviewed | [PackSched](../../LeanFzn/Semantics/Globals/PackSched.lean#L1249) | SC-04; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_if_then_else_bool.mzn) |
 | `fzn_if_then_else_int` | reviewed | [PackSched](../../LeanFzn/Semantics/Globals/PackSched.lean#L1245) | SC-04; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_if_then_else_int.mzn) |
 | `fzn_if_then_else_partiality` | reviewed | [Sched2](../../LeanFzn/Semantics/Globals/Sched2.lean#L808) | SC-04, SC-13; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_if_then_else_partiality.mzn) |
@@ -417,7 +445,7 @@ approve a row because the implementation has a theorem named `_iff`.
 | `fzn_lex_greatereq_int` | extension | [LexChain](../../LeanFzn/Semantics/Globals/LexChain.lean#L276) | —; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_lex_lesseq_int.mzn) |
 | `fzn_lex_less_int` | reviewed | [LexSort](../../LeanFzn/Semantics/Globals/LexSort.lean#L718) | —; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_lex_less_int.mzn) |
 | `fzn_lex_lesseq_int` | reviewed | [LexSort](../../LeanFzn/Semantics/Globals/LexSort.lean#L722) | —; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_lex_lesseq_int.mzn) |
-| `fzn_link_set_to_booleans` | reviewed | [Channeling](../../LeanFzn/Semantics/Globals/Channeling.lean#L692) | —; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_link_set_to_booleans.mzn) |
+| `fzn_link_set_to_booleans` | reviewed | [Channeling](../../LeanFzn/Semantics/Globals/Channeling.lean#L692) | GC1 superset condition; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_link_set_to_booleans.mzn) |
 | `fzn_maximum_arg_int` | reviewed | [LexSort](../../LeanFzn/Semantics/Globals/LexSort.lean#L746) | —; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_arg_max_int.mzn) |
 | `fzn_mdd` | reviewed | [Regular](../../LeanFzn/Semantics/Globals/Regular.lean#L958) | SC-04, SC-06; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_mdd.mzn) |
 | `fzn_mdd_nondet` | restricted | [Regular](../../LeanFzn/Semantics/Globals/Regular.lean#L962) | SC-04; [reference](https://github.com/MiniZinc/libminizinc/blob/c3448c48e7f05f13805616cfd1b9e94972eef58c/share/minizinc/std/fzn_mdd_nondet.mzn) |

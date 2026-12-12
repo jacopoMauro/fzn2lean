@@ -172,6 +172,7 @@ paths = [
     # snapshot, or the frozen check reports them stale (missing) and the
     # gate fails before building anything.
     "Tests/Cli/test_admission.py",
+    "Tests/Cli/test_restricted_rows.py",
     "Tests/Compiler/AdmissionTest.lean",
     "Tests/Checker/Fast.lean",
     "Tests/Parser/LexicalSpec.lean",

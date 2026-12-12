@@ -747,6 +747,50 @@ theorem mapM_eval_mixSubst {store : Store} {tab : ArrayLiteral}
       = tab.mapM (BasicExpr.eval store) :=
   mapM_eval_mixSubst_congr hlen haux (fun _ _ => rfl)
 
+/-- The mixed all-different classifier implies the literal discipline
+    (every entry is a slot identifier or an integer literal). -/
+theorem mixedOk_of_allDiffLitOkB {tab : ArrayLiteral}
+    (h : allDiffLitOkB tab = true) : mixedOk tab :=
+  mixedOk_of_all (Bool.and_eq_true_iff.mp h).1
+
+/-- A member identifier of the substituted mixed table is either an
+    identifier of the source table or one of the substitution
+    identifiers (P2's mixed all-different array). -/
+theorem mem_mixSubst_ident_cases {tab : ArrayLiteral} {auxes : List Ident}
+    {x : Ident} (hmix : mixedOk tab)
+    (hlen : auxes.length = (tabLitVals tab).length)
+    (hx : BasicExpr.ident x ∈ mixSubst tab auxes) :
+    BasicExpr.ident x ∈ tab ∨ x ∈ auxes := by
+  induction tab generalizing auxes with
+  | nil => simp [mixSubst] at hx
+  | cons b rest ih =>
+      cases b with
+      | ident y =>
+          simp only [mixSubst, List.mem_cons] at hx
+          rcases hx with hxy | hx
+          · injection hxy with hxy
+            exact Or.inl (hxy ▸ List.mem_cons_self)
+          · rcases ih hmix (by simpa [tabLitVals] using hlen) hx with
+              hmem | hmem
+            · exact Or.inl (List.mem_cons_of_mem _ hmem)
+            · exact Or.inr hmem
+      | lit l =>
+          cases l with
+          | int k =>
+              cases auxes with
+              | nil => simp [tabLitVals] at hlen
+              | cons a as =>
+                  simp only [mixSubst, List.mem_cons] at hx
+                  rcases hx with hxa | hx
+                  · injection hxa with hxa
+                    exact Or.inr (hxa ▸ List.mem_cons_self)
+                  · rcases ih hmix (by simpa [tabLitVals] using hlen) hx with
+                      hmem | hmem
+                    · exact Or.inl (List.mem_cons_of_mem _ hmem)
+                    · exact Or.inr (List.mem_cons_of_mem _ hmem)
+          | bool b2 => exact absurd hmix (by simp [mixedOk])
+          | set s2 => exact absurd hmix (by simp [mixedOk])
+
 /-- The element classifier's value: a `varElemTabKs` result encodes the
     name, the two-element-or-more mixed table and the slot value
     outright. -/
@@ -1765,5 +1809,43 @@ theorem compileConstraint_varBoolTab_inv {env : Store} {names : List String}
           absurd (hc.1 : ("array_var_bool_element" : String) = "bool_or") (by decide))]
       at hcc
     exact absurd hcc (by simp)
+
+/-- The `allDiffLits` shape's name and argument inversion. -/
+theorem auxShapeOf_allDiffLits_inv {c : ConstraintItem} {elems : ArrayLiteral}
+    (h : auxShapeOf c = some (AuxShape.allDiffLits elems)) :
+    c.name.name = "fzn_all_different_int" ∧ c.args = [Expr.array elems] ∧
+      allDiffLitOkB elems = true := by
+  rw [auxShapeOf] at h
+  split at h
+  all_goals (try split at h)
+  all_goals (try split at h)
+  all_goals (try split at h)
+  all_goals
+    first
+      | (injection h with h1; cases h1
+         exact ⟨by assumption, by assumption, by assumption⟩)
+      | (exact absurd h (by simp))
+      | (exfalso
+         rcases elemAuxShapeOf_mem h with
+           ⟨_, _, _, hh⟩ | ⟨_, _, _, _, _, hh⟩ | ⟨_, _, _, _, _, hh⟩ |
+           ⟨_, _, _, hh⟩ | ⟨_, _, _, hh⟩ | ⟨_, _, _, hh⟩ | ⟨_, _, _, hh⟩
+         all_goals (cases hh))
+
+/-- The mixed all-different piece's compile inversion: a successful
+    compile is the extraction of the `.allDiff` constraint at the
+    positions `allDiffIndices` resolves over the substituted table. -/
+theorem compileConstraint_allDiff_inv {env : Store} {names : List String}
+    {elems : ArrayLiteral} {dc : DomConstraint}
+    (hcc : compileConstraint env names
+        { name := Ident.mk "fzn_all_different_int"
+        , args := [Expr.array elems]
+        , anns := [] } = .ok dc) :
+    ∃ is, allDiffIndices names elems = some is ∧ dc = .allDiff is := by
+  simp only [compileConstraint, extractConstraint] at hcc
+  cases hidx : allDiffIndices names elems with
+  | none => simp [hidx] at hcc
+  | some is =>
+      simp [hidx] at hcc
+      exact ⟨is, rfl, hcc.symm⟩
 
 end LeanFzn.Compiler

@@ -548,11 +548,13 @@ theorem t10_packsched_if_then_else_var_set_mismatch_rejected :
 /-! ## Decodability gate (`packSchedDecodes`)
 
 The T14 gate is a *decodability* gate: it accepts every argument shape
-that the interpreter's decoder can read, and rejects only malformed
-value kinds/arities.  The value-dependent and vacuous shape conditions of
-`diffn`, `geost_nonoverlap_k`, `disjunctive` and the `if_then_else_*`
-predicates stay in the interpreter, so a well-typed short parallel array
-is still decodable even when the constraint itself is false.
+that the interpreter's decoder can read, and rejects malformed
+value kinds/arities together with the GC2 positional length relations of
+the scheduling, cumulative and table predicates.  The value-dependent and
+vacuous shape conditions of `diffn`/`geost_nonoverlap_k` and the
+selected-index condition of `if_then_else_*` stay in the interpreter, so
+a well-typed short parallel array is still decodable even when the
+constraint itself is false.
 -/
 
 theorem t10_packsched_decodes_bin_packing_empty_bin :
@@ -592,7 +594,8 @@ theorem t10_packsched_decodes_diffn_longer_trailing :
       [vints [0], vints [0, 0], vints [2, 2], vints [2, 2]] = true := by decide
 
 /-- A short `y` is a well-typed shape: the interpreter may reject the
-    particular values, but the decoder accepts the call. -/
+    particular values, but the decoder accepts the call (the pair loop is
+    masked by variable values). -/
 theorem t10_packsched_decodes_diffn_short_y :
     LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_diffn"
       [vints [0, 5], vints [0], vints [2, 2], vints [2, 2]] = true := by decide
@@ -615,11 +618,11 @@ theorem t10_packsched_decodes_geost_short_w1 :
 
 theorem t10_packsched_decodes_disjunctive_longer_start :
     LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_disjunctive"
-      [vints [0, 5, 9], vints [2, 2]] = true := by decide
+      [vints [0, 5, 9], vints [2, 2]] = false := by decide
 
 theorem t10_packsched_decodes_disjunctive_short_start :
     LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_disjunctive"
-      [vints [0], vints [2, 2]] = true := by decide
+      [vints [0], vints [2, 2]] = false := by decide
 
 theorem t10_packsched_decodes_disjunctive_wrong_arity :
     LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_disjunctive"
@@ -627,7 +630,36 @@ theorem t10_packsched_decodes_disjunctive_wrong_arity :
 
 theorem t10_packsched_decodes_disjunctive_strict_short_start :
     LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_disjunctive_strict"
-      [vints [0, 5], vints [2, 2, 1]] = true := by decide
+      [vints [0, 5], vints [2, 2, 1]] = false := by decide
+
+-- Positive equal-length shapes still decode.
+theorem t10_packsched_decodes_diffn_equal_lengths_accepted :
+    LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_diffn"
+      [vints [0], vints [0], vints [2], vints [2]] = true := by decide
+
+theorem t10_packsched_decodes_disjunctive_equal_lengths_accepted :
+    LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_disjunctive"
+      [vints [0, 5], vints [2, 2]] = true := by decide
+
+theorem t10_packsched_decodes_cumulative_equal_lengths_accepted :
+    LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_cumulative"
+      [vints [0], vints [2], vints [1], vi 3] = true := by decide
+
+theorem t10_packsched_decodes_cumulative_short_resource_rejected :
+    LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_cumulative"
+      [vints [0, 5], vints [2, 2], vints [1], vi 3] = false := by decide
+
+theorem t10_packsched_decodes_table_well_formed_accepted :
+    LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_table_int"
+      [vints [1, 2], vints [1, 2, 3, 4]] = true := by decide
+
+theorem t10_packsched_decodes_table_ragged_rejected :
+    LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_table_int"
+      [vints [1, 2], vints [1, 2, 3]] = false := by decide
+
+theorem t10_packsched_decodes_table_empty_xs_rejected :
+    LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_table_int"
+      [vints [], vints []] = false := by decide
 
 theorem t10_packsched_decodes_if_then_else_int_longer_x :
     LeanFzn.Semantics.Globals.PackSched.packSchedDecodes "fzn_if_then_else_int"

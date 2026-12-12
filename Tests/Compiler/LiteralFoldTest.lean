@@ -15,8 +15,8 @@ Every scalar reification symmetric table entry is tested with both literal
 results; the folded constraint is checked by name and the accepted
 assignment set is compared with the mathematical relation.  The linear
 `true` results are checked the same way.  Linear `false` results stay
-unfolded and must be rejected by the compiler (honest unsupported), never
-silently dropped or rewritten.
+unfolded and are encoded by the certified constant-argument table; their
+accepted set is the negated relation.
 
 `set_card(R,x)` with a literal/range set `R` is folded to `int_eq(x, |R|)`:
 `{1,1}` has cardinality one while `{}` and reversed ranges have zero.  Each
@@ -80,16 +80,19 @@ def samePairs (a b : List (Int × Int)) : Bool :=
   a.length == b.length && allPairs.all (fun q => a.count q == b.count q)
 
 /-- The accepted assignment set of the compiled source model, as `(x,y)`
-    pairs.  `none` means the model did not compile or an accepted
-    assignment had an unexpected shape. -/
+    pairs.  Boolean shape auxiliaries (such as the equality bits of a
+    table-encoded constraint) are dropped; the two source integers are
+    kept in order.  `none` means the model did not compile, an accepted
+    assignment did not have exactly two integer components, or a
+    component had an unexpected kind. -/
 def acceptedPairs (m : Model) : Option (List (Int × Int)) :=
   match compileModelFull m with
   | .error _ => none
   | .ok p =>
       let as := (allAssigns p.domains).filter (accepts p)
       as.mapM fun a =>
-        match a with
-        | [.int x, .int y] => some (x, y)
+        match a.filterMap (fun v => match v with | .int i => some i | _ => none) with
+        | [x, y] => some (x, y)
         | _ => none
 
 /-- Is the accepted assignment set exactly `expected` (up to order)? -/
@@ -202,18 +205,16 @@ def linearReifTrue (st : St) (label c name : String)
   st ← reifUnsatTest st label c opp
   pure st
 
-/-- A linear `false` literal result is NOT rewritten; the compiler must
-    reject the model (honest unsupported), and the constraint must still be
-    present after the pass. -/
-def linearReifFalseUnsupported (st : St) (label c name : String) : IO St := do
-  let m := parseOrPanic (modelWith [c])
+/-- A linear `false` literal result is left unfolded and encoded by the
+    certified constant-argument table: the accepted assignment set is the
+    negated relation.  Boolean table auxiliaries are dropped by
+    `acceptedPairs`, so the comparison is still over the source
+    variables only. -/
+def linearReifFalseSupported (st : St) (label c name : String)
+    (pred : Int → Int → Bool) (opp : String) : IO St := do
   let mut st := st
-  st ← st.check s!"linear false {label}: left unfolded"
-    (foldedNames (modelWith [c]) == [name])
-  st ← st.check s!"linear false {label}: compiler rejects"
-    (match compileModelFull m with
-     | .error _ => true
-     | .ok _ => false)
+  st ← reifTest st label c name pred
+  st ← reifUnsatTest st label c opp
   pure st
 
 /-! ## L3 — constant-set cardinality -/
@@ -427,13 +428,17 @@ def run : IO UInt32 := do
     "int_lin_ne_reif([1, -1], [x, y], 0, true)" "int_lin_ne"
     (· ≠ ·) "int_lin_eq([1, -1], [x, y], 0)"
 
-  -- L2: linear literal `false` results stay unsupported, never dropped.
-  st ← linearReifFalseUnsupported st "int_lin_eq_reif"
+  -- L2: linear literal `false` results stay unfolded and are encoded by
+  -- the certified constant-argument table.
+  st ← linearReifFalseSupported st "int_lin_eq_reif false"
     "int_lin_eq_reif([1, -1], [x, y], 0, false)" "int_lin_eq_reif"
-  st ← linearReifFalseUnsupported st "int_lin_le_reif"
+    (· ≠ ·) "int_lin_eq([1, -1], [x, y], 0)"
+  st ← linearReifFalseSupported st "int_lin_le_reif false"
     "int_lin_le_reif([1, -1], [x, y], 0, false)" "int_lin_le_reif"
-  st ← linearReifFalseUnsupported st "int_lin_ne_reif"
+    (fun x y => decide (y < x)) "int_lin_le([1, -1], [x, y], 0)"
+  st ← linearReifFalseSupported st "int_lin_ne_reif false"
     "int_lin_ne_reif([1, -1], [x, y], 0, false)" "int_lin_ne_reif"
+    (· = ·) "int_lin_ne([1, -1], [x, y], 0)"
 
   -- L3: constant-set cardinality.  `{1,1}` has one distinct element, `{}`
   -- and the reversed interval `3..1` have cardinality zero, `1..3` has
@@ -586,9 +591,24 @@ def run : IO UInt32 := do
   -- model outside the certified fragment.
   st ← unsupportedInitTest st "identifier initializer"
     "var 0..2: y;\nvar 0..2: x = y;\nsolve satisfy;\n"
-  st ← unsupportedInitTest st "set initializer"
-    ("var set of 0..2: s = {0, 1};\nvar 0..2: x;\nvar 0..2: y;\n" ++
-     "solve satisfy;\n")
+
+  -- A set initializer is handled by fixed-variable propagation: the
+  -- declaration loses its initializer and gains the defining element row.
+  let setInitSrc :=
+    "var set of 0..2: s = {0, 1};\nvar 0..2: x;\nvar 0..2: y;\n" ++
+    "solve satisfy;\n"
+  let setInitModel := parseOrPanic setInitSrc
+  st ← st.check "L4 set initializer: declaration retained without initializer"
+    (((normalizeFull setInitModel).variables.filter (fun d =>
+      match d with
+      | .basic _ _ _ (some _) => true
+      | _ => false)).length == 0)
+  st ← st.check "L4 set initializer: defining row"
+    ((normalizeFull setInitModel).constraints.map (fun c => c.name.name) ==
+      ["array_var_set_element"])
+  st ← st.check "L4 set initializer: Core is SAT" (verdict setInitModel == "sat")
+  st ← st.check "L4 set initializer: witnesses check"
+    (← witnessesAccepted setInitModel)
 
   IO.println s!"LiteralFoldTest: {st.passed} passed, {st.failed} failed"
   if st.failed == 0 then

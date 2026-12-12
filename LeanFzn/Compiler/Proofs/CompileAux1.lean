@@ -43,22 +43,94 @@ theorem strpush_app (s t : String) (c : Char) :
   rw [hb]
   rfl
 
-/-- The successor aux name: pushing `$` onto the n-th aux name gives
-    the (n+1)-th (the dollar-run grows by one). -/
-theorem auxName_succ (taken : List String) (n : Nat) :
-    (auxName taken n).push '$' = auxName taken (n + 1) := by
-  unfold auxName
-  rw [show maxStrLength taken + 1 + (n + 1)
-      = (maxStrLength taken + 1 + n) + 1 from by omega]
-  rw [dollarRun]
-  rw [strpush_app]
+/-- Every character of a `$`-run is not the `#` delimiter. -/
+theorem dollarRun_toList_no_hash (n : Nat) :
+    ∀ c ∈ (dollarRun n).toList, c ≠ '#' := by
+  induction n with
+  | zero => intro c hc; simp [dollarRun] at hc
+  | succ k ih =>
+      intro c hc
+      rw [dollarRun, String.toList_push] at hc
+      rcases List.mem_append.mp hc with h | h
+      · exact ih c h
+      · have hc' : c = '$' := by simpa using h
+        subst hc'
+        decide
+
+/-- Every character of `_aux_` is not the `#` delimiter. -/
+theorem auxChars_no_hash : ∀ c ∈ "_aux_".toList, c ≠ '#' := by
+  intro c hc
+  have h' : c ∈ ['_', 'a', 'u', 'x', '_'] := by simpa using hc
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at h'
+  rcases h' with rfl | rfl | rfl | rfl | rfl <;> decide
+
+/-- Every character of the fixed aux-name prefix is not the delimiter. -/
+theorem auxPrefixChars_no_hash (bound : Nat) :
+    ∀ c ∈ ("_aux_".toList ++ (dollarRun (bound + 1)).toList), c ≠ '#' := by
+  intro c hc
+  rcases List.mem_append.mp hc with h | h
+  · exact auxChars_no_hash c h
+  · exact dollarRun_toList_no_hash (bound + 1) c h
+
+/-- The fixed aux-name prefix decomposes into `_aux_`, the `$`-run and
+    the `#` delimiter. -/
+theorem auxPrefix_toList (bound : Nat) :
+    (auxPrefix bound).toList
+      = ("_aux_".toList ++ (dollarRun (bound + 1)).toList) ++ ['#'] := by
+  unfold auxPrefix
+  rw [String.toList_append, String.toList_append]
+  rfl
+
+/-- Splitting a `#`-free prefix with its delimiter followed by the
+    counter succeeds exactly at the delimiter boundary. -/
+theorem splitAuxCounter_withHash (pre ds : List Char)
+    (h : ∀ c ∈ pre, c ≠ '#') :
+    splitAuxCounter ((pre ++ ['#']) ++ ds) = (pre ++ ['#'], ds) := by
+  induction pre with
+  | nil => rfl
+  | cons c cs ih =>
+      have hc : c ≠ '#' := h c (by simp)
+      have hcs : ∀ c ∈ cs, c ≠ '#' :=
+        fun c hc' => h c (by simp [hc'])
+      simp only [List.cons_append, splitAuxCounter, hc, ite_false]
+      rw [ih hcs]
+
+/-- Incrementing the decimal counter of an aux name gives the next aux
+    name (the counter is the digit suffix after the fixed prefix). -/
+theorem nextAuxName_auxNameB (bound n : Nat) :
+    nextAuxName (auxNameB bound n) = auxNameB bound (n + 1) := by
+  unfold nextAuxName auxNameB
+  rw [Nat.repr_eq_ofList_toDigits]
+  simp only [String.toList_append, String.toList_ofList]
+  rw [auxPrefix_toList]
+  rw [splitAuxCounter_withHash _ _ (auxPrefixChars_no_hash bound)]
+  apply String.toList_injective
+  simp [auxPrefix_toList, Nat.toList_repr]
 
 /-- The successor aux identifier's name is the successor aux name. -/
 theorem nextAuxIdent_name (taken : List String) (n : Nat) :
     (nextAuxIdent (Ident.mk (auxName taken n))).name
       = auxName taken (n + 1) := by
-  unfold nextAuxIdent
-  rw [auxName_succ]
+  show nextAuxName (auxName taken n) = auxName taken (n + 1)
+  unfold auxName
+  exact nextAuxName_auxNameB (maxStrLength taken) n
+
+/-- The successor aux identifier of the n-th aux name is the
+    `(n+1)`-th aux name. -/
+theorem nextAuxIdent_auxName (taken : List String) (n : Nat) :
+    nextAuxIdent (Ident.mk (auxName taken n))
+      = Ident.mk (auxName taken (n + 1)) :=
+  congrArg Ident.mk (nextAuxIdent_name taken n)
+
+/-- One step of the successor chain, read at the successor index. -/
+theorem auxChain_succ_getElem? (aux : Ident) (k j : Nat) :
+    (auxChain aux (k + 1))[j + 1]? = (auxChain (nextAuxIdent aux) k)[j]? := by
+  rfl
+
+/-- One step of the last-element chain. -/
+theorem auxChainLast_succ (aux : Ident) (k : Nat) :
+    auxChainLast aux (k + 1) = auxChainLast (nextAuxIdent aux) k := by
+  rfl
 
 /-- The successor chain from the n-th aux name: its j-th entry is the
     (n+j)-th aux name (PLAN C0 element values, k-literal
@@ -75,12 +147,8 @@ theorem auxChain_getElem? {taken : List String} :
       cases j with
       | zero => rfl
       | succ j2 =>
-          show (auxChain (nextAuxIdent (Ident.mk (auxName taken n))) k)[j2]?
-            = some (Ident.mk (auxName taken (n + (j2 + 1))))
-          have hnext : nextAuxIdent (Ident.mk (auxName taken n))
-              = Ident.mk (auxName taken (n + 1)) := by
-            unfold nextAuxIdent
-            rw [auxName_succ]
+          rw [auxChain_succ_getElem?]
+          have hnext := nextAuxIdent_auxName taken n
           rw [hnext]
           rw [ih (n := n + 1) (j := j2) (by omega)]
           rw [show n + 1 + j2 = n + (j2 + 1) from by omega]
@@ -103,12 +171,8 @@ theorem auxChainLast_eq {taken : List String} :
   induction k generalizing n with
   | zero => rfl
   | succ k ih =>
-      show auxChainLast (nextAuxIdent (Ident.mk (auxName taken n))) k
-        = Ident.mk (auxName taken (n + (k + 1)))
-      have hnext : nextAuxIdent (Ident.mk (auxName taken n))
-          = Ident.mk (auxName taken (n + 1)) := by
-        unfold nextAuxIdent
-        rw [auxName_succ]
+      rw [auxChainLast_succ]
+      have hnext := nextAuxIdent_auxName taken n
       rw [hnext, ih (n := n + 1)]
       rw [show n + 1 + k = n + (k + 1) from by omega]
 
@@ -144,6 +208,17 @@ theorem getElem!_append_right {α : Type} [Inhabited α] {l₁ l₂ : List α}
 theorem pinsK_varElemTabKs (x y : Ident) (tab : ArrayLiteral) :
     (AuxShape.varElemTabKs x y tab).pinsK
       = (tabLitVals tab).map Value.int := rfl
+
+/-- The mixed all-different array's `pinsK` values. -/
+theorem pinsK_allDiffLits (elems : ArrayLiteral) :
+    (AuxShape.allDiffLits elems).pinsK
+      = (tabLitVals elems).map Value.int := rfl
+
+/-- The mixed all-different array's `pinsK` length. -/
+theorem pinsK_length_allDiffLits (elems : ArrayLiteral) :
+    (AuxShape.allDiffLits elems).pinsK.length
+      = (tabLitVals elems).length := by
+  rw [pinsK_allDiffLits, List.length_map]
 
 /-- The k-literal value-literal shape's `pinsK` values. -/
 theorem pinsK_varElemTabValKs (x : Ident) (tab : ArrayLiteral) (k' : Int) :
@@ -325,6 +400,9 @@ theorem pinsK_valued {sh : AuxShape} {v : Value} (hv : v ∈ sh.pinsK) :
       · obtain ⟨b, _, hb⟩ := List.mem_map.mp hv
         exact Or.inr ⟨b, hb.symm⟩
       · exact Or.inr ⟨b', List.mem_singleton.mp hv⟩
+  | allDiffLits elems =>
+      obtain ⟨n, _, hn⟩ := List.mem_map.mp hv
+      exact Or.inl ⟨n, hn.symm⟩
   | _ => simp [AuxShape.pinsK] at hv
 
 /-- A `some` second pin forces an empty `pinsK` (the older shapes). -/
@@ -353,10 +431,15 @@ theorem dollarRun_length (n : Nat) : (dollarRun n).length = n := by
 
 /-- An aux name is strictly longer than every taken name. -/
 theorem auxName_length (taken : List String) (n : Nat) :
-    (auxName taken n).length = 5 + (maxStrLength taken + 1 + n) := by
-  show ("_aux_" ++ dollarRun (maxStrLength taken + 1 + n)).length = _
-  rw [String.length_append, dollarRun_length]
-  rfl
+    (auxName taken n).length
+      = 6 + (maxStrLength taken + 1) + (Nat.repr n).length := by
+  show ("_aux_" ++ dollarRun (maxStrLength taken + 1) ++ "#"
+    ++ Nat.repr n).length = _
+  rw [String.length_append, String.length_append, String.length_append,
+    dollarRun_length]
+  have h1 : "_aux_".length = 5 := by decide
+  have h2 : "#".length = 1 := by decide
+  omega
 
 /-- An aux name is not among the taken names (it is strictly longer
     than every one of them). -/
@@ -365,17 +448,23 @@ theorem auxName_not_mem {taken : List String} {n : Nat} :
   intro hmem
   have hge : (auxName taken n).length ≤ maxStrLength taken :=
     maxStrLength_ge taken _ hmem
+  have hpos := Nat.length_repr_pos (n := n)
   rw [auxName_length] at hge
   omega
 
-/-- Distinct counters give distinct aux names (their lengths
+/-- Distinct counters give distinct aux names (their decimal counters
     differ). -/
 theorem auxName_inj {taken : List String} {n n' : Nat}
     (h : auxName taken n = auxName taken n') : n = n' := by
-  have h1 : (auxName taken n).length = (auxName taken n').length :=
-    congrArg String.length h
-  rw [auxName_length, auxName_length] at h1
-  omega
+  let p := auxPrefix (maxStrLength taken)
+  have hp : auxName taken n = p ++ Nat.repr n := rfl
+  have hp' : auxName taken n' = p ++ Nat.repr n' := rfl
+  rw [hp, hp'] at h
+  have hlist := congrArg String.toList h
+  simp only [String.toList_append] at hlist
+  have hrep : Nat.repr n = Nat.repr n' :=
+    String.toList_injective (List.append_cancel_left hlist)
+  exact Nat.repr_injective hrep
 
 /-! ### nameIndex append lemmas -/
 
@@ -499,7 +588,7 @@ theorem expandPlan_aux_spec {taken : List String} :
           simp only [] at h
           cases hrec : expandPlan taken
               (auxs ++ [(auxName taken auxs.length, [v]),
-                 ((auxName taken auxs.length).push '$', [v2])]) rest with
+                 (auxName taken (auxs.length + 1), [v2])]) rest with
           | mk auxs2 cs2 =>
               rw [hrec] at h
               simp only at h
@@ -509,18 +598,18 @@ theorem expandPlan_aux_spec {taken : List String} :
               -- the extended accumulator satisfies the name invariant
               have hnew : ∀ i p,
                   (auxs ++ [(auxName taken auxs.length, [v]),
-                     ((auxName taken auxs.length).push '$', [v2])])[i]? = some p →
+                     (auxName taken (auxs.length + 1), [v2])])[i]? = some p →
                   p.1 = auxName taken i := by
                 intro i p hip
                 by_cases hilt : i < auxs.length
                 · rw [List.getElem?_append_left hilt] at hip
                   exact hinvaux i p hip
                 · have hlen : (auxs ++ [(auxName taken auxs.length, [v]),
-                     ((auxName taken auxs.length).push '$', [v2])]).length
+                     (auxName taken (auxs.length + 1), [v2])]).length
                       = auxs.length + 2 := by
                     rw [List.length_append, List.length_cons, List.length_singleton]
                   have hilt2 : i < (auxs ++ [(auxName taken auxs.length, [v]),
-                     ((auxName taken auxs.length).push '$', [v2])]).length := by
+                     (auxName taken (auxs.length + 1), [v2])]).length := by
                     rw [hlen]
                     have := (List.getElem?_eq_some_iff.mp hip).1
                     omega
@@ -543,10 +632,9 @@ theorem expandPlan_aux_spec {taken : List String} :
                     simp only [List.getElem?_cons_succ, List.getElem?_singleton] at hip
                     -- the second slot's name IS the successor aux name
                     simp only [if_pos, if_true] at hip
-                    rw [auxName_succ] at hip
                     exact (Option.some.inj hip).symm ▸ rfl
               have hnewsingle : ∀ p ∈ auxs ++ [(auxName taken auxs.length, [v]),
-                 ((auxName taken auxs.length).push '$', [v2])],
+                 (auxName taken (auxs.length + 1), [v2])],
                   ∃ w, p.2 = [w] := by
                 intro p hp
                 rcases List.mem_append.mp hp with hp' | hp'
@@ -554,12 +642,12 @@ theorem expandPlan_aux_spec {taken : List String} :
                 · rcases List.mem_cons.mp hp' with hp' | hp'
                   · obtain ⟨rfl⟩ : p = (auxName taken auxs.length, [v]) := hp'
                     exact ⟨v, rfl⟩
-                  · obtain ⟨rfl⟩ : p = ((auxName taken auxs.length).push '$', [v2]) :=
+                  · obtain ⟨rfl⟩ : p = (auxName taken (auxs.length + 1), [v2]) :=
                     List.mem_singleton.mp hp'
                     exact ⟨v2, rfl⟩
               rw [← h1]
               exact ih (auxs ++ [(auxName taken auxs.length, [v]),
-                 ((auxName taken auxs.length).push '$', [v2])]) auxs2 cs2
+                 (auxName taken (auxs.length + 1), [v2])]) auxs2 cs2
                 hrec hnew hnewsingle
         · -- ONE aux slot
           rename_i v hpin hpin2
@@ -679,7 +767,7 @@ theorem expandPlan_aux_grows {taken : List String} :
           simp only [] at h
           cases hrec : expandPlan taken
               (auxs ++ [(auxName taken auxs.length, [v]),
-                 ((auxName taken auxs.length).push '$', [v2])]) rest with
+                 (auxName taken (auxs.length + 1), [v2])]) rest with
           | mk auxs2 cs2 =>
               rw [hrec] at h
               simp only at h
@@ -689,15 +777,15 @@ theorem expandPlan_aux_grows {taken : List String} :
               subst h1 h2
               obtain ⟨hge, hagree⟩ :=
                 ih (auxs ++ [(auxName taken auxs.length, [v]),
-                   ((auxName taken auxs.length).push '$', [v2])]) auxs2 cs2 hrec
+                   (auxName taken (auxs.length + 1), [v2])]) auxs2 cs2 hrec
               have hlen : (auxs ++ [(auxName taken auxs.length, [v]),
-                 ((auxName taken auxs.length).push '$', [v2])]).length
+                 (auxName taken (auxs.length + 1), [v2])]).length
                   = auxs.length + 2 := by
                 rw [List.length_append, List.length_cons, List.length_singleton]
               refine ⟨Nat.le_trans (by rw [hlen]; omega) hge, ?_⟩
               intro i hilt
               have hilt2 : i < (auxs ++ [(auxName taken auxs.length, [v]),
-                 ((auxName taken auxs.length).push '$', [v2])]).length := by
+                 (auxName taken (auxs.length + 1), [v2])]).length := by
                 rw [hlen]; omega
               have hread := hagree i hilt2
               rw [List.getElem?_append_left hilt] at hread
@@ -805,7 +893,7 @@ theorem expandPlan_pieces_mem {taken : List String} :
             simp only [] at h
             cases hrec : expandPlan taken
                 (auxs ++ [(auxName taken auxs.length, [v]),
-                   ((auxName taken auxs.length).push '$', [v2])]) rest with
+                   (auxName taken (auxs.length + 1), [v2])]) rest with
             | mk auxs2 cs2 =>
                 rw [hrec] at h
                 simp only at h
@@ -816,42 +904,42 @@ theorem expandPlan_pieces_mem {taken : List String} :
                 obtain ⟨hge2, hagree2⟩ :=
                   expandPlan_aux_grows rest
                     (auxs ++ [(auxName taken auxs.length, [v]),
-                       ((auxName taken auxs.length).push '$', [v2])]) auxs2 cs2 hrec
+                       (auxName taken (auxs.length + 1), [v2])]) auxs2 cs2 hrec
                 have hlen : (auxs ++ [(auxName taken auxs.length, [v]),
-                   ((auxName taken auxs.length).push '$', [v2])]).length
+                   (auxName taken (auxs.length + 1), [v2])]).length
                     = auxs.length + 2 := by
                   rw [List.length_append, List.length_cons, List.length_singleton]
                 have hpos1 : auxs.length
                     < (auxs ++ [(auxName taken auxs.length, [v]),
-                   ((auxName taken auxs.length).push '$', [v2])]).length := by
+                   (auxName taken (auxs.length + 1), [v2])]).length := by
                   rw [hlen]; omega
                 have hpos2 : auxs.length + 1
                     < (auxs ++ [(auxName taken auxs.length, [v]),
-                   ((auxName taken auxs.length).push '$', [v2])]).length := by
+                   (auxName taken (auxs.length + 1), [v2])]).length := by
                   rw [hlen]; omega
                 have haccget1 : (auxs ++ [(auxName taken auxs.length, [v]),
-                   ((auxName taken auxs.length).push '$', [v2])])[auxs.length]?
+                   (auxName taken (auxs.length + 1), [v2])])[auxs.length]?
                     = some (auxName taken auxs.length, [v]) := by
                   have hstep : (auxs ++ [(auxName taken auxs.length, [v]),
-                   ((auxName taken auxs.length).push '$', [v2])])[auxs.length]?
+                   (auxName taken (auxs.length + 1), [v2])])[auxs.length]?
                       = [(auxName taken auxs.length, [v]),
-                        ((auxName taken auxs.length).push '$', [v2])][auxs.length - auxs.length]? :=
+                        (auxName taken (auxs.length + 1), [v2])][auxs.length - auxs.length]? :=
                     List.getElem?_append_right (l₁ := auxs)
                       (l₂ := [(auxName taken auxs.length, [v]),
-                        ((auxName taken auxs.length).push '$', [v2])]) (Nat.le_refl _)
+                        (auxName taken (auxs.length + 1), [v2])]) (Nat.le_refl _)
                   rw [hstep]
                   rw [show auxs.length - auxs.length = 0 from by omega]
                   simp
                 have haccget2 : (auxs ++ [(auxName taken auxs.length, [v]),
-                   ((auxName taken auxs.length).push '$', [v2])])[auxs.length + 1]?
-                    = some ((auxName taken auxs.length).push '$', [v2]) := by
+                   (auxName taken (auxs.length + 1), [v2])])[auxs.length + 1]?
+                    = some (auxName taken (auxs.length + 1), [v2]) := by
                   have hstep : (auxs ++ [(auxName taken auxs.length, [v]),
-                   ((auxName taken auxs.length).push '$', [v2])])[auxs.length + 1]?
+                   (auxName taken (auxs.length + 1), [v2])])[auxs.length + 1]?
                       = [(auxName taken auxs.length, [v]),
-                        ((auxName taken auxs.length).push '$', [v2])][auxs.length + 1 - auxs.length]? :=
+                        (auxName taken (auxs.length + 1), [v2])][auxs.length + 1 - auxs.length]? :=
                     List.getElem?_append_right (l₁ := auxs)
                       (l₂ := [(auxName taken auxs.length, [v]),
-                        ((auxName taken auxs.length).push '$', [v2])]) (by omega)
+                        (auxName taken (auxs.length + 1), [v2])]) (by omega)
                   rw [hstep]
                   rw [show auxs.length + 1 - auxs.length = 1 from by omega]
                   simp
@@ -861,7 +949,7 @@ theorem expandPlan_pieces_mem {taken : List String} :
                   rw [haccget1] at hpres
                   exact hpres
                 have hslotget2 : auxs2[auxs.length + 1]?
-                    = some ((auxName taken auxs.length).push '$', [v2]) := by
+                    = some (auxName taken (auxs.length + 1), [v2]) := by
                   have hpres := hagree2 (auxs.length + 1) hpos2
                   rw [haccget2] at hpres
                   exact hpres
@@ -870,7 +958,6 @@ theorem expandPlan_pieces_mem {taken : List String} :
                     Or.inr ⟨v, hpin, hslotget1⟩, ?_, ?_⟩⟩
                 · -- the second pin: the successor slot's name IS the
                   -- successor aux name
-                  rw [auxName_succ] at hslotget2
                   exact Or.inr ⟨v2, hpin2, hslotget2⟩
                 · -- pinsK = [] (a `some` pin is an older shape)
                   rw [pinsK_nil_of_pin_some hpin]
@@ -1013,7 +1100,7 @@ theorem expandPlan_pieces_mem {taken : List String} :
             simp only [] at h
             cases hrec : expandPlan taken
                 (auxs ++ [(auxName taken auxs.length, [v]),
-                   ((auxName taken auxs.length).push '$', [v2])]) rest with
+                   (auxName taken (auxs.length + 1), [v2])]) rest with
             | mk auxs2 cs2 =>
                 rw [hrec] at h
                 simp only at h
@@ -1023,7 +1110,7 @@ theorem expandPlan_pieces_mem {taken : List String} :
                 subst h1 h2
                 obtain ⟨i, hall⟩ :=
                   ih (auxs ++ [(auxName taken auxs.length, [v]),
-                     ((auxName taken auxs.length).push '$', [v2])]) auxs2 cs2 hrec
+                     (auxName taken (auxs.length + 1), [v2])]) auxs2 cs2 hrec
                     c0 htl sh hshape
                 refine ⟨i, fun c' hc'mem => ⟨List.mem_append.mpr (Or.inr (hall c' hc'mem).1),
                   (hall c' hc'mem).2.1, (hall c' hc'mem).2.2.1, (hall c' hc'mem).2.2.2⟩⟩
@@ -1194,6 +1281,9 @@ theorem auxShape_pin_valued (sh : AuxShape) (v : Value)
   | varBoolTabValLit x tab b' =>
       rw [AuxShape.pin] at h
       cases h
+  | allDiffLits elems =>
+      rw [AuxShape.pin] at h
+      cases h
 
 /-- The second pin values are ints. -/
 theorem auxShape_pin2_valued (sh : AuxShape) (v : Value)
@@ -1246,6 +1336,7 @@ theorem auxShape_pin2_valued (sh : AuxShape) (v : Value)
   | varElemTabValKs x tab k' => simp [AuxShape.pin2] at h
   | varBoolTabLits x y tab => simp [AuxShape.pin2] at h
   | varBoolTabValLit x tab b' => simp [AuxShape.pin2] at h
+  | allDiffLits elems => simp [AuxShape.pin2] at h
 
 /-- The emitted aux slots' singleton values are ints or bools. -/
 theorem expandPlan_aux_pinval {taken : List String} :
@@ -1284,7 +1375,7 @@ theorem expandPlan_aux_pinval {taken : List String} :
           have hvpin2 : (∃ k, v2 = Value.int k) ∨ (∃ b, v2 = Value.bool b) :=
             auxShape_pin2_valued sh v2 hpin2
           have hnew : ∀ p ∈ auxs ++ [(auxName taken auxs.length, [v]),
-                 ((auxName taken auxs.length).push '$', [v2])],
+                 (auxName taken (auxs.length + 1), [v2])],
               ∀ v3, p.2 = [v3] →
               (∃ k, v3 = Value.int k) ∨ (∃ b, v3 = Value.bool b) := by
             intro p hp2 v3 hv3
@@ -1296,7 +1387,7 @@ theorem expandPlan_aux_pinval {taken : List String} :
                 have hvv : v = v3 := by
                   injection hvs
                 exact hvv ▸ hvpin
-              · obtain ⟨rfl⟩ : p = ((auxName taken auxs.length).push '$', [v2]) :=
+              · obtain ⟨rfl⟩ : p = (auxName taken (auxs.length + 1), [v2]) :=
                   List.mem_singleton.mp hlast
                 have hvs : [v2] = [v3] := hv3
                 have hvv : v2 = v3 := by
@@ -1304,7 +1395,7 @@ theorem expandPlan_aux_pinval {taken : List String} :
                 exact hvv ▸ hvpin2
           cases hrec : expandPlan taken
               (auxs ++ [(auxName taken auxs.length, [v]),
-                 ((auxName taken auxs.length).push '$', [v2])]) rest with
+                 (auxName taken (auxs.length + 1), [v2])]) rest with
           | mk auxs2 cs2 =>
               simp only [hrec] at h
               obtain ⟨h1, _⟩ : auxs2 = auxs' ∧ _ = cs' :=
@@ -1436,7 +1527,7 @@ theorem expandPlan_origin {taken : List String} :
           simp only [] at h
           cases hrec : expandPlan taken
               (auxs ++ [(auxName taken auxs.length, [v]),
-                 ((auxName taken auxs.length).push '$', [v2])]) rest with
+                 (auxName taken (auxs.length + 1), [v2])]) rest with
           | mk auxs2 cs2 =>
               rw [hrec] at h
               simp only at h
@@ -1446,36 +1537,36 @@ theorem expandPlan_origin {taken : List String} :
               subst h1 h2
               -- the two appended slots' positioned reads (of auxs')
               have hlen : (auxs ++ [(auxName taken auxs.length, [v]),
-                 ((auxName taken auxs.length).push '$', [v2])]).length
+                 (auxName taken (auxs.length + 1), [v2])]).length
                   = auxs.length + 2 := by
                 rw [List.length_append, List.length_cons, List.length_singleton]
               obtain ⟨hge2, hagree2⟩ :=
                 expandPlan_aux_grows rest
                   (auxs ++ [(auxName taken auxs.length, [v]),
-                     ((auxName taken auxs.length).push '$', [v2])]) auxs2 cs2 hrec
+                     (auxName taken (auxs.length + 1), [v2])]) auxs2 cs2 hrec
               have haccget1 : (auxs ++ [(auxName taken auxs.length, [v]),
-                 ((auxName taken auxs.length).push '$', [v2])])[auxs.length]?
+                 (auxName taken (auxs.length + 1), [v2])])[auxs.length]?
                   = some (auxName taken auxs.length, [v]) := by
                 have hstep : (auxs ++ [(auxName taken auxs.length, [v]),
-                   ((auxName taken auxs.length).push '$', [v2])])[auxs.length]?
+                   (auxName taken (auxs.length + 1), [v2])])[auxs.length]?
                     = [(auxName taken auxs.length, [v]),
-                       ((auxName taken auxs.length).push '$', [v2])][auxs.length - auxs.length]? :=
+                       (auxName taken (auxs.length + 1), [v2])][auxs.length - auxs.length]? :=
                   List.getElem?_append_right (l₁ := auxs)
                     (l₂ := [(auxName taken auxs.length, [v]),
-                       ((auxName taken auxs.length).push '$', [v2])]) (Nat.le_refl _)
+                       (auxName taken (auxs.length + 1), [v2])]) (Nat.le_refl _)
                 rw [hstep]
                 rw [show auxs.length - auxs.length = 0 from by omega]
                 simp
               have haccget2 : (auxs ++ [(auxName taken auxs.length, [v]),
-                 ((auxName taken auxs.length).push '$', [v2])])[auxs.length + 1]?
-                  = some ((auxName taken auxs.length).push '$', [v2]) := by
+                 (auxName taken (auxs.length + 1), [v2])])[auxs.length + 1]?
+                  = some (auxName taken (auxs.length + 1), [v2]) := by
                 have hstep : (auxs ++ [(auxName taken auxs.length, [v]),
-                   ((auxName taken auxs.length).push '$', [v2])])[auxs.length + 1]?
+                   (auxName taken (auxs.length + 1), [v2])])[auxs.length + 1]?
                     = [(auxName taken auxs.length, [v]),
-                       ((auxName taken auxs.length).push '$', [v2])][auxs.length + 1 - auxs.length]? :=
+                       (auxName taken (auxs.length + 1), [v2])][auxs.length + 1 - auxs.length]? :=
                   List.getElem?_append_right (l₁ := auxs)
                     (l₂ := [(auxName taken auxs.length, [v]),
-                       ((auxName taken auxs.length).push '$', [v2])]) (by omega)
+                       (auxName taken (auxs.length + 1), [v2])]) (by omega)
                 rw [hstep]
                 rw [show auxs.length + 1 - auxs.length = 1 from by omega]
                 simp
@@ -1485,7 +1576,7 @@ theorem expandPlan_origin {taken : List String} :
                 rw [haccget1] at hpres
                 exact hpres
               have hslot2 : auxs2[auxs.length + 1]?
-                  = some ((auxName taken auxs.length).push '$', [v2]) := by
+                  = some (auxName taken (auxs.length + 1), [v2]) := by
                 have hpres := hagree2 (auxs.length + 1) (by rw [hlen]; omega)
                 rw [haccget2] at hpres
                 exact hpres
@@ -1496,7 +1587,7 @@ theorem expandPlan_origin {taken : List String} :
                 · -- the second slot's name IS the successor aux name
                   show sh.pin2 = none ∨ ∃ v2, sh.pin2 = some v2 ∧
                       auxs2[auxs.length + 1]? =
-                        some ((auxName taken auxs.length).push '$', [v2])
+                        some (auxName taken (auxs.length + 1), [v2])
                   exact Or.inr ⟨v2, hpin2, hslot2⟩
                 · -- pinsK = [] (a `some` pin is an older shape)
                   rw [pinsK_nil_of_pin_some hpin]
@@ -1504,7 +1595,7 @@ theorem expandPlan_origin {taken : List String} :
               · -- from the tail: positions are at or beyond the two
                 -- newly consumed slots
                 rcases ih (auxs ++ [(auxName taken auxs.length, [v]),
-                   ((auxName taken auxs.length).push '$', [v2])]) auxs2 cs2
+                   (auxName taken (auxs.length + 1), [v2])]) auxs2 cs2
                     hrec c' htl with horig |
                     ⟨c2, hc2mem, sh2, hshape3, i, hge, hmem, hslot⟩
                 · exact Or.inl (List.mem_cons_of_mem _ horig)

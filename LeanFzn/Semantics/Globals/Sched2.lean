@@ -286,40 +286,54 @@ private def rectDim (rectSize : List Int) (k : Int) (r : Int) (j : Nat) :
 private def axisList (f : Nat → Int) (k : Int) : List Int :=
   (List.range k.toNat).map f
 
-/-- Structural admissibility of the flat `geost` ABI (SC-03), derived
-    from the upstream index sets:
+/-- Static admissibility of the flat `geost` ABI (GC2): everything in
+    `geostGates` that does not read the variable `kind` values.
 
     * `k ≥ 0` (`DIMS = 1..k`);
     * `length(xs) ≥ length(kind) * k`: every object row `xs[o,j]`
       (`o ∈ index_set(kind)`, `j ∈ 1..k`) exists; extra trailing
       entries are never read and are accepted;
-    * `kind[o] ∈ 1..length(shape)` for every object (`shape[s]` with
-      `s ∈ dom(kind[o])` must exist);
     * every rectangle id `r` occurring in any `shape[s]`
       (`1 ≤ s ≤ length(shape)`) satisfies `r ≥ 1` and `r*k` does not
-      exceed `length(rect_size)`/`length(rect_offset)`: the row `r` of
-      each matrix must have all `k` entries.
+      exceed `length(rect_size)`/`length(rect_offset)`.
 
-    The last condition is deliberately stronger than upstream, which
-    only reads `shape[kind[o]]` for the fixed kinds: a malformed
-    rectangle id in an unused shape set is rejected (a documented
-    over-rejection, so the geost rows are `restricted`). -/
-def geostGates (k : Int) (rectSize rectOffset : List Int)
+    The last condition is deliberately stronger than upstream, which only
+    reads `shape[kind[o]]` for the fixed kinds: a malformed rectangle id
+    in an unused shape set is rejected (a documented over-rejection, so
+    the geost rows are `restricted`).
+
+    The variable `kind[o] ∈ 1..length(shape)` range is *not* here: it is
+    a value condition on a variable argument, so it stays in the
+    interpreter (`geostGates`) as GC3. -/
+def geostStaticGates (k : Int) (rectSize rectOffset : List Int)
     (shape : List IntSetValue) (xs : List Int) (kind : List Int) : Bool :=
   decide (0 ≤ k) &&
     decide (kind.length * k.toNat ≤ xs.length) &&
-    (List.range kind.length).all (fun o =>
-      decide (1 ≤ kind.getD o 0 ∧ kind.getD o 0 ≤ (shape.length : Int))) &&
     (List.range shape.length).all (fun s =>
       (rectsOf shape (Int.ofNat s + 1)).all (fun r =>
         decide (1 ≤ r ∧ r.toNat * k.toNat ≤ rectSize.length ∧
           r.toNat * k.toNat ≤ rectOffset.length)))
 
-/-- Bounding-box admissibility of the flat `geost_bb` ABI:
-    `lower_bound[j]`/`upper_bound[j]` are read for `j ∈ 1..k`, so both
-    arrays need at least `k` entries.  Extra entries are unread. -/
-def geostBbGates (k : Int) (lower upper : List Int) : Bool :=
+/-- Structural admissibility of the flat `geost` ABI (SC-03), derived
+    from the upstream index sets: the static part `geostStaticGates` plus
+    the variable `kind` range.  See `geostStaticGates` for the split
+    between the GC2 gate and the interpreter's GC3 condition. -/
+def geostGates (k : Int) (rectSize rectOffset : List Int)
+    (shape : List IntSetValue) (xs : List Int) (kind : List Int) : Bool :=
+  geostStaticGates k rectSize rectOffset shape xs kind &&
+    (List.range kind.length).all (fun o =>
+      decide (1 ≤ kind.getD o 0 ∧ kind.getD o 0 ≤ (shape.length : Int)))
+
+/-- Static part of the bounding-box admissibility of the flat `geost_bb`
+    ABI: `lower_bound[j]`/`upper_bound[j]` are read for `j ∈ 1..k`, so
+    both arrays need at least `k` entries.  Extra entries are unread. -/
+def geostBbStaticGates (k : Int) (lower upper : List Int) : Bool :=
   decide (0 ≤ k ∧ k.toNat ≤ lower.length ∧ k.toNat ≤ upper.length)
+
+/-- Bounding-box admissibility of the flat `geost_bb` ABI; identical to
+    the static gate here because the bounds are lengths only. -/
+def geostBbGates (k : Int) (lower upper : List Int) : Bool :=
+  geostBbStaticGates k lower upper
 
 /-- The pairwise non-overlap core: for every ordered pair of objects
     `o1 < o2` and every rectangle pair of their (in-range) kinds.
@@ -1959,56 +1973,225 @@ private theorem writesSeqArgShapeB_agree {vs ws : List Value}
   simp only [writesSeqArgShapeB, argLen_sameShape h 0,
     argLen_sameShape h 3]
 
+/-- Static `geost` shape gate read directly on the raw arguments.  It
+    inspects the `par` scalar `k` (position 0) and `par` shape matrix
+    (position 3), plus array lengths; the variable `kind` values are not
+    read. -/
+private def geostStaticGateArgsB (args : List Value) : Bool :=
+  match (args[0]? : Option Value), (args[3]? : Option Value) with
+  | some (.int k), some (.array shArr) =>
+      match valueSets shArr with
+      | some sh =>
+          decide (0 ≤ k) &&
+          decide (argLen args 5 * k.toNat ≤ argLen args 4) &&
+          (List.range sh.length).all (fun s =>
+            (rectsOf sh (Int.ofNat s + 1)).all (fun r =>
+              decide (1 ≤ r ∧ r.toNat * k.toNat ≤ argLen args 1 ∧
+                r.toNat * k.toNat ≤ argLen args 2)))
+      | none => false
+  | _, _ => false
+
+/-- Static `geost_bb` bound-length gate read on the raw arguments. -/
+private def geostBbStaticGateArgsB (args : List Value) : Bool :=
+  match (args[0]? : Option Value) with
+  | some (.int k) =>
+      decide (0 ≤ k ∧ k.toNat ≤ argLen args 6 ∧
+        k.toNat ≤ argLen args 7)
+  | _ => false
+
+private theorem geostStaticGateArgsB_agree {params : List PredParamType}
+    {vs ws : List Value} (h : ArgsAgree params vs ws)
+    (hpar : (params.take 4).all (fun pt => pt.isPar) = true) :
+    geostStaticGateArgsB vs = geostStaticGateArgsB ws := by
+  have hshape : Value.SameShapeList vs ws := ArgsAgree.sameShape h
+  have htake : vs.take 4 = ws.take 4 :=
+    ArgsAgree.take_eq_of_take_par h (List.all_eq_true.mp hpar)
+  have h0 : vs[0]? = ws[0]? := by
+    have := congrArg (fun l => l[0]?) htake
+    simpa [List.getElem?_take] using this
+  have h3 : vs[3]? = ws[3]? := by
+    have := congrArg (fun l => l[3]?) htake
+    simpa [List.getElem?_take] using this
+  simp only [geostStaticGateArgsB, h0, h3,
+    argLen_sameShape hshape 1, argLen_sameShape hshape 2,
+    argLen_sameShape hshape 4, argLen_sameShape hshape 5]
+
+private theorem geostBbStaticGateArgsB_agree {params : List PredParamType}
+    {vs ws : List Value} (h : ArgsAgree params vs ws)
+    (hpar : (params.take 4).all (fun pt => pt.isPar) = true) :
+    geostBbStaticGateArgsB vs = geostBbStaticGateArgsB ws := by
+  have hshape : Value.SameShapeList vs ws := ArgsAgree.sameShape h
+  have htake : vs.take 4 = ws.take 4 :=
+    ArgsAgree.take_eq_of_take_par h (List.all_eq_true.mp hpar)
+  have h0 : vs[0]? = ws[0]? := by
+    have := congrArg (fun l => l[0]?) htake
+    simpa [List.getElem?_take] using this
+  simp only [geostBbStaticGateArgsB, h0,
+    argLen_sameShape hshape 6, argLen_sameShape hshape 7]
+
+/-- Column widths of a nested matrix argument; `none` on a non-matrix
+    entry.  The empty outer matrix has widths `[]`; the decoder separately
+    rejects an empty outer matrix. -/
+private def matrixWidths : List Value → Option (List Nat)
+  | [] => some []
+  | .array col :: rest =>
+      match matrixWidths rest with
+      | some ws => some (col.length :: ws)
+      | none => none
+  | _ :: _ => none
+
+private theorem matrixWidths_sameShape :
+    ∀ {vs ws : List Value}, Value.SameShapeList vs ws →
+      matrixWidths vs = matrixWidths ws
+  | [], [], _ => rfl
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+  | _ :: _, _ :: _, h => by
+      cases h with
+      | cons hxy htail =>
+        cases hxy with
+        | array hcol =>
+          simp only [matrixWidths]
+          rw [ListSameShape.length_eq hcol, matrixWidths_sameShape htail]
+        | bool => simp [matrixWidths]
+        | int => simp [matrixWidths]
+        | setOfInt => simp [matrixWidths]
+
+/-- The `diffn_k` matrix gate: same number of boxes, rectangular matrices,
+    and matching row widths. -/
+private def diffnKGateArgsB (args : List Value) : Bool :=
+  match args with
+  | [.array a1, .array a2] =>
+      match matrixWidths a1, matrixWidths a2 with
+      | some w1, some w2 =>
+          decide (w1 = w2) &&
+            w1.all (fun w => decide (w = w1.headD 0))
+      | _, _ => false
+  | _ => false
+
+private theorem diffnKGateArgsB_agree {params : List PredParamType}
+    {vs ws : List Value} (h : ArgsAgree params vs ws) :
+    diffnKGateArgsB vs = diffnKGateArgsB ws := by
+  have hshape : Value.SameShapeList vs ws := ArgsAgree.sameShape h
+  rcases vs with _ | ⟨v0, vs1⟩
+  · rcases ws with _ | ⟨w0, ws1⟩
+    · rfl
+    · cases hshape
+  · rcases ws with _ | ⟨w0, ws1⟩
+    · cases hshape
+    · cases hshape with
+      | cons hv0 htail =>
+        rcases vs1 with _ | ⟨v1, vs2⟩
+        · -- one argument on each side: the gate is false
+          cases htail
+          simp [diffnKGateArgsB]
+        · cases htail with
+          | cons hv1 htail2 =>
+            rcases vs2 with _ | ⟨v2, vs3⟩
+            · -- exactly two arguments: the gate inspects both matrices
+              cases htail2
+              cases hv0 with
+              | array ha1 =>
+                cases hv1 with
+                | array ha2 =>
+                  simp only [diffnKGateArgsB,
+                    matrixWidths_sameShape ha1,
+                    matrixWidths_sameShape ha2]
+                | bool => simp [diffnKGateArgsB]
+                | int => simp [diffnKGateArgsB]
+                | setOfInt => simp [diffnKGateArgsB]
+              | bool => simp [diffnKGateArgsB]
+              | int => simp [diffnKGateArgsB]
+              | setOfInt => simp [diffnKGateArgsB]
+            · -- at least three arguments: the exact-two-argument gate is false
+              cases htail2
+              simp [diffnKGateArgsB]
+
+/-- The `geost` GC2 gates read the `par` scalar `k` and the `par` shape
+    matrix, so the first four signature positions must be `par`; neutral
+    outside the geost names. -/
+def sched2GateParB (n : String) (params : List PredParamType) : Bool :=
+  match n with
+  | "fzn_geost" | "fzn_geost_bb" | "fzn_geost_smallest_bb" =>
+      (params.take 4).all (fun pt => pt.isPar)
+  | _ => true
+
 /-- Boolean decodability gate of the extended scheduling, geometric, write
     and partiality families: the `isSome` of the very decoders
     `sched2Interp` uses, conjoined with the remaining unconditional length
-    conjuncts (`cumulativesShape`, `writesSeqShape`), and `true` outside
+    and shape conjuncts (`cumulativesShape`, `writesSeqShape`, the static
+    `geost` gates, and the `diffn_k` matrix shape), and `true` outside
     the family.
 
     The masked-read families (`diffnNonoverlapK`, `ifThenElsePartiality`)
     need only decodability: a missing parallel entry is allowed whenever
     no evaluation point reads it.
 
-    The value-range conjuncts of those gates (machine/`bound` indices) are
-    value conditions on variable arguments, so they cannot appear here:
-    `sched2Decodes_agree` must hold for `ArgsAgree`, which fixes only
-    constructor tags and array lengths.  A call violating them is still
-    rejected by the interpretation (`cumulativesProp` is `False`). -/
+    The value-range conjuncts of those gates (machine/`bound` indices and
+    the variable `kind` range of `geost`) are value conditions on variable
+    arguments, so they cannot appear here: `sched2Decodes_agree` must hold
+    for `ArgsAgree`, which fixes only constructor tags and array lengths.
+    A call violating them is still rejected by the interpretation
+    (`cumulativesProp`/`geostProp` is `False`). -/
 def sched2Decodes (n : String) (args : List Value) : Bool :=
   match n with
   | "fzn_cumulatives" =>
       (cumulativesArgs args).isSome && cumulativesArgShapeB args
   | "fzn_cumulatives_decomp" =>
       (fiveIntArraysAndBool args).isSome && cumulativesArgShapeB args
-  | "fzn_geost" => (geostArgs args).isSome
-  | "fzn_geost_bb" => (geostBbArgs args).isSome
-  | "fzn_geost_smallest_bb" => (geostBbArgs args).isSome
+  | "fzn_geost" =>
+      (geostArgs args).isSome && geostStaticGateArgsB args
+  | "fzn_geost_bb" =>
+      (geostBbArgs args).isSome && geostStaticGateArgsB args &&
+        geostBbStaticGateArgsB args
+  | "fzn_geost_smallest_bb" =>
+      (geostBbArgs args).isSome && geostStaticGateArgsB args &&
+        geostBbStaticGateArgsB args
   | "fzn_diffn_nonoverlap_k" => (fourIntArrays args).isSome
   | "fzn_writes_seq" =>
       (fourIntArrays args).isSome && writesSeqArgShapeB args
-  | "fzn_diffn_k" => (twoMatrices args).isSome
-  | "fzn_diffn_nonstrict_k" => (twoMatrices args).isSome
+  | "fzn_diffn_k" => (twoMatrices args).isSome && diffnKGateArgsB args
+  | "fzn_diffn_nonstrict_k" =>
+      (twoMatrices args).isSome && diffnKGateArgsB args
   | "fzn_if_then_else_partiality" =>
       (twoBoolArraysAndBool args).isSome
   | _ => true
 
-/-- The decodability gate is invariant under `ArgsAgree`. -/
+/-- The decodability gate is invariant under `ArgsAgree` when the geost
+    signature positions read by its value-dependent gates are `par`. -/
 theorem sched2Decodes_agree {params : List PredParamType}
-    {vs ws : List Value} (h : ArgsAgree params vs ws) (n : String) :
+    {vs ws : List Value} (h : ArgsAgree params vs ws) (n : String)
+    (hgate : sched2GateParB n params = true) :
     sched2Decodes n vs = sched2Decodes n ws := by
   have hshape : Value.SameShapeList vs ws := ArgsAgree.sameShape h
   unfold sched2Decodes
   split
   · rw [cumulativesArgs_isSome_agree h, cumulativesArgShapeB_agree hshape]
   · rw [fiveIntArraysAndBool_isSome_agree h, cumulativesArgShapeB_agree hshape]
-  · exact geostArgs_isSome_agree h
-  · exact geostBbArgs_isSome_agree h
-  · exact geostBbArgs_isSome_agree h
+  · have hpar : (params.take 4).all (fun pt => pt.isPar) = true := by
+      simpa [sched2GateParB] using hgate
+    rw [geostArgs_isSome_agree h, geostStaticGateArgsB_agree h hpar]
+  · have hpar : (params.take 4).all (fun pt => pt.isPar) = true := by
+      simpa [sched2GateParB] using hgate
+    rw [geostBbArgs_isSome_agree h, geostStaticGateArgsB_agree h hpar,
+      geostBbStaticGateArgsB_agree h hpar]
+  · have hpar : (params.take 4).all (fun pt => pt.isPar) = true := by
+      simpa [sched2GateParB] using hgate
+    rw [geostBbArgs_isSome_agree h, geostStaticGateArgsB_agree h hpar,
+      geostBbStaticGateArgsB_agree h hpar]
   · exact fourIntArrays_isSome_agree h
   · rw [fourIntArrays_isSome_agree h, writesSeqArgShapeB_agree hshape]
-  · exact twoMatrices_isSome_agree h
-  · exact twoMatrices_isSome_agree h
+  · rw [twoMatrices_isSome_agree h, diffnKGateArgsB_agree h]
+  · rw [twoMatrices_isSome_agree h, diffnKGateArgsB_agree h]
   · exact twoBoolArraysAndBool_isSome_agree h
   · rfl
+
+/-- `sched2GateParB` is neutral on names other than the three geost
+    predicates. -/
+theorem sched2GateParB_of_not_geost {n : String}
+    (h1 : n ≠ "fzn_geost") (h2 : n ≠ "fzn_geost_bb")
+    (h3 : n ≠ "fzn_geost_smallest_bb") (params : List PredParamType) :
+    sched2GateParB n params = true := by
+  simp [sched2GateParB, h1, h2, h3]
 
 end LeanFzn.Semantics.Globals.Sched2

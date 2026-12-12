@@ -75,6 +75,27 @@ theorem getElem?_setGrow {α : Type} (a : Array α) (i : Nat) (v d : α) (j : Na
       · have : ¬ j - a.size < i + 1 - a.size := by omega
         simp [hlt, this]
 
+/-- Writing a row through `setGrow` is the same as modifying the row in
+place when the slot already exists.  This generalises `setGrow_push_eq` to an
+arbitrary row transformation (`dropChangeFromFast` shrinks the row). -/
+theorem setGrow_modify_eq {α : Type} (a : Array (Array α)) (i : Nat)
+    (f : Array α → Array α) :
+    a.setGrow i (f (a.getD i #[])) #[] =
+      if i < a.size then a.modify i f else a.setGrow i (f #[]) #[] := by
+  split
+  · rename_i h
+    have h0 : i + 1 - a.size = 0 := by omega
+    simp only [Array.setGrow, h0, Array.replicate_zero, Array.append_empty,
+      Array.set!_eq_setIfInBounds]
+    apply Array.ext
+    · simp
+    · intro j hj1 hj2
+      rw [Array.getElem_setIfInBounds, Array.getElem_modify]
+      · split <;> simp_all
+      · simpa using hj1
+  · rename_i h
+    rfl
+
 theorem getD_eq_getElem?_getD {α : Type} (a : Array α) (i : Nat) (d : α) :
     a.getD i d = (a[i]?).getD d := by
   unfold Array.getD
@@ -315,6 +336,209 @@ def newLevel (st : EngineState p T) : EngineState p T :=
 growing the index array on demand. -/
 def dropChangeFrom (ci : Array (Array Nat)) (slot limit : Nat) : Array (Array Nat) :=
   ci.setGrow slot ((ci.getD slot #[]).filter (fun p => p < limit)) #[]
+
+/-! ### Allocation-free change-list truncation
+
+`dropChangeFrom` filters the slot's row on every undone trail entry.  Most
+rows are sorted, so the kept positions form a prefix and the filtered row is
+just the original truncated at the first position `≥ limit`.  The scan below
+still checks that the suffix really consists of dropped positions; when it
+does not (a malformed row), it falls back to the linear filter, so the twin
+is extensionally equal to the reference definition for *every* input. -/
+
+/-- First index of `row` at or after `i` whose entry is not below `limit`,
+scanning at most `fuel` entries.  With `i + fuel = row.size` it returns the
+start of the suffix that `filter (· < limit)` drops, or `row.size`. -/
+private def dropCut (row : Array Nat) (limit : Nat) : Nat → Nat → Nat
+  | 0, i => i
+  | fuel + 1, i =>
+      if row.getD i 0 < limit then dropCut row limit fuel (i + 1) else i
+
+private theorem dropCut_spec (row : Array Nat) (limit fuel i : Nat)
+    (hif : i + fuel = row.size) :
+    i ≤ dropCut row limit fuel i ∧
+    dropCut row limit fuel i ≤ row.size ∧
+    (∀ j p, i ≤ j → j < dropCut row limit fuel i →
+      row[j]? = some p → p < limit) ∧
+    (dropCut row limit fuel i < row.size →
+      ∀ p, row[dropCut row limit fuel i]? = some p → limit ≤ p) := by
+  induction fuel generalizing i with
+  | zero =>
+      have hsize : i = row.size := by omega
+      simp only [dropCut]
+      refine ⟨Nat.le_refl _, by omega, ?_, ?_⟩
+      · intro j p hj hlt
+        omega
+      · intro hlt
+        omega
+  | succ fuel ih =>
+      simp only [dropCut]
+      by_cases hp : row.getD i 0 < limit
+      · rw [if_pos hp]
+        have hif' : i + 1 + fuel = row.size := by omega
+        obtain ⟨hge, hle, hpre, hstop⟩ := ih (i + 1) hif'
+        refine ⟨by omega, hle, ?_, hstop⟩
+        intro j p hj hjlt hjp
+        by_cases hji : j = i
+        · subst j
+          have hgd : row.getD i 0 = p := by
+            rw [Array.getD_eq_getElem?_getD, hjp]
+            rfl
+          rw [← hgd]
+          exact hp
+        · exact hpre j p (by omega) hjlt hjp
+      · rw [if_neg hp]
+        refine ⟨Nat.le_refl _, by omega, ?_, ?_⟩
+        · intro j p hj hlt
+          omega
+        · intro hlt p hjp
+          have hgd : row.getD i 0 = p := by
+            rw [Array.getD_eq_getElem?_getD, hjp]
+            rfl
+          rw [← hgd]
+          omega
+
+/-- Whether every entry of `row` from `i` on is at least `limit`, scanning at
+most `fuel` entries. -/
+private def suffixGe (row : Array Nat) (limit : Nat) : Nat → Nat → Bool
+  | 0, _ => true
+  | fuel + 1, i =>
+      if row.getD i 0 < limit then false else suffixGe row limit fuel (i + 1)
+
+private theorem suffixGe_spec (row : Array Nat) (limit fuel i : Nat)
+    (hif : i + fuel = row.size) :
+    suffixGe row limit fuel i = true →
+    ∀ j p, i ≤ j → j < row.size → row[j]? = some p → limit ≤ p := by
+  induction fuel generalizing i with
+  | zero =>
+      simp only [suffixGe]
+      intro _ j p hj hjsize
+      omega
+  | succ fuel ih =>
+      simp only [suffixGe]
+      intro h j p hj hjsize hjp
+      by_cases hp : row.getD i 0 < limit
+      · rw [if_pos hp] at h
+        exact Bool.noConfusion h
+      · rw [if_neg hp] at h
+        by_cases hji : j = i
+        · subst j
+          have hgd : row.getD i 0 = p := by
+            rw [Array.getD_eq_getElem?_getD, hjp]
+            rfl
+          rw [← hgd]
+          omega
+        · exact ih (i + 1) (by omega) h j p (by omega) hjsize hjp
+
+/-- Allocation-light row truncation: shrink the row at the first dropped
+position when the row is prefix-sorted, otherwise fall back to `filter`. -/
+private def dropRowFast (row : Array Nat) (limit : Nat) : Array Nat :=
+  let cut := dropCut row limit row.size 0
+  if suffixGe row limit (row.size - cut) cut then
+    row.shrink cut
+  else row.filter (fun p => p < limit)
+
+private theorem dropRowFast_eq (row : Array Nat) (limit : Nat) :
+    dropRowFast row limit = row.filter (fun p => p < limit) := by
+  unfold dropRowFast
+  dsimp only
+  by_cases hs : suffixGe row limit (row.size - dropCut row limit row.size 0)
+      (dropCut row limit row.size 0) = true
+  · rw [if_pos hs]
+    obtain ⟨hge, hle, hpre, hstop⟩ :=
+      dropCut_spec row limit row.size 0 (by omega)
+    have hif : dropCut row limit row.size 0 +
+        (row.size - dropCut row limit row.size 0) = row.size :=
+      Nat.add_sub_cancel' hle
+    have hsuf := suffixGe_spec row limit
+      (row.size - dropCut row limit row.size 0)
+      (dropCut row limit row.size 0) hif hs
+    have hpreList : ∀ a, a ∈ row.toList.take (dropCut row limit row.size 0) →
+        (fun p => decide (p < limit)) a = true := by
+      intro a ha
+      rw [List.mem_take_iff_getElem] at ha
+      obtain ⟨j, hj, hja⟩ := ha
+      have hjcut : j < dropCut row limit row.size 0 := by
+        have := hj
+        simp only [Array.length_toList] at this
+        omega
+      have hjsize : j < row.size := by omega
+      have hrow : row.toList[j] = row[j] :=
+        Array.getElem_toList (by simpa using hjsize)
+      rw [← hja, hrow]
+      have hp : row[j] < limit := by
+        have hjp : row[j]? = some row[j] := Array.getElem?_eq_getElem hjsize
+        exact hpre j row[j] (Nat.zero_le j) hjcut hjp
+      exact decide_eq_true_iff.mpr hp
+    have hpost : ∀ a, a ∈ row.toList.drop (dropCut row limit row.size 0) →
+        ¬ (fun p => decide (p < limit)) a = true := by
+      intro a ha htrue
+      rw [List.mem_drop_iff_getElem] at ha
+      obtain ⟨j, hj, hja⟩ := ha
+      have hjsize : dropCut row limit row.size 0 + j < row.size := by
+        have := hj
+        simp only [Array.length_toList] at this
+        omega
+      have hrow : row.toList[dropCut row limit row.size 0 + j] =
+          row[dropCut row limit row.size 0 + j] :=
+        Array.getElem_toList (by simpa using hjsize)
+      have hpge : limit ≤ row[dropCut row limit row.size 0 + j] :=
+        hsuf (dropCut row limit row.size 0 + j) _ (by omega) hjsize
+          (Array.getElem?_eq_getElem hjsize)
+      rw [← hja, hrow] at htrue
+      dsimp only at htrue
+      have hfalse : decide (row[dropCut row limit row.size 0 + j] < limit) = false :=
+        decide_eq_false_iff_not.mpr (by omega)
+      rw [hfalse] at htrue
+      exact Bool.noConfusion htrue
+    have hlist : row.toList.take (dropCut row limit row.size 0) =
+        row.toList.filter (fun p => p < limit) := by
+      have hself := List.filter_eq_self.mpr hpreList
+      have hnil := List.filter_eq_nil_iff.mpr hpost
+      calc
+        row.toList.take (dropCut row limit row.size 0)
+            = (row.toList.take (dropCut row limit row.size 0)).filter
+                (fun p => p < limit) := hself.symm
+        _ = (row.toList.take (dropCut row limit row.size 0)).filter
+                (fun p => p < limit) ++
+              (row.toList.drop (dropCut row limit row.size 0)).filter
+                (fun p => p < limit) := by rw [hnil, List.append_nil]
+        _ = (row.toList.take (dropCut row limit row.size 0) ++
+              row.toList.drop (dropCut row limit row.size 0)).filter
+                (fun p => p < limit) := (List.filter_append ..).symm
+        _ = row.toList.filter (fun p => p < limit) := by
+              rw [List.take_append_drop]
+    apply Array.ext'
+    rw [Array.toList_shrink, Array.toList_filter]
+    exact hlist
+  · rw [if_neg hs]
+
+/-- Specialised form of `Array.setGrow_modify_eq` for the row truncation. -/
+private theorem setGrow_dropRow_eq (ci : Array (Array Nat)) (slot limit : Nat) :
+    ci.setGrow slot (dropRowFast (ci.getD slot #[]) limit) #[] =
+      if slot < ci.size then
+        ci.modify slot (fun row => dropRowFast row limit)
+      else ci.setGrow slot (dropRowFast #[] limit) #[] :=
+  Array.setGrow_modify_eq ci slot (fun row => dropRowFast row limit)
+
+/-- The fast change-list truncation: modify the row in place and shrink it
+instead of rebuilding it with `filter`. -/
+def dropChangeFromFast (ci : Array (Array Nat)) (slot limit : Nat) :
+    Array (Array Nat) :=
+  if h : slot < ci.size then
+    ci.modify slot (fun row => dropRowFast row limit)
+  else ci.setGrow slot #[] #[]
+
+/-- Runtime twin of `dropChangeFrom`: the sorted-row scan and the fallback
+filter compute the same row as `filter`, so the compiled code may truncate
+the existing row in place. -/
+@[csimp] theorem dropChangeFrom_eq_fast : @dropChangeFrom = @dropChangeFromFast := by
+  funext ci slot limit
+  unfold dropChangeFrom dropChangeFromFast
+  by_cases h : slot < ci.size
+  · rw [dif_pos h, ← dropRowFast_eq, setGrow_dropRow_eq, if_pos h]
+  · rw [dif_neg h, ← dropRowFast_eq, setGrow_dropRow_eq, if_neg h, dropRowFast_eq,
+      Array.filter_empty]
 
 /-- One undo step: restore `e.prev` for the entry's slot and drop that slot's
 change-index positions at or above `limit`. -/
@@ -693,31 +917,117 @@ def EngineState.trimReasons (st : EngineState p T) : EngineState p T :=
     st.trimReasons.reasons.size = min st.reasonBound st.reasons.size := by
   simp [EngineState.trimReasons]
 
-/-- Trimming records how many slots it dropped in the diagnostic counter. -/
+/-- Slack allowed between the physical reason-store size and the live bound
+before `trimReasonsStats` pays for a shrink.  The dead suffix is invisible to
+every lookup, so retaining a bounded amount of it trades a little memory for
+far fewer copies of the live prefix. -/
+def reasonTrimSlack : Nat := 256
+
+/-- Drop the transient-reason suffix, but only when the dead suffix has grown
+past `reasonTrimSlack`.  Shrinking is semantics-preserving but copies the live
+prefix; on the atsp hot path it was happening after every conflict while only
+a handful of new reasons arrived.  Dead slots above the bound are never read
+(`trimReasons_reasonClause?_of_trail`), so deferring the shrink cannot change
+any explanation. -/
 def EngineState.trimReasonsStats (st : EngineState p T) : EngineState p T :=
-  let st' := st.trimReasons
-  { st' with
-    stats := { st.stats with
-      reasonsTrimmed := st.stats.reasonsTrimmed +
-        (st.reasons.size - st'.reasons.size) } }
+  if st.reasons.size ≤ st.reasonBound + reasonTrimSlack then
+    st
+  else
+    let st' := st.trimReasons
+    { st' with
+      stats := { st.stats with
+        reasonsTrimmed := st.stats.reasonsTrimmed +
+          (st.reasons.size - st'.reasons.size) } }
 
 @[simp] theorem trimReasonsStats_trail (st : EngineState p T) :
-    st.trimReasonsStats.trail = st.trail := rfl
+    st.trimReasonsStats.trail = st.trail := by
+  unfold EngineState.trimReasonsStats
+  split
+  · rfl
+  · unfold EngineState.trimReasons
+    rfl
 
 @[simp] theorem trimReasonsStats_doms (st : EngineState p T) :
-    st.trimReasonsStats.doms = st.doms := rfl
+    st.trimReasonsStats.doms = st.doms := by
+  unfold EngineState.trimReasonsStats
+  split
+  · rfl
+  · unfold EngineState.trimReasons
+    rfl
 
 @[simp] theorem trimReasonsStats_db (st : EngineState p T) :
-    st.trimReasonsStats.db = st.db := rfl
+    st.trimReasonsStats.db = st.db := by
+  unfold EngineState.trimReasonsStats
+  split
+  · rfl
+  · unfold EngineState.trimReasons
+    rfl
+@[simp] theorem trimReasonsStats_table (st : EngineState p T) :
+    st.trimReasonsStats.table = st.table := by
+  unfold EngineState.trimReasonsStats
+  split
+  · rfl
+  · unfold EngineState.trimReasons
+    rfl
+@[simp] theorem trimReasonsStats_props (st : EngineState p T) :
+    st.trimReasonsStats.props = st.props := by
+  unfold EngineState.trimReasonsStats
+  split
+  · rfl
+  · unfold EngineState.trimReasons
+    rfl
+
+
 
 @[simp] theorem trimReasonsStats_changeIndex (st : EngineState p T) (s : Nat) :
-    st.trimReasonsStats.changeList s = st.changeList s := rfl
+    st.trimReasonsStats.changeList s = st.changeList s := by
+  unfold EngineState.trimReasonsStats
+  split
+  · rfl
+  · unfold EngineState.trimReasons
+    rfl
+@[simp] theorem trimReasonsStats_changeIndexArray (st : EngineState p T) :
+    st.trimReasonsStats.changeIndex = st.changeIndex := by
+  unfold EngineState.trimReasonsStats
+  split
+  · rfl
+  · unfold EngineState.trimReasons
+    rfl
+
+@[simp] theorem trimReasonsStats_reasonCap (st : EngineState p T) :
+    st.trimReasonsStats.reasonCap = st.reasonCap := by
+  unfold EngineState.trimReasonsStats
+  split
+  · rfl
+  · unfold EngineState.trimReasons
+    rfl
+
 
 @[simp] theorem trimReasonsStats_level (st : EngineState p T) :
-    st.trimReasonsStats.level = st.level := rfl
+    st.trimReasonsStats.level = st.level := by
+  unfold EngineState.trimReasonsStats
+  split
+  · rfl
+  · unfold EngineState.trimReasons
+    rfl
 
 @[simp] theorem trimReasonsStats_levelStart (st : EngineState p T) :
-    st.trimReasonsStats.levelStart = st.levelStart := rfl
+    st.trimReasonsStats.levelStart = st.levelStart := by
+  unfold EngineState.trimReasonsStats
+  split
+  · rfl
+  · unfold EngineState.trimReasons
+    rfl
+
+/-- The deferred shrink never enlarges the reason store. -/
+theorem trimReasonsStats_reasons_size_le (st : EngineState p T) :
+    st.trimReasonsStats.reasons.size ≤ st.reasons.size := by
+  unfold EngineState.trimReasonsStats
+  split
+  · exact Nat.le_refl _
+  · dsimp only
+    rw [trimReasons_reasons_size]
+    exact Nat.min_le_right _ _
 
 @[simp] theorem backjump_limit_le_trail (st : EngineState p T) (k : Nat) :
     st.backjumpLimit k ≤ st.trail.size := by

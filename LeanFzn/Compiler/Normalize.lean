@@ -55,6 +55,7 @@ Dependencies:
 import LeanFzn.Semantics.Admission
 import LeanFzn.Compiler.Compile
 import LeanFzn.Compiler.Bounds
+import LeanFzn.Compiler.Fixed
 import LeanFzn.Compiler.Fragment
 import LeanFzn.Compiler.LiteralFold
 import LeanFzn.Compiler.SetIn
@@ -65,6 +66,15 @@ import Std.Data.HashSet.Lemmas
 namespace LeanFzn.Compiler
 open LeanFzn.Solver.Propagation.DomainFiltering
 open LeanFzn LeanFzn.Semantics LeanFzn.Semantics.Evaluation
+
+/-! The predicate-declaration gate compares parameter-type lists for
+    equality; the syntax types do not derive `DecidableEq` globally (to
+    keep the parser's dependency surface small), so the instances are
+    derived here, where the gate lives. -/
+deriving instance DecidableEq for LeanFzn.BasicVarType
+deriving instance DecidableEq for LeanFzn.BasicPredParamType
+deriving instance DecidableEq for LeanFzn.PredIndexSet
+deriving instance DecidableEq for LeanFzn.PredParamType
 
 /-- A parameter array's definition: its literals as expressions. -/
 def parArrayDef : ParDeclItem → Option (Ident × List BasicExpr)
@@ -155,15 +165,18 @@ def restrictSetInModelFast (m : Model) : Model :=
   let rs := setInRestrictionList m
   let subjects := setInSubjectNames rs
   let finites := basicNamesOf m (fun ty => isFiniteIntType ty)
+  let bad := restrictionBadNames rs m
   { m with
     variables := m.variables.map (restrictVarDeclOf rs subjects)
-    constraints := m.constraints.filter (fun c => !setInRestrictsOf finites c) }
+    constraints := m.constraints.filter (fun c => !setInRestrictsOf finites bad c) }
 
-/-- The full source normalization: array inlining, the L4 fragment pass
-    (scalar-parameter substitution and initializer expansion), literal
-    folding, then the constant-set membership domain restriction. -/
+/-- The full source normalization: array inlining, fixed-variable
+    propagation, the L4 fragment pass (scalar-parameter substitution and
+    initializer expansion), literal folding, then the constant-set
+    membership domain restriction. -/
 def normalizeFull (m : Model) : Model :=
-  restrictSetInModelFast (foldLiteralsModel (fragmentModel (normalizeModel m)))
+  restrictSetInModelFast
+    (foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m))))
 
 /-- A variable-array element is acceptable: a literal of the array's
     base type, or the name of a declared initializer-free scalar
@@ -192,9 +205,33 @@ def setElemOkB (m : Model) (defs : List (Ident × List BasicExpr)) :
         | _ => false)
   | _ => false
 
+/-- A set literal whose denotation lies inside the given universe. -/
+def setLitUnivOkB (us : List Int) : SetLiteral → Bool
+  | .intSet xs => xs.all (fun x => us.contains x)
+  | .intRange lo hi => (setElems (.interval lo hi)).all (fun x => us.contains x)
+
+/-- A set-valued array element whose whole declared universe lies inside
+    the given universe: a set literal inside it, or the name of a
+    declared initializer-free basic set variable whose finite universe is
+    inside it.  This static check is what keeps the dropped array
+    declaration's element-type containment true at run time. -/
+def setElemUnivOkB (m : Model) (defs : List (Ident × List BasicExpr))
+    (us : List Int) : BasicExpr → Bool
+  | .lit (.set s) => setLitUnivOkB us s
+  | .ident x =>
+      (lookupIdent x defs).isNone &&
+      m.variables.any (fun d => match d with
+        | .basic ty n _ none => n.name == x.name &&
+            match setUniverse? ty with
+            | some vs => vs.all (fun v => us.contains v)
+            | none => false
+        | _ => false)
+  | _ => false
+
 /-- A variable declaration passes the array gate: scalar declarations
     always; arrays only as unrestricted int/bool/set aliases of
-    acceptable elements. -/
+    acceptable elements, or as set arrays whose element universe is
+    contained in the declared element type. -/
 def varArrayOkB (m : Model) (defs : List (Ident × List BasicExpr)) :
     VarDeclItem → Bool
   | .array ty _ _ es =>
@@ -202,6 +239,11 @@ def varArrayOkB (m : Model) (defs : List (Ident × List BasicExpr)) :
       | .par .int => es.all (elemOkB m defs .int)
       | .par .bool => es.all (elemOkB m defs .bool)
       | .par .setOfInt => es.all (setElemOkB m defs)
+      | .setOfIntRange lo hi =>
+          es.all (setElemUnivOkB m defs (setElems (.interval lo hi)))
+      | .setOfIntSet xs =>
+          es.all (setElemUnivOkB m defs
+            ((IntSetValue.enumeration xs).sortElems))
       | _ => false
   | _ => true
 
@@ -226,14 +268,21 @@ def setElemOkBFast (g : ArrayGate) (defs : List (Ident × List BasicExpr)) :
   | .ident x => (lookupIdent x defs).isNone && g.sets.contains x.name
   | _ => false
 
-/-- Fast twin of `varArrayOkB`. -/
-def varArrayOkBFast (g : ArrayGate) (defs : List (Ident × List BasicExpr)) :
+/-- Fast twin of `varArrayOkB`.  Ranged set arrays reuse the scanning
+    universe check, since they are rare and the tables carry only names. -/
+def varArrayOkBFast (g : ArrayGate) (m : Model)
+    (defs : List (Ident × List BasicExpr)) :
     VarDeclItem → Bool
   | .array ty _ _ es =>
       match ty.elem with
       | .par .int => es.all (elemOkBFast g defs .int)
       | .par .bool => es.all (elemOkBFast g defs .bool)
       | .par .setOfInt => es.all (setElemOkBFast g defs)
+      | .setOfIntRange lo hi =>
+          es.all (setElemUnivOkB m defs (setElems (.interval lo hi)))
+      | .setOfIntSet xs =>
+          es.all (setElemUnivOkB m defs
+            ((IntSetValue.enumeration xs).sortElems))
       | _ => false
   | _ => true
 
@@ -260,9 +309,7 @@ def setArrayNames (m : Model) : List String :=
   m.variables.filterMap fun d =>
     match d with
     | .array ty n _ _ =>
-        match ty.elem with
-        | .par .setOfInt => some n.name
-        | _ => none
+        if ty.elem.base = .setOfInt then some n.name else none
     | .basic .. => none
 
 /-- Does this basic expression mention one of the given names? -/
@@ -305,7 +352,7 @@ def arraysOkB (m : Model) : Bool :=
   let defs := arrayDefs m
   let snames := setArrayNames m
   let gate := arrayGate m
-  m.variables.all (varArrayOkBFast gate defs) &&
+  m.variables.all (varArrayOkBFast gate m defs) &&
   m.variables.all (initializerOkB defs) &&
   m.constraints.all (fun c =>
     c.args.all (explicitOkB defs) && setArrayUseOkB snames c)
@@ -324,15 +371,96 @@ def fullStore (defs : List (Ident × List BasicExpr)) (s : Store) : Store :=
     | some v => some v
     | none => s x
 
+/-- Find an already-seen table with exactly the given elements.  The
+    hash only narrows the candidates; the `==` test is what guarantees
+    the returned list equals `xs` (see `findShared_eq`). -/
+def findShared (tbl : List (UInt64 × List Int)) (xs : List Int) :
+    Option (List Int) :=
+  match tbl with
+  | [] => none
+  | _ =>
+      let h := hash xs
+      (tbl.find? fun p => p.1 == h && p.2 == xs).map Prod.snd
+
+theorem findShared_eq {tbl : List (UInt64 × List Int)} {xs ys : List Int}
+    (h : findShared tbl xs = some ys) : ys = xs := by
+  unfold findShared at h
+  split at h
+  · simp at h
+  · rename_i hne
+    cases hf : tbl.find? (fun p => p.1 == hash xs && p.2 == xs) with
+    | none => simp [hf] at h
+    | some p =>
+        simp [hf] at h
+        subst h
+        have hp := List.find?_some hf
+        simp only [Bool.and_eq_true] at hp
+        exact beq_iff_eq.mp hp.2
+
+/-- Replace every `array_int_element` table by the first equal table seen
+    earlier in the constraint list.  The replacement is value-preserving
+    (`shareConstraints_fst`); it lets all occurrences of one repeated
+    parameter array share a single list spine. -/
+def shareConstraints (tbl : List (UInt64 × List Int)) :
+    List DomConstraint → List DomConstraint × List (UInt64 × List Int)
+  | [] => ([], tbl)
+  | c :: cs =>
+      match c with
+      | .arrayIntElementSlot xs i k =>
+          match findShared tbl xs with
+          | some ys =>
+              let r := shareConstraints tbl cs
+              (.arrayIntElementSlot ys i k :: r.1, r.2)
+          | none =>
+              let r := shareConstraints ((hash xs, xs) :: tbl) cs
+              (.arrayIntElementSlot xs i k :: r.1, r.2)
+      | c =>
+          let r := shareConstraints tbl cs
+          (c :: r.1, r.2)
+
+theorem shareConstraints_fst (tbl : List (UInt64 × List Int))
+    (cs : List DomConstraint) : (shareConstraints tbl cs).1 = cs := by
+  induction cs generalizing tbl with
+  | nil => rfl
+  | cons c cs ih =>
+      unfold shareConstraints
+      split
+      · split
+        · rename_i ys heq
+          simp [findShared_eq heq, ih]
+        · simp [ih]
+      · simp [ih]
+
+/-- Share repeated `array_int_element` table payloads in the compiled
+    problem.  This changes no constraint's value (`shareArrays_eq`), so
+    it is invisible to every preservation theorem; it only stops the
+    front end from retaining one copy of a large parameter array per
+    occurrence. -/
+def shareArrays (p : CompiledProblem DomConstraint) :
+    CompiledProblem DomConstraint :=
+  { p with constraints := (shareConstraints [] p.constraints).1 }
+
+theorem shareArrays_eq (p : CompiledProblem DomConstraint) :
+    shareArrays p = p := by
+  unfold shareArrays
+  cases p
+  simp [shareConstraints_fst]
+
 /-- Re-attach the original model, the array-extended store, and the
     reconstruction of the expanded set variables from their fresh
     Booleans. -/
 def relabel (m : Model) (se : SetExpansion)
     (p : CompiledProblem DomConstraint) : CompiledProblem DomConstraint :=
-  let defs := arrayDefs m
-  { p with
+  -- Keep only the set table: the reconstruction reads `se.sets` (the
+  -- `model` field is dead), and retaining the set-expansion model would
+  -- keep the whole normalized (array-inlined) model alive through search.
+  -- The array definitions are recomputed only when a solution store is
+  -- actually requested, so their expression form is not retained either.
+  let se' : SetExpansion := { se with model := m }
+  let p' := shareArrays p
+  { p' with
     source := m
-    toStore := fun a => fullStore defs (setStore se (p.toStore a)) }
+    toStore := fun a => fullStore (arrayDefs m) (setStore se' (p'.toStore a)) }
 
 /-- Compile a model with parameter arrays, variable-array aliases, constant-set
     membership and scalar set variables: expand the declared set variables
@@ -366,5 +494,44 @@ theorem compileModelFull_admitted {m : Model} {p : CompiledProblem DomConstraint
   · rename_i hg
     exact (Admission.admittedB_iff m).mp ((Bool.and_eq_true _ _).mp hg).1
   · cases h
+
+/-! ## External predicate declarations
+
+MiniZinc emits a bodiless `predicate` declaration for every global
+constraint that survives flattening (e.g.
+`predicate fzn_all_different_int(array [int] of var int: xs);`).
+`PredicateItem` has no body, so when the declared parameter list is
+exactly the external signature of the same name, the declaration is a
+transparent re-declaration of a predicate the compiler already
+implements; erasing it does not change the model's variables,
+parameters or constraints.  The gate below accepts exactly those
+declarations and `compileModelExternal` then runs the ordinary
+`compileModelFull` on the erased model. -/
+
+/-- A predicate declaration whose declared parameter list is the external
+    signature of the same name. -/
+def externalPredicateB (p : PredicateItem) : Bool :=
+  decide (LeanFzn.Semantics.Globals.fullSig p.name = [p.params.map (·.type)])
+
+/-- Every model predicate declaration passes the external gate. -/
+def externalPredicatesB (m : Model) : Bool :=
+  m.predicates.all externalPredicateB
+
+/-- Erase the (gated) external predicate declarations; variables,
+    parameters and constraints are untouched. -/
+def eraseExternalPredicates (m : Model) : Model :=
+  { m with predicates := [] }
+
+/-- Compile a model that may carry external predicate declarations.
+    Declarations failing the gate are rejected with the historical
+    message; accepted declarations are erased before compilation and the
+    original model is re-attached as the problem's `source`. -/
+def compileModelExternal (m : Model) :
+    Except String (CompiledProblem DomConstraint) :=
+  if externalPredicatesB m then
+    match compileModelFull (eraseExternalPredicates m) with
+    | .error e => .error e
+    | .ok p => .ok { p with source := m }
+  else .error "predicate items are outside the certified fragment"
 
 end LeanFzn.Compiler

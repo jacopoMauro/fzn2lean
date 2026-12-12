@@ -17,6 +17,7 @@ Dependencies:
 -/
 
 import LeanFzn.Compiler.Proofs.SetShape
+import LeanFzn.Compiler.Proofs.SetShapeExt
 
 set_option maxHeartbeats 1000000
 
@@ -24,6 +25,22 @@ namespace LeanFzn.Compiler
 open LeanFzn LeanFzn.Semantics LeanFzn.Semantics.Evaluation
 open LeanFzn.Semantics.Globals
 open LeanFzn.Solver.Propagation.DomainFiltering
+
+-- The set-shape rewrites emit only gate-neutral constraints; unfolding the
+-- invariant lets `simp` discharge it from the emitted name and arguments.
+attribute [local simp] GateNeutral linearPairNames
+
+/-- The pinned-arrays form `GateNeutral` unfolds to for an emitted row. -/
+@[local simp] theorem exists_eq_arrays_len {α : Type} (A B : List α) :
+    (∃ as_ xs, (as_ = A ∧ xs = B) ∧ as_.length = xs.length) ↔
+      A.length = B.length :=
+  ⟨fun ⟨_, _, ⟨ha, hb⟩, h⟩ => ha ▸ hb ▸ h, fun h => ⟨A, B, ⟨rfl, rfl⟩, h⟩⟩
+
+/-- `exists_eq_arrays_len` with the equations oriented the other way. -/
+@[local simp] theorem exists_eq_arrays_len' {α : Type} (A B : List α) :
+    (∃ as_ xs, (A = as_ ∧ B = xs) ∧ as_.length = xs.length) ↔
+      A.length = B.length :=
+  ⟨fun ⟨_, _, ⟨ha, hb⟩, h⟩ => ha ▸ hb ▸ h, fun h => ⟨A, B, ⟨rfl, rfl⟩, h⟩⟩
 
 /-! ## Static environment of a shape state -/
 
@@ -977,6 +994,41 @@ theorem arrayElemRows_cacheOk {taken : List String} {m : Model} {i : BasicExpr}
                   exact ih st2 rows' st3 hr (memberTerm_cacheOk hm
                     (arrayElemBits_cacheOk es st bits st1 hb hc))
 
+theorem arrayElemRowsLit_cacheOk {taken : List String} {m : Model} {i : BasicExpr}
+    {es : List BasicExpr} {sl : SetLiteral} :
+    ∀ (vals : List Int) (st : ShapeState)
+      (rows : List (Int × List String × String)) (st' : ShapeState),
+      arrayElemRowsLit taken m i es sl st vals = some (rows, st') →
+      st.CacheOk → st'.CacheOk := by
+  intro vals
+  induction vals with
+  | nil =>
+      intro st rows st' h hc
+      simp only [arrayElemRowsLit, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact hc
+  | cons v vs ih =>
+      intro st rows st' h hc
+      simp only [arrayElemRowsLit] at h
+      cases hb : arrayElemBits taken m es st v with
+      | none => simp only [hb] at h; simp at h
+      | some p =>
+          obtain ⟨bits, st1⟩ := p
+          simp only [hb] at h
+          cases hm : memberTerm taken m st1 (.basic (.lit (.set sl))) v with
+          | none => simp only [hm] at h; simp at h
+          | some q =>
+              obtain ⟨tv, st2⟩ := q
+              simp only [hm] at h
+              cases hr : arrayElemRowsLit taken m i es sl st2 vs with
+              | none => simp only [hr] at h; simp at h
+              | some r =>
+                  obtain ⟨rows', st3⟩ := r
+                  simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  exact ih st2 rows' st3 hr (memberTerm_cacheOk hm
+                    (arrayElemBits_cacheOk es st bits st1 hb hc))
+
 theorem rewriteVarMember_cacheOk {taken : List String} {m : Model} {st : ShapeState}
     {x s : String} {vals : List Int} {r : BasicExpr} {st' : ShapeState}
     {cs' : List ConstraintItem}
@@ -1083,6 +1135,14 @@ theorem rewriteArrayElem_cacheOk {taken : List String} {m : Model}
     st'.CacheOk := by
   obtain ⟨vals, rows, hvals, hrows, hcs⟩ := rewriteArrayElem_decomp h
   exact arrayElemRows_cacheOk vals st rows st' hrows hc
+
+theorem rewriteArrayElemLit_cacheOk {taken : List String} {m : Model}
+    {st : ShapeState} {i : BasicExpr} {es : List BasicExpr} {sl : SetLiteral}
+    {st' : ShapeState} {cs' : List ConstraintItem}
+    (h : rewriteArrayElemLit taken m st i es sl = some (st', cs')) (hc : st.CacheOk) :
+    st'.CacheOk := by
+  obtain ⟨vals, rows, hvals, hrows, hcs⟩ := rewriteArrayElemLit_decomp h
+  exact arrayElemRowsLit_cacheOk vals st rows st' hrows hc
 
 theorem shapeRewriteConstraint_cacheOk {taken : List String} {m : Model}
     {st : ShapeState} {c : ConstraintItem} {st' : ShapeState}
@@ -1238,6 +1298,40 @@ theorem shapeRewriteConstraint_cacheOk {taken : List String} {m : Model}
         obtain ⟨rfl, rfl⟩ := h
         exact hc
     case h_2 =>
+      rename_i sl
+      split at h
+      case h_1 =>
+        rename_i i
+        split at h
+        case h_1 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact hc
+        case h_2 =>
+          rename_i vals hvals
+          exact rewriteArrayElemLit_cacheOk h hc
+      case h_2 =>
+        rename_i x
+        split at h
+        case h_1 =>
+          rename_i vals hvals
+          split at h
+          case h_1 =>
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact hc
+          case h_2 =>
+            rename_i us hus
+            exact rewriteArrayElemLit_cacheOk h hc
+        case h_2 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact hc
+      case h_3 =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact hc
+    case h_3 =>
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact hc
@@ -2009,6 +2103,57 @@ theorem arrayElemRows_terms_ty {taken : List String} {m : Model} {i : BasicExpr}
                         hcn, hct⟩
                   · exact ih st2 rows' st3 hrec hcm r hr'
 
+theorem arrayElemRowsLit_terms_ty {taken : List String} {m : Model} {i : BasicExpr}
+    {es : List BasicExpr} {sl : SetLiteral} :
+    ∀ (vals : List Int) (st : ShapeState)
+      (rows : List (Int × List String × String)) (st' : ShapeState),
+      arrayElemRowsLit taken m i es sl st vals = some (rows, st') →
+      st.CacheOk →
+      ∀ r ∈ rows,
+        (∀ b ∈ r.2.1, ∃ c ∈ st'.aux, c.name = b ∧ c.ty = .par .bool) ∧
+        ∃ c ∈ st'.aux, c.name = r.2.2 ∧ c.ty = .par .bool := by
+  intro vals
+  induction vals with
+  | nil =>
+      intro st rows st' h hc
+      simp only [arrayElemRowsLit, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      intro r hr
+      cases hr
+  | cons v vs ih =>
+      intro st rows st' h hc
+      simp only [arrayElemRowsLit] at h
+      cases hb : arrayElemBits taken m es st v with
+      | none => simp only [hb] at h; simp at h
+      | some p =>
+          obtain ⟨bits, st1⟩ := p
+          simp only [hb] at h
+          cases hm : memberTerm taken m st1 (.basic (.lit (.set sl))) v with
+          | none => simp only [hm] at h; simp at h
+          | some q =>
+              obtain ⟨tv, st2⟩ := q
+              simp only [hm] at h
+              cases hrec : arrayElemRowsLit taken m i es sl st2 vs with
+              | none => simp only [hrec] at h; simp at h
+              | some r' =>
+                  obtain ⟨rows', st3⟩ := r'
+                  simp only [hrec, Option.some.injEq, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  have hcb : st1.CacheOk := arrayElemBits_cacheOk es st bits st1 hb hc
+                  have hcm : st2.CacheOk := memberTerm_cacheOk hm hcb
+                  intro r hr
+                  rcases List.mem_cons.mp hr with rfl | hr'
+                  · refine ⟨?_, ?_⟩
+                    · intro b hbm
+                      obtain ⟨c, hc', hcn, hct⟩ :=
+                        arrayElemBits_terms_ty es st bits st1 hb hc b hbm
+                      exact ⟨c, arrayElemRowsLit_aux_subset vs st2 rows' st3 hrec c
+                        (memberTerm_aux_subset hm c hc'), hcn, hct⟩
+                    · obtain ⟨c, hc', hcn, hct⟩ := memberTerm_aux hm hcb
+                      exact ⟨c, arrayElemRowsLit_aux_subset vs st2 rows' st3 hrec c hc',
+                        hcn, hct⟩
+                  · exact ih st2 rows' st3 hrec hcm r hr'
+
 /-- `arrayElemRows` only adds checked auxiliary definitions. -/
 theorem arrayElemRows_newChecked {taken : List String} {m : Model} {i : BasicExpr}
     {es : List BasicExpr} {T : String} {env : StaticEnv} :
@@ -2063,6 +2208,59 @@ theorem arrayElemRows_newChecked {taken : List String} {m : Model} {i : BasicExp
                       (memberTerm_newChecked hm hcb hwf hsup hsrcenv henvAux2)
                       (ih st2 rows' st3 hr hcm hwf hsup hsrcenv henvAux))
 
+theorem arrayElemRowsLit_newChecked {taken : List String} {m : Model} {i : BasicExpr}
+    {es : List BasicExpr} {sl : SetLiteral} {env : StaticEnv} :
+    ∀ (vals : List Int) (st : ShapeState)
+      (rows : List (Int × List String × String)) (st' : ShapeState),
+      arrayElemRowsLit taken m i es sl st vals = some (rows, st') →
+      st.CacheOk →
+      WellFormed fullSig m →
+      (∀ y ∈ setTaken m, y ∈ taken) →
+      (∀ y ∈ taken, env (Ident.mk y) = m.staticEnv (Ident.mk y)) →
+      (∀ a ∈ st'.aux, env (Ident.mk a.name) = some (.base a.ty.base, true)) →
+      st.NewChecked env st' := by
+  intro vals
+  induction vals with
+  | nil =>
+      intro st rows st' h hc hwf hsup hsrcenv henvAux
+      simp only [arrayElemRowsLit, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      intro c hc
+      exact Or.inl hc
+  | cons v vs ih =>
+      intro st rows st' h hc hwf hsup hsrcenv henvAux
+      simp only [arrayElemRowsLit] at h
+      cases hb : arrayElemBits taken m es st v with
+      | none => simp only [hb] at h; simp at h
+      | some p =>
+          obtain ⟨bits, st1⟩ := p
+          simp only [hb] at h
+          cases hm : memberTerm taken m st1 (.basic (.lit (.set sl))) v with
+          | none => simp only [hm] at h; simp at h
+          | some q =>
+              obtain ⟨tv, st2⟩ := q
+              simp only [hm] at h
+              cases hr : arrayElemRowsLit taken m i es sl st2 vs with
+              | none => simp only [hr] at h; simp at h
+              | some r' =>
+                  obtain ⟨rows', st3⟩ := r'
+                  simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  have hcb : st1.CacheOk := arrayElemBits_cacheOk es st bits st1 hb hc
+                  have hcm : st2.CacheOk := memberTerm_cacheOk hm hcb
+                  have henvAux2 : ∀ a' ∈ st2.aux,
+                      env (Ident.mk a'.name) = some (.base a'.ty.base, true) :=
+                    fun a' ha' =>
+                      henvAux a' (arrayElemRowsLit_aux_subset vs st2 rows' st3 hr a' ha')
+                  have henvAux1 : ∀ a' ∈ st1.aux,
+                      env (Ident.mk a'.name) = some (.base a'.ty.base, true) :=
+                    fun a' ha' => henvAux2 a' (memberTerm_aux_subset hm a' ha')
+                  exact ShapeState.newChecked_trans
+                    (arrayElemBits_newChecked es st bits st1 hb hc hwf hsup hsrcenv henvAux1)
+                    (ShapeState.newChecked_trans
+                      (memberTerm_newChecked hm hcb hwf hsup hsrcenv henvAux2)
+                      (ih st2 rows' st3 hr hcm hwf hsup hsrcenv henvAux))
+
 /-- Every row in an `arrayElemRowList` is checked. -/
 theorem arrayElemRowList_checked {env : StaticEnv} {st : ShapeState} {i : BasicExpr}
     {rows : List (Int × List String × String)}
@@ -2097,6 +2295,27 @@ theorem rewriteArrayElem_newChecked {taken : List String} {m : Model}
       rcases List.mem_append.mp hc' with hc' | hc'
       · exact arrayElemRowList_checked hi henvAux
           (arrayElemRows_terms_ty vals st rows st' hrows hc) c hc'
+      · exact shapeRangeChecks_checked hi c hc'))
+
+/-- `rewriteArrayElemLit` introduces only checked constraints. -/
+theorem rewriteArrayElemLit_newChecked {taken : List String} {m : Model}
+    {st : ShapeState} {i : BasicExpr} {es : List BasicExpr} {sl : SetLiteral}
+    {st' : ShapeState} {cs' : List ConstraintItem} {env : StaticEnv}
+    (h : rewriteArrayElemLit taken m st i es sl = some (st', cs'))
+    (hc : st.CacheOk)
+    (hwf : WellFormed fullSig m)
+    (hsup : ∀ y ∈ setTaken m, y ∈ taken)
+    (hsrcenv : ∀ y ∈ taken, env (Ident.mk y) = m.staticEnv (Ident.mk y))
+    (hi : Expr.checkArg env (.basic i) (.basic (.var (.par .int))))
+    (henvAux : ∀ a ∈ st'.aux, env (Ident.mk a.name) = some (.base a.ty.base, true)) :
+    st.NewChecked env (st'.emitList cs') := by
+  obtain ⟨vals, rows, hvals, hrows, rfl⟩ := rewriteArrayElemLit_decomp h
+  exact ShapeState.newChecked_trans
+    (arrayElemRowsLit_newChecked vals st rows st' hrows hc hwf hsup hsrcenv henvAux)
+    (ShapeState.newChecked_emitList (fun c hc' => by
+      rcases List.mem_append.mp hc' with hc' | hc'
+      · exact arrayElemRowList_checked hi henvAux
+          (arrayElemRowsLit_terms_ty vals st rows st' hrows hc) c hc'
       · exact shapeRangeChecks_checked hi c hc'))
 
 /-- **Static checking of the per-constraint rewrite**: using the source
@@ -2354,6 +2573,68 @@ theorem shapeRewriteConstraint_newChecked {taken : List String} {m : Model}
           subst hd
           exact hcheck)
     case h_2 =>
+      rename_i sl
+      split at h
+      case h_1 =>
+        rename_i i
+        split at h
+        case h_1 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ShapeState.newChecked_emitList (fun d hd => by
+            rw [List.mem_singleton] at hd
+            subst hd
+            exact hcheck)
+        case h_2 =>
+          rename_i vals hvals
+          obtain ⟨params, hsig, hfor⟩ := hcheck
+          have hparams : params =
+              [.basic (.var (.par .int)), .array .int (.var (.par .setOfInt)),
+                .basic (.var (.par .setOfInt))] :=
+            SigEnv.eq_of_mem_eq_singleton hsig fullSig_array_var_set_element
+          subst hparams
+          simp only [Forall2] at hfor
+          obtain ⟨hichk, -, -, -⟩ := hfor
+          exact rewriteArrayElemLit_newChecked h hc hwf hsup hsrcenv hichk henvAux
+      case h_2 =>
+        rename_i x
+        split at h
+        case h_1 =>
+          rename_i vals hvals
+          split at h
+          case h_1 =>
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact ShapeState.newChecked_emitList (fun d hd => by
+              rw [List.mem_singleton] at hd
+              subst hd
+              exact hcheck)
+          case h_2 =>
+            rename_i us hus
+            obtain ⟨params, hsig, hfor⟩ := hcheck
+            have hparams : params =
+                [.basic (.var (.par .int)), .array .int (.var (.par .setOfInt)),
+                  .basic (.var (.par .setOfInt))] :=
+              SigEnv.eq_of_mem_eq_singleton hsig fullSig_array_var_set_element
+            subst hparams
+            simp only [Forall2] at hfor
+            obtain ⟨hichk, -, -, -⟩ := hfor
+            exact rewriteArrayElemLit_newChecked h hc hwf hsup hsrcenv hichk henvAux
+        case h_2 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ShapeState.newChecked_emitList (fun d hd => by
+            rw [List.mem_singleton] at hd
+            subst hd
+            exact hcheck)
+      case h_3 =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ShapeState.newChecked_emitList (fun d hd => by
+          rw [List.mem_singleton] at hd
+          subst hd
+          exact hcheck)
+    case h_3 =>
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact ShapeState.newChecked_emitList (fun d hd => by
@@ -2385,6 +2666,788 @@ theorem shapeRewriteConstraint_newChecked {taken : List String} {m : Model}
       subst hd
       exact hcheck)
 
+
+/-! ## Deep static checking of the extended table pass -/
+
+theorem modelIsBool?_taken {m : Model} {x : String}
+    (h : modelIsBool? m x = true) : x ∈ setTaken m := by
+  obtain ⟨ty, anns, init, hd, hty⟩ := modelIsBool?_go_true h
+  subst hty
+  exact List.mem_append_right _ (List.mem_map.mpr
+    ⟨.basic (.par .bool) (Ident.mk x) anns init, hd, by simp [VarDeclItem.name]⟩)
+
+theorem modelIsBool?_staticEnv {m : Model} (hwf : WellFormed fullSig m)
+    {x : String} (h : modelIsBool? m x = true) :
+    m.staticEnv (Ident.mk x) = some (.base .bool, true) := by
+  obtain ⟨ty, anns, init, hd, hty⟩ := modelIsBool?_go_true h
+  subst hty
+  have hs := staticEnv_var_of_mem hwf hd
+  simpa [VarDeclItem.name, VarDeclItem.type, BasicVarType.base, BasicParType.base] using hs
+
+theorem ShapeState.newChecked_refl (env : StaticEnv) (st : ShapeState) :
+    st.NewChecked env st :=
+  fun _ hc => Or.inl hc
+
+theorem shapeIntVarAlts_cacheOk (taken : List String) (x : String) :
+    ∀ (vals : List Int) {st : ShapeState} {alts : List ShapeAlt} {st' : ShapeState},
+      shapeIntVarAlts taken st x vals = some (alts, st') →
+      st.CacheOk → st'.CacheOk
+  | [], st, alts, st', h => by
+      simp only [shapeIntVarAlts, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact fun hc => hc
+  | v :: vs, st, alts, st', h => by
+      intro hc
+      simp only [shapeIntVarAlts] at h
+      cases hf : st.freshBool taken (.eq x v) with
+      | mk b st1 =>
+        cases hr : shapeIntVarAlts taken st1 x vs with
+        | none => simp [hf, hr] at h
+        | some q =>
+          obtain ⟨alts1, st2⟩ := q
+          simp only [hf, hr, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact shapeIntVarAlts_cacheOk taken x vs hr
+            (ShapeState.freshAux_cacheOk hf hc)
+
+theorem shapeSetBits_cacheOk (taken : List String) (S : String) :
+    ∀ (us : List Int) {st : ShapeState} {bits : List (Int × String)}
+      {st' : ShapeState},
+      shapeSetBits taken st S us = some (bits, st') →
+      st.CacheOk → st'.CacheOk
+  | [], st, bits, st', h => by
+      simp only [shapeSetBits, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact fun hc => hc
+  | v :: vs, st, bits, st', h => by
+      intro hc
+      simp only [shapeSetBits] at h
+      cases hf : st.freshBool taken (.member S v) with
+      | mk b st1 =>
+        cases hr : shapeSetBits taken st1 S vs with
+        | none => simp [hf, hr] at h
+        | some q =>
+          obtain ⟨bits1, st2⟩ := q
+          simp only [hf, hr, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact shapeSetBits_cacheOk taken S vs hr
+            (ShapeState.freshAux_cacheOk hf hc)
+
+theorem shapeAlts_cacheOk {L : ShapeLookup} (taken : List String) :
+    ∀ {st : ShapeState} {e : BasicExpr} {alts : List ShapeAlt} {st' : ShapeState},
+      shapeAlts L taken st e = some (alts, st') →
+      st.CacheOk → st'.CacheOk
+  | st, .lit l, alts, st', h => by
+      cases l with
+      | int k =>
+          simp only [shapeAlts, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h; exact fun hc => hc
+      | bool b =>
+          simp only [shapeAlts, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h; exact fun hc => hc
+      | set sl =>
+          simp only [shapeAlts, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h; exact fun hc => hc
+  | st, .ident x, alts, st', h => by
+      intro hc
+      simp only [shapeAlts] at h
+      split at h
+      · rename_i vals hvals
+        exact shapeIntVarAlts_cacheOk taken x.name vals h hc
+      · split at h
+        · rename_i us hus
+          split at h
+          · unfold shapeSetVarAlts at h
+            cases hb : shapeSetBits taken st x.name us with
+            | none => simp [hb] at h
+            | some q =>
+              obtain ⟨bits, st1⟩ := q
+              simp only [hb, Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              exact shapeSetBits_cacheOk taken x.name us hb hc
+          · simp at h
+        · split at h
+          · simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h; exact hc
+          · simp at h
+
+theorem shapeAltsList_cacheOk {L : ShapeLookup} (taken : List String) :
+    ∀ {st : ShapeState} {flat : List BasicExpr} {alts : List (List ShapeAlt)}
+      {st' : ShapeState},
+      shapeAltsList L taken st flat = some (alts, st') →
+      st.CacheOk → st'.CacheOk
+  | st, [], alts, st', h => by
+      simp only [shapeAltsList, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact fun hc => hc
+  | st, e :: es, alts, st', h => by
+      intro hc
+      simp only [shapeAltsList] at h
+      cases ha : shapeAlts L taken st e with
+      | none => simp [ha] at h
+      | some p =>
+        obtain ⟨as, st1⟩ := p
+        simp only [ha] at h
+        cases hr : shapeAltsList L taken st1 es with
+        | none => simp [hr] at h
+        | some q =>
+          obtain ⟨rest, st2⟩ := q
+          simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact shapeAltsList_cacheOk taken hr (shapeAlts_cacheOk taken ha hc)
+
+theorem shapeIntVarAlts_newChecked {m : Model} {taken : List String} {x : String}
+    {env : StaticEnv} {vals : List Int} :
+    ∀ {st : ShapeState} {alts : List ShapeAlt} {st' : ShapeState},
+      shapeIntVarAlts taken st x vals = some (alts, st') →
+      (hx : ∃ isVar, env (Ident.mk x) = some (.base .int, isVar)) →
+      (hc : st.CacheOk) →
+      (henvAux : ∀ a ∈ st'.aux, env (Ident.mk a.name) = some (.base a.ty.base, true)) →
+      st.NewChecked env st' ∧
+        ∀ a ∈ alts, ∀ y ∈ a.pos ++ a.neg,
+          ∃ isVar, env (Ident.mk y) = some (.base .bool, isVar)
+  | st, alts, st', h, hx, hc, henvAux => by
+      induction vals generalizing st alts st' with
+      | nil =>
+          simp only [shapeIntVarAlts, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ⟨ShapeState.newChecked_refl env st, by intro a ha; simp at ha⟩
+      | cons v vs ih =>
+          simp only [shapeIntVarAlts] at h
+          cases hf : st.freshBool taken (.eq x v) with
+          | mk b st1 =>
+            cases hr : shapeIntVarAlts taken st1 x vs with
+            | none => simp [hf, hr] at h
+            | some q =>
+              obtain ⟨alts1, st2⟩ := q
+              simp only [hf, hr, Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              have haux1 : (⟨b, .par .bool, ShapeKind.eq x v⟩ : ShapeAux) ∈ st1.aux := by
+                simpa [ShapeKind.ty] using ShapeState.freshAux_aux_mem hf hc
+              have hsub : ∀ a ∈ st1.aux, a ∈ st2.aux :=
+                shapeIntVarAlts_aux_subset taken x vs hr
+              have haux2 : (⟨b, .par .bool, ShapeKind.eq x v⟩ : ShapeAux) ∈ st2.aux :=
+                hsub _ haux1
+              have hb : env (Ident.mk b) = some (.base .bool, true) :=
+                env_bool_of_aux henvAux haux2
+              have hnew1 : st.NewChecked env st1 :=
+                ShapeState.freshBool_newChecked hf hc
+                  (checkable_eq hx ⟨true, hb⟩)
+              have hrec := ih st1 alts1 st2 hr
+                (ShapeState.freshAux_cacheOk hf hc) henvAux
+              refine ⟨ShapeState.newChecked_trans hnew1 hrec.1, ?_⟩
+              intro a ha y hy
+              rcases List.mem_cons.mp ha with rfl | ha
+              · simp only [ShapeAlt.pos, ShapeAlt.neg, List.nil_append,
+                  List.append_nil, List.mem_singleton] at hy
+                subst hy
+                exact ⟨true, hb⟩
+              · exact hrec.2 a ha y hy
+
+theorem shapeSetBits_newChecked {m : Model} {taken : List String} {S : String}
+    {env : StaticEnv} {us : List Int} :
+    ∀ {st : ShapeState} {bits : List (Int × String)} {st' : ShapeState},
+      shapeSetBits taken st S us = some (bits, st') →
+      (hS : ∃ isVar, env (Ident.mk S) = some (.base .setOfInt, isVar)) →
+      (hc : st.CacheOk) →
+      (henvAux : ∀ a ∈ st'.aux, env (Ident.mk a.name) = some (.base a.ty.base, true)) →
+      st.NewChecked env st' ∧
+        ∀ p ∈ bits, ∃ isVar, env (Ident.mk p.2) = some (.base .bool, isVar)
+  | st, bits, st', h, hS, hc, henvAux => by
+      induction us generalizing st bits st' with
+      | nil =>
+          simp only [shapeSetBits, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ⟨ShapeState.newChecked_refl env st, by intro p hp; simp at hp⟩
+      | cons v vs ih =>
+          simp only [shapeSetBits] at h
+          cases hf : st.freshBool taken (.member S v) with
+          | mk b st1 =>
+            cases hr : shapeSetBits taken st1 S vs with
+            | none => simp [hf, hr] at h
+            | some q =>
+              obtain ⟨bits1, st2⟩ := q
+              simp only [hf, hr, Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              have haux1 : (⟨b, .par .bool, ShapeKind.member S v⟩ : ShapeAux) ∈ st1.aux := by
+                simpa [ShapeKind.ty] using ShapeState.freshAux_aux_mem hf hc
+              have hsub : ∀ a ∈ st1.aux, a ∈ st2.aux :=
+                shapeSetBits_aux_subset taken S vs hr
+              have haux2 : (⟨b, .par .bool, ShapeKind.member S v⟩ : ShapeAux) ∈ st2.aux :=
+                hsub _ haux1
+              have hb : env (Ident.mk b) = some (.base .bool, true) :=
+                env_bool_of_aux henvAux haux2
+              have hnew1 : st.NewChecked env st1 :=
+                ShapeState.freshBool_newChecked hf hc
+                  (checkable_member hS ⟨true, hb⟩)
+              have hrec := ih st1 bits1 st2 hr
+                (ShapeState.freshAux_cacheOk hf hc) henvAux
+              refine ⟨ShapeState.newChecked_trans hnew1 hrec.1, ?_⟩
+              intro p hp
+              rcases List.mem_cons.mp hp with rfl | hp
+              · exact ⟨true, hb⟩
+              · exact hrec.2 p hp
+
+theorem shapeAltOfBits_names {bits : List (Int × String)} {sub : List Int} :
+    ∀ y ∈ (shapeAltOfBits bits sub).pos ++ (shapeAltOfBits bits sub).neg,
+      ∃ p ∈ bits, p.2 = y := by
+  intro y hy
+  unfold shapeAltOfBits at hy
+  rcases List.mem_append.mp hy with hy | hy
+  · obtain ⟨p, hp, hpy⟩ := List.mem_filterMap.mp hy
+    refine ⟨p, hp, ?_⟩
+    split at hpy
+    · simp at hpy; exact hpy
+    · simp at hpy
+  · obtain ⟨p, hp, hpy⟩ := List.mem_filterMap.mp hy
+    refine ⟨p, hp, ?_⟩
+    split at hpy
+    · simp at hpy
+    · simp at hpy; exact hpy
+
+theorem shapeBoolVarAlts_names (x : String) :
+    ∀ a ∈ shapeBoolVarAlts x, ∀ y ∈ a.pos ++ a.neg, y = x := by
+  intro a ha y hy
+  simp only [shapeBoolVarAlts, List.mem_cons, List.not_mem_nil, or_false] at ha
+  rcases ha with rfl | rfl <;>
+    simp_all
+
+theorem shapeAlts_newChecked {m : Model} {taken : List String} {env : StaticEnv} :
+    ∀ {st : ShapeState} {e : BasicExpr} {alts : List ShapeAlt} {st' : ShapeState},
+      shapeAlts (ShapeLookup.spec m) taken st e = some (alts, st') →
+      WellFormed fullSig m →
+      (∀ y ∈ setTaken m, y ∈ taken) →
+      (∀ y ∈ taken, env (Ident.mk y) = m.staticEnv (Ident.mk y)) →
+      (hc : st.CacheOk) →
+      (henvAux : ∀ a ∈ st'.aux, env (Ident.mk a.name) = some (.base a.ty.base, true)) →
+      st.NewChecked env st' ∧
+        ∀ a ∈ alts, ∀ y ∈ a.pos ++ a.neg,
+          ∃ isVar, env (Ident.mk y) = some (.base .bool, isVar)
+  | st, .lit l, alts, st', h, hwf, hsup, hsrcenv, hc, henvAux => by
+      cases l with
+      | int k =>
+          simp only [shapeAlts, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ⟨ShapeState.newChecked_refl env st,
+            by
+              intro a ha y hy
+              simp only [List.mem_singleton] at ha
+              subst ha
+              simp at hy⟩
+      | bool b =>
+          simp only [shapeAlts, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ⟨ShapeState.newChecked_refl env st,
+            by
+              intro a ha y hy
+              simp only [List.mem_singleton] at ha
+              subst ha
+              simp at hy⟩
+      | set sl =>
+          simp only [shapeAlts, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ⟨ShapeState.newChecked_refl env st,
+            by
+              intro a ha y hy
+              simp only [List.mem_singleton] at ha
+              subst ha
+              simp at hy⟩
+  | st, .ident x, alts, st', h, hwf, hsup, hsrcenv, hc, henvAux => by
+      simp only [shapeAlts] at h
+      split at h
+      · rename_i vals hvals
+        have hx : ∃ isVar, env (Ident.mk x.name) =
+            some (.base .int, isVar) :=
+          ⟨true, by
+            rw [hsrcenv x.name (hsup x.name (modelIntValues?_taken hvals))]
+            exact modelIntValues?_staticEnv hwf hvals⟩
+        exact shapeIntVarAlts_newChecked (m := m) h hx hc henvAux
+      · split at h
+        · rename_i us hus
+          split at h
+          · rename_i hle
+            have hS : ∃ isVar, env (Ident.mk x.name) =
+                some (.base .setOfInt, isVar) :=
+              ⟨true, by
+                rw [hsrcenv x.name (hsup x.name (modelSetUniverse?_taken hus))]
+                exact modelSetUniverse?_staticEnv hwf hus⟩
+            unfold shapeSetVarAlts at h
+            cases hb : shapeSetBits taken st x.name us with
+            | none => simp [hb] at h
+            | some q =>
+              obtain ⟨bits, st1⟩ := q
+              simp only [hb, Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              obtain ⟨hnew, hbits⟩ :=
+                shapeSetBits_newChecked (m := m) hb hS hc henvAux
+              refine ⟨hnew, ?_⟩
+              intro a ha y hy
+              obtain ⟨sub, hsub, rfl⟩ := List.mem_map.mp ha
+              obtain ⟨p, hp, hpy⟩ := shapeAltOfBits_names (bits := bits) y hy
+              subst hpy
+              exact hbits p hp
+          · simp at h
+        · split at h
+          · rename_i hb
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            have hxbool : ∃ isVar, env (Ident.mk x.name) =
+                some (.base .bool, isVar) :=
+              ⟨true, by
+                rw [hsrcenv x.name (hsup x.name (modelIsBool?_taken hb))]
+                exact modelIsBool?_staticEnv hwf hb⟩
+            refine ⟨ShapeState.newChecked_refl env st, ?_⟩
+            intro a ha y hy
+            have hyx : y = x.name := shapeBoolVarAlts_names x.name a ha y hy
+            subst hyx
+            exact hxbool
+          · simp at h
+
+theorem shapeAltsList_newChecked {m : Model} {taken : List String} {env : StaticEnv} :
+    ∀ {st : ShapeState} {flat : List BasicExpr} {alts : List (List ShapeAlt)}
+      {st' : ShapeState},
+      shapeAltsList (ShapeLookup.spec m) taken st flat = some (alts, st') →
+      WellFormed fullSig m →
+      (∀ y ∈ setTaken m, y ∈ taken) →
+      (∀ y ∈ taken, env (Ident.mk y) = m.staticEnv (Ident.mk y)) →
+      (hc : st.CacheOk) →
+      (henvAux : ∀ a ∈ st'.aux, env (Ident.mk a.name) = some (.base a.ty.base, true)) →
+      st.NewChecked env st' ∧
+        ∀ as ∈ alts, ∀ a ∈ as, ∀ y ∈ a.pos ++ a.neg,
+          ∃ isVar, env (Ident.mk y) = some (.base .bool, isVar)
+  | st, [], alts, st', h, hwf, hsup, hsrcenv, hc, henvAux => by
+      simp only [shapeAltsList, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨ShapeState.newChecked_refl env st, by intro as has; simp at has⟩
+  | st, e :: es, alts, st', h, hwf, hsup, hsrcenv, hc, henvAux => by
+      simp only [shapeAltsList] at h
+      cases ha : shapeAlts (ShapeLookup.spec m) taken st e with
+      | none => simp [ha] at h
+      | some p =>
+        obtain ⟨as, st1⟩ := p
+        simp only [ha] at h
+        cases hr : shapeAltsList (ShapeLookup.spec m) taken st1 es with
+        | none => simp [hr] at h
+        | some q =>
+          obtain ⟨rest, st2⟩ := q
+          simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          have hsub : ∀ a ∈ st1.aux, a ∈ st2.aux :=
+            shapeAltsList_aux_subset taken hr
+          have henvAux1 : ∀ a ∈ st1.aux,
+              env (Ident.mk a.name) = some (.base a.ty.base, true) :=
+            fun a ha' => henvAux a (hsub a ha')
+          have h1 := shapeAlts_newChecked ha hwf hsup hsrcenv hc henvAux1
+          have h2 := shapeAltsList_newChecked hr hwf hsup hsrcenv
+            (shapeAlts_cacheOk taken ha hc) henvAux
+          refine ⟨ShapeState.newChecked_trans h1.1 h2.1, ?_⟩
+          intro as' has' a ha' y hy
+          rcases List.mem_cons.mp has' with rfl | has'
+          · exact h1.2 a ha' y hy
+          · exact h2.2 as' has' a ha' y hy
+
+theorem boolClause_check_two {env : StaticEnv} {neg pos : List String}
+    (h : ∀ x ∈ neg ++ pos,
+      ∃ isVar, env (Ident.mk x) = some (.base .bool, isVar)) :
+    Forall2 (Expr.checkArg env)
+      [.array (neg.map shapeName), .array (pos.map shapeName)]
+      [.array .int (.var (.par .bool)), .array .int (.var (.par .bool))] :=
+  ⟨checkArg_array_bool_names _ (fun x hx => h x (List.mem_append_left _ hx)),
+   checkArg_array_bool_names _ (fun x hx => h x (List.mem_append_right _ hx)),
+   trivial⟩
+
+theorem shapeTableClause_check {env : StaticEnv} {c : ShapeCombo}
+    (h : ∀ x ∈ c.neg ++ c.pos,
+      ∃ isVar, env (Ident.mk x) = some (.base .bool, isVar)) :
+    ShapeState.ConstraintChecked env (shapeTableClause c) := by
+  refine ⟨_, SigEnv.mem_of_eq_singleton fullSig_bool_clause, ?_⟩
+  unfold shapeTableClause
+  exact boolClause_check_two h
+
+theorem shapeTableClauses_newChecked {name : String}
+    {pack : List Value → List Value} {cs : List ShapeCombo} {env : StaticEnv}
+    (h : ∀ c ∈ cs, ∀ x ∈ c.neg ++ c.pos,
+      ∃ isVar, env (Ident.mk x) = some (.base .bool, isVar)) :
+    ∀ d ∈ shapeTableClauses name pack cs, ShapeState.ConstraintChecked env d := by
+  intro d hd
+  unfold shapeTableClauses at hd
+  obtain ⟨c, hc, hcd⟩ := List.mem_filterMap.mp hd
+  by_cases hb : fullInterpB (Ident.mk name) (pack c.vals) = true
+  · rw [if_pos hb] at hcd
+    simp at hcd
+  · rw [if_neg hb] at hcd
+    simp only [Option.some.injEq] at hcd
+    subst hcd
+    exact shapeTableClause_check (h c hc)
+
+theorem shapeCombos_names {alts : List (List ShapeAlt)} {P : String → Prop}
+    (h : ∀ as ∈ alts, ∀ a ∈ as, ∀ x ∈ a.pos ++ a.neg, P x) :
+    ∀ c ∈ shapeCombos alts, ∀ x ∈ c.neg ++ c.pos, P x := by
+  induction alts with
+  | nil =>
+      intro c hc x hx
+      simp only [shapeCombos, List.mem_singleton] at hc
+      subst hc
+      simp at hx
+  | cons as rest ih =>
+      intro c hc x hx
+      simp only [shapeCombos, List.mem_flatMap, List.mem_map] at hc
+      obtain ⟨c0, hc0, a, ha, rfl⟩ := hc
+      simp only [ShapeCombo.neg, ShapeCombo.pos] at hx
+      rcases List.mem_append.mp hx with hx | hx
+      · rcases List.mem_append.mp hx with hx | hx
+        · exact h as (by simp) a ha x (List.mem_append_right _ hx)
+        · exact ih (fun as' has' a' ha' x' hx' =>
+            h as' (List.mem_cons_of_mem _ has') a' ha' x' hx')
+            c0 hc0 x (List.mem_append_left _ hx)
+      · rcases List.mem_append.mp hx with hx | hx
+        · exact h as (by simp) a ha x (List.mem_append_left _ hx)
+        · exact ih (fun as' has' a' ha' x' hx' =>
+            h as' (List.mem_cons_of_mem _ has') a' ha' x' hx')
+            c0 hc0 x (List.mem_append_right _ hx)
+
+
+/-! ## Static checking transfers for the extended pass -/
+
+theorem fullSig_array_bool_element :
+    fullSig (Ident.mk "array_bool_element") =
+      [[.basic (.var (.par .int)), .array .int (.par .bool),
+        .basic (.var (.par .bool))]] := by
+  simp [fullSig, globalsSig, stdSig]
+
+theorem fullSig_array_set_element :
+    fullSig (Ident.mk "array_set_element") =
+      [[.basic (.var (.par .int)), .array .int (.par .setOfInt),
+        .basic (.var (.par .setOfInt))]] := by
+  simp [fullSig, globalsSig, stdSig]
+
+theorem fullSig_array_var_bool_element_nonshifted_sig :
+    fullSig (Ident.mk "array_var_bool_element") =
+      fullSig (Ident.mk "array_var_bool_element_nonshifted") := by
+  simp [fullSig, globalsSig, stdSig]
+
+theorem fullSig_array_var_int_element_nonshifted_sig :
+    fullSig (Ident.mk "array_var_int_element") =
+      fullSig (Ident.mk "array_var_int_element_nonshifted") := by
+  simp [fullSig, globalsSig, stdSig]
+
+theorem fullSig_array_var_set_element_nonshifted_sig :
+    fullSig (Ident.mk "array_var_set_element") =
+      fullSig (Ident.mk "array_var_set_element_nonshifted") := by
+  simp [fullSig, globalsSig, stdSig]
+
+theorem fullSig_set_in_dom :
+    fullSig (Ident.mk "set_in") = fullSig (Ident.mk "dom") := by
+  simp [fullSig, globalsSig, stdSig]
+
+theorem accepts_par_to_var {p : BasicParType} {t : BaseType} {isVar : Bool}
+    (h : BasicPredParamType.accepts (.par p) t isVar) :
+    BasicPredParamType.accepts (.var (.par p)) t isVar := by
+  unfold BasicPredParamType.accepts at h ⊢
+  refine ⟨h.1, ?_⟩
+  intro hpar
+  simp [BasicPredParamType.isPar] at hpar
+
+theorem checkBase_par_to_var {env : StaticEnv} {b : BasicExpr} {p : BasicParType}
+    (h : b.checkBase env (.par p)) :
+    b.checkBase env (.var (.par p)) := by
+  cases b with
+  | lit l =>
+      exact accepts_par_to_var h
+  | ident x =>
+      cases hx : env x with
+      | none => simp [BasicExpr.checkBase, hx] at h
+      | some pr =>
+          obtain ⟨ft, iv⟩ := pr
+          cases ft with
+          | base t =>
+              have h' : BasicPredParamType.accepts (.par p) t iv := by
+                simpa [BasicExpr.checkBase, hx] using h
+              simpa [BasicExpr.checkBase, hx] using accepts_par_to_var h'
+          | array n te => simp [BasicExpr.checkBase, hx] at h
+
+theorem checkArg_par_to_var {env : StaticEnv} {e : Expr} {p : BasicParType}
+    (h : Expr.checkArg env e (.array .int (.par p))) :
+    Expr.checkArg env e (.array .int (.var (.par p))) := by
+  cases e with
+  | basic b =>
+      cases b with
+      | lit l =>
+          cases l <;> simp [Expr.checkArg] at h
+      | ident x =>
+          cases hx : env x with
+          | none => simp [Expr.checkArg, hx] at h
+          | some p =>
+              obtain ⟨ft, iv⟩ := p
+              cases ft with
+              | base t => simp [Expr.checkArg, hx] at h
+              | array n te =>
+                  simp only [Expr.checkArg, hx] at h ⊢
+                  exact ⟨h.1, accepts_par_to_var h.2⟩
+  | array es =>
+      simp only [Expr.checkArg] at h ⊢
+      exact ⟨h.1, fun b hb => checkBase_par_to_var (h.2 b hb)⟩
+
+theorem forall2_checkArg_par_var {env : StaticEnv} {p : BasicParType} :
+    ∀ {args : List Expr},
+      Forall2 (Expr.checkArg env) args
+        [.basic (.var (.par .int)), .array .int (.par p),
+         .basic (.var (.par p))] →
+      Forall2 (Expr.checkArg env) args
+        [.basic (.var (.par .int)), .array .int (.var (.par p)),
+         .basic (.var (.par p))]
+  | [], h => by simp [Forall2] at h
+  | [_], h => by simp [Forall2] at h
+  | [_, _], h => by simp [Forall2] at h
+  | a :: b :: c :: rest, h => by
+      simp only [Forall2] at h ⊢
+      exact ⟨h.1, checkArg_par_to_var h.2.1, h.2.2.1, h.2.2.2⟩
+
+theorem checked_array_bool_element_to_var {env : StaticEnv} {args : List Expr}
+    {anns : List Annotation}
+    (h : ShapeState.ConstraintChecked env
+      (ConstraintItem.mk (Ident.mk "array_bool_element") args anns)) :
+    ShapeState.ConstraintChecked env
+      (ConstraintItem.mk (Ident.mk "array_var_bool_element") args anns) := by
+  obtain ⟨params, hp, hfor⟩ := h
+  rw [fullSig_array_bool_element] at hp
+  simp only [List.mem_singleton] at hp
+  subst hp
+  exact ⟨_, SigEnv.mem_of_eq_singleton fullSig_array_var_bool_element,
+    forall2_checkArg_par_var hfor⟩
+
+theorem checked_array_set_element_to_var {env : StaticEnv} {args : List Expr}
+    {anns : List Annotation}
+    (h : ShapeState.ConstraintChecked env
+      (ConstraintItem.mk (Ident.mk "array_set_element") args anns)) :
+    ShapeState.ConstraintChecked env
+      (ConstraintItem.mk (Ident.mk "array_var_set_element") args anns) := by
+  obtain ⟨params, hp, hfor⟩ := h
+  rw [fullSig_array_set_element] at hp
+  simp only [List.mem_singleton] at hp
+  subst hp
+  exact ⟨_, SigEnv.mem_of_eq_singleton fullSig_array_var_set_element,
+    forall2_checkArg_par_var hfor⟩
+
+theorem checked_rename {env : StaticEnv} {c : ConstraintItem} {newName : String}
+    (h : ShapeState.ConstraintChecked env c)
+    (hsig : fullSig (Ident.mk newName) = fullSig c.name) :
+    ShapeState.ConstraintChecked env { c with name := Ident.mk newName } := by
+  obtain ⟨nm, as, anns⟩ := c
+  obtain ⟨params, hp, hfor⟩ := h
+  refine ⟨params, ?_, hfor⟩
+  rw [hsig]
+  exact hp
+
+theorem renameExt_cacheOk {taken : List String} {m : Model}
+    {st : ShapeState} {c : ConstraintItem} {st' : ShapeState}
+    {cs' : List ConstraintItem} {newName : String}
+    (h : renameExt (ShapeLookup.spec m) taken st c newName = some (st', cs')) :
+    st.CacheOk → st'.CacheOk := by
+  obtain ⟨nm, args, anns⟩ := c
+  unfold renameExt at h
+  cases hr : shapeRewriteConstraintL (ShapeLookup.spec m) taken st
+      { name := Ident.mk newName, args := args, anns := anns } with
+  | none =>
+      simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact fun hc => hc
+  | some p =>
+      obtain ⟨st1, cs1⟩ := p
+      simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      intro hc
+      have hr' : shapeRewriteConstraint taken m st
+          { name := Ident.mk newName, args := args, anns := anns } =
+          some (st1, cs1) := by
+        rw [← shapeRewriteConstraintL_spec]
+        exact hr
+      exact shapeRewriteConstraint_cacheOk hr' hc
+
+theorem renameExt_newChecked {taken : List String} {m : Model}
+    {st : ShapeState} {c : ConstraintItem} {st' : ShapeState}
+    {cs' : List ConstraintItem} {env : StaticEnv} {newName : String}
+    (h : renameExt (ShapeLookup.spec m) taken st c newName = some (st', cs'))
+    (hcheck' : ShapeState.ConstraintChecked env { c with name := Ident.mk newName })
+    (hc : st.CacheOk)
+    (hwf : WellFormed fullSig m)
+    (hsup : ∀ y ∈ setTaken m, y ∈ taken)
+    (hsrcenv : ∀ y ∈ taken, env (Ident.mk y) = m.staticEnv (Ident.mk y))
+    (henvAux : ∀ a ∈ st'.aux, env (Ident.mk a.name) = some (.base a.ty.base, true)) :
+    st.NewChecked env (st'.emitList cs') := by
+  obtain ⟨nm, args, anns⟩ := c
+  unfold renameExt at h
+  cases hr : shapeRewriteConstraintL (ShapeLookup.spec m) taken st
+      { name := Ident.mk newName, args := args, anns := anns } with
+  | none =>
+      simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ShapeState.newChecked_emit hcheck'
+  | some p =>
+      obtain ⟨st1, cs1⟩ := p
+      simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      have hr' : shapeRewriteConstraint taken m st
+          { name := Ident.mk newName, args := args, anns := anns } =
+          some (st1, cs1) := by
+        rw [← shapeRewriteConstraintL_spec]
+        exact hr
+      exact shapeRewriteConstraint_newChecked hr' hcheck' hc hwf hsup hsrcenv henvAux
+
+theorem shapeRewriteConstraintExt_cacheOk {taken : List String} {m : Model}
+    {st : ShapeState} {c : ConstraintItem} {st' : ShapeState}
+    {cs' : List ConstraintItem}
+    (h : shapeRewriteConstraintExt (ShapeLookup.spec m) taken st c = some (st', cs')) :
+    st.CacheOk → st'.CacheOk := by
+  rcases c with ⟨nm, args, anns⟩
+  unfold shapeRewriteConstraintExt at h
+  split at h
+  · rename_i flat tys pack htab
+    split at h
+    · rename_i hcount
+      cases halt : shapeAltsList (ShapeLookup.spec m) taken st flat with
+      | none => simp [halt] at h
+      | some p =>
+        obtain ⟨alts, st1⟩ := p
+        simp only [halt, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact shapeAltsList_cacheOk taken halt
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact fun hc => hc
+  · split at h
+    case h_1 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_var_bool_element_nonshifted" :=
+        ident_eq_of_name hnm
+      subst nm
+      exact renameExt_cacheOk h
+    case h_2 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_var_int_element_nonshifted" :=
+        ident_eq_of_name hnm
+      subst nm
+      exact renameExt_cacheOk h
+    case h_3 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_var_set_element_nonshifted" :=
+        ident_eq_of_name hnm
+      subst nm
+      exact renameExt_cacheOk h
+    case h_4 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_bool_element" := ident_eq_of_name hnm
+      subst nm
+      exact renameExt_cacheOk h
+    case h_5 =>
+      rename_i xarg sarg hnm hargs
+      have hnm' : nm = Ident.mk "dom" := ident_eq_of_name hnm
+      have hargs' : args = [.basic xarg, .basic sarg] := hargs
+      subst nm
+      subst args
+      have hLset := shapeRewriteConstraintL_dom_setIn (m := m) (taken := taken)
+        (st := st) h
+      have hr' : shapeRewriteConstraint taken m st
+          (shapeConstraint "set_in" [.basic xarg, .basic sarg]) = some (st', cs') := by
+        rw [← shapeRewriteConstraintL_spec]
+        exact hLset
+      exact shapeRewriteConstraint_cacheOk hr'
+    case h_6 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_set_element" := ident_eq_of_name hnm
+      subst nm
+      exact renameExt_cacheOk h
+    case h_7 => simp at h
+
+theorem shapeRewriteConstraintExt_newChecked {taken : List String} {m : Model}
+    {st : ShapeState} {c : ConstraintItem} {st' : ShapeState}
+    {cs' : List ConstraintItem} {env : StaticEnv}
+    (h : shapeRewriteConstraintExt (ShapeLookup.spec m) taken st c = some (st', cs'))
+    (hcheck : ShapeState.ConstraintChecked env c)
+    (hc : st.CacheOk)
+    (hwf : WellFormed fullSig m)
+    (hsup : ∀ y ∈ setTaken m, y ∈ taken)
+    (hsrcenv : ∀ y ∈ taken, env (Ident.mk y) = m.staticEnv (Ident.mk y))
+    (henvAux : ∀ a ∈ st'.aux, env (Ident.mk a.name) = some (.base a.ty.base, true)) :
+    st.NewChecked env (st'.emitList cs') := by
+  rcases c with ⟨nm, args, anns⟩
+  unfold shapeRewriteConstraintExt at h
+  split at h
+  · rename_i flat tys pack htab
+    split at h
+    · rename_i hcount
+      cases halt : shapeAltsList (ShapeLookup.spec m) taken st flat with
+      | none => simp [halt] at h
+      | some p =>
+        obtain ⟨alts, st1⟩ := p
+        simp only [halt, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        have hrec := shapeAltsList_newChecked halt hwf hsup hsrcenv hc henvAux
+        refine ShapeState.newChecked_trans hrec.1 ?_
+        exact ShapeState.newChecked_emitList (fun d hd =>
+          shapeTableClauses_newChecked
+            (fun cc hcc x hx => shapeCombos_names hrec.2 cc hcc x hx) d hd)
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ShapeState.newChecked_emit hcheck
+  · split at h
+    case h_1 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_var_bool_element_nonshifted" :=
+        ident_eq_of_name hnm
+      subst nm
+      exact renameExt_newChecked h
+        (checked_rename hcheck fullSig_array_var_bool_element_nonshifted_sig)
+        hc hwf hsup hsrcenv henvAux
+    case h_2 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_var_int_element_nonshifted" :=
+        ident_eq_of_name hnm
+      subst nm
+      exact renameExt_newChecked h
+        (checked_rename hcheck fullSig_array_var_int_element_nonshifted_sig)
+        hc hwf hsup hsrcenv henvAux
+    case h_3 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_var_set_element_nonshifted" :=
+        ident_eq_of_name hnm
+      subst nm
+      exact renameExt_newChecked h
+        (checked_rename hcheck fullSig_array_var_set_element_nonshifted_sig)
+        hc hwf hsup hsrcenv henvAux
+    case h_4 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_bool_element" := ident_eq_of_name hnm
+      subst nm
+      exact renameExt_newChecked h
+        (checked_array_bool_element_to_var hcheck)
+        hc hwf hsup hsrcenv henvAux
+    case h_5 =>
+      rename_i xarg sarg hnm hargs
+      have hnm' : nm = Ident.mk "dom" := ident_eq_of_name hnm
+      have hargs' : args = [.basic xarg, .basic sarg] := hargs
+      subst nm
+      subst args
+      have hLset := shapeRewriteConstraintL_dom_setIn (m := m) (taken := taken)
+        (st := st) h
+      have hr' : shapeRewriteConstraint taken m st
+          (shapeConstraint "set_in" [.basic xarg, .basic sarg]) = some (st', cs') := by
+        rw [← shapeRewriteConstraintL_spec]
+        exact hLset
+      obtain ⟨params, hp, hfor⟩ := hcheck
+      have hcheck' : ShapeState.ConstraintChecked env
+          (shapeConstraint "set_in" [.basic xarg, .basic sarg]) :=
+        ⟨params, by simpa [shapeConstraint, fullSig_set_in_dom] using hp, hfor⟩
+      exact shapeRewriteConstraint_newChecked hr' hcheck' hc hwf hsup hsrcenv henvAux
+    case h_6 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_set_element" := ident_eq_of_name hnm
+      subst nm
+      exact renameExt_newChecked h
+        (checked_array_set_element_to_var hcheck)
+        hc hwf hsup hsrcenv henvAux
+    case h_7 => simp at h
+
 /-- **The shape traversal preserves static checking** when every source
     constraint is checked in the fixed environment. -/
 theorem shapeExpandConstraints_newChecked {taken : List String} {m : Model}
@@ -2406,26 +3469,48 @@ theorem shapeExpandConstraints_newChecked {taken : List String} {m : Model}
       exact Or.inl hc
   | cons c cs ih =>
       simp only [shapeExpandConstraints] at h
-      cases hr : shapeRewriteConstraint taken m st c with
-      | none => simp [hr] at h
+      cases he : shapeRewriteConstraintExt (ShapeLookup.spec m) taken st c with
       | some p =>
           obtain ⟨st1, cs'⟩ := p
-          simp only [hr] at h
+          simp only [he] at h
           have hsub : ∀ a ∈ st1.aux, a ∈ stF.aux := by
             intro a ha
             exact shapeExpandConstraints_aux_subset (st := st1.emitList cs') h a ha
           have henvAux1 : ∀ a ∈ st1.aux,
               env (Ident.mk a.name) = some (.base a.ty.base, true) :=
             fun a ha => henvAux a (hsub a ha)
-          have hc1 : st1.CacheOk := shapeRewriteConstraint_cacheOk hr hc
+          have hc1 : st1.CacheOk := shapeRewriteConstraintExt_cacheOk he hc
           have hcE : (st1.emitList cs').CacheOk :=
             ShapeState.emitList_cacheOk hc1
-          have hnew := shapeRewriteConstraint_newChecked hr (hsource c (by simp))
+          have hnew := shapeRewriteConstraintExt_newChecked he (hsource c (by simp))
             hc hwf hsup hsrcenv henvAux1
           have hchecked' : (st1.emitList cs').CheckedIn env :=
             ShapeState.checkedIn_of_new hchecked hnew
           exact ShapeState.newChecked_trans hnew
-            (ih h hchecked' hcE (fun c' hc' => hsource c' (List.mem_cons_of_mem _ hc')))
+            (ih h hchecked' hcE (fun c' hc' =>
+              hsource c' (List.mem_cons_of_mem _ hc')))
+      | none =>
+          cases hr : shapeRewriteConstraint taken m st c with
+          | none => simp [he, hr] at h
+          | some p =>
+              obtain ⟨st1, cs'⟩ := p
+              simp only [he, hr] at h
+              have hsub : ∀ a ∈ st1.aux, a ∈ stF.aux := by
+                intro a ha
+                exact shapeExpandConstraints_aux_subset (st := st1.emitList cs') h a ha
+              have henvAux1 : ∀ a ∈ st1.aux,
+                  env (Ident.mk a.name) = some (.base a.ty.base, true) :=
+                fun a ha => henvAux a (hsub a ha)
+              have hc1 : st1.CacheOk := shapeRewriteConstraint_cacheOk hr hc
+              have hcE : (st1.emitList cs').CacheOk :=
+                ShapeState.emitList_cacheOk hc1
+              have hnew := shapeRewriteConstraint_newChecked hr (hsource c (by simp))
+                hc hwf hsup hsrcenv henvAux1
+              have hchecked' : (st1.emitList cs').CheckedIn env :=
+                ShapeState.checkedIn_of_new hchecked hnew
+              exact ShapeState.newChecked_trans hnew
+                (ih h hchecked' hcE (fun c' hc' =>
+                  hsource c' (List.mem_cons_of_mem _ hc')))
 
 /-! ## Provenance of global-named constraints
 
@@ -2464,10 +3549,16 @@ theorem ShapeAux.definition_not_globals (a : ShapeAux) :
   | const v =>
       simpa [ShapeAux.definition, pinBoolConstraint] using bool_not_not_globals
 
+/-- No auxiliary definition is a linear builtin. -/
+theorem ShapeAux.definition_not_linear (a : ShapeAux) :
+    a.definition.name.name ∉ linearPairNames := by
+  obtain ⟨n, ty, k⟩ := a
+  cases k <;> simp [ShapeAux.definition, shapeConstraint, pinBoolConstraint]
+
 /-- Every constraint of `st'` is an old constraint or a core constraint
     (a name outside the ten global families). -/
 def ShapeState.NewNonGlobal (st st' : ShapeState) : Prop :=
-  ∀ c ∈ st'.cons, c ∈ st.cons ∨ c.name.name ∉ globalsNames
+  ∀ c ∈ st'.cons, c ∈ st.cons ∨ GateNeutral c
 
 theorem ShapeState.newNonGlobal_refl (st : ShapeState) : st.NewNonGlobal st :=
   fun _ hc => Or.inl hc
@@ -2481,7 +3572,7 @@ theorem ShapeState.newNonGlobal_trans {st st' st'' : ShapeState}
   · exact Or.inr hc'
 
 theorem ShapeState.newNonGlobal_emit {st : ShapeState} {c : ConstraintItem}
-    (hc : c.name.name ∉ globalsNames) : st.NewNonGlobal (st.emit c) := by
+    (hc : GateNeutral c) : st.NewNonGlobal (st.emit c) := by
   intro c' hc'
   simp only [ShapeState.emit, List.mem_cons] at hc'
   rcases hc' with rfl | hc'
@@ -2490,7 +3581,7 @@ theorem ShapeState.newNonGlobal_emit {st : ShapeState} {c : ConstraintItem}
 
 theorem ShapeState.newNonGlobal_emitList {st : ShapeState}
     {cs : List ConstraintItem}
-    (hall : ∀ c ∈ cs, c.name.name ∉ globalsNames) :
+    (hall : ∀ c ∈ cs, GateNeutral c) :
     st.NewNonGlobal (st.emitList cs) := by
   intro c' hc'
   simp only [ShapeState.emitList, List.mem_append, List.mem_reverse] at hc'
@@ -2506,7 +3597,8 @@ theorem ShapeState.freshAux_newNonGlobal {taken : List String} {st : ShapeState}
   intro c hc
   rcases ShapeState.freshAux_cons_eq_or h c hc with hc' | rfl
   · exact Or.inl hc'
-  · exact Or.inr (ShapeAux.definition_not_globals _)
+  · exact Or.inr (gateNeutral_of_not_linear (ShapeAux.definition_not_globals _)
+      (ShapeAux.definition_not_linear _))
 
 theorem ShapeState.freshBool_newNonGlobal {taken : List String} {st : ShapeState}
     {kind : ShapeKind} {n : String} {st' : ShapeState}
@@ -2643,7 +3735,7 @@ theorem rewriteCard_newNonGlobal {taken : List String} {m : Model} {st : ShapeSt
     {S : String} {k : BasicExpr} {st' : ShapeState}
     {cs' : List ConstraintItem}
     (h : rewriteCard taken m st S k = some (st', cs')) :
-    st.NewNonGlobal st' ∧ (∀ d ∈ cs', d.name.name ∉ globalsNames) := by
+    st.NewNonGlobal st' ∧ (∀ d ∈ cs', GateNeutral d) := by
   unfold rewriteCard at h
   cases hus : (modelSetUniverse? m S).getD [] with
   | nil =>
@@ -2832,13 +3924,50 @@ theorem arrayElemRows_newNonGlobal {taken : List String} {m : Model}
                     (ShapeState.newNonGlobal_trans
                       (memberTerm_newNonGlobal hm) (ih st2 rows' st3 hr))
 
+theorem arrayElemRowsLit_newNonGlobal {taken : List String} {m : Model}
+    {i : BasicExpr} {es : List BasicExpr} {sl : SetLiteral} :
+    ∀ (vals : List Int) (st : ShapeState)
+      (rows : List (Int × List String × String)) (st' : ShapeState),
+      arrayElemRowsLit taken m i es sl st vals = some (rows, st') →
+      st.NewNonGlobal st' := by
+  intro vals
+  induction vals with
+  | nil =>
+      intro st rows st' h
+      simp only [arrayElemRowsLit, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ShapeState.newNonGlobal_refl st
+  | cons v vs ih =>
+      intro st rows st' h
+      simp only [arrayElemRowsLit] at h
+      cases hb : arrayElemBits taken m es st v with
+      | none => simp only [hb] at h; simp at h
+      | some p =>
+          obtain ⟨bits, st1⟩ := p
+          simp only [hb] at h
+          cases hm : memberTerm taken m st1 (.basic (.lit (.set sl))) v with
+          | none => simp only [hm] at h; simp at h
+          | some q =>
+              obtain ⟨tv, st2⟩ := q
+              simp only [hm] at h
+              cases hr : arrayElemRowsLit taken m i es sl st2 vs with
+              | none => simp only [hr] at h; simp at h
+              | some r' =>
+                  obtain ⟨rows', st3⟩ := r'
+                  simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  exact ShapeState.newNonGlobal_trans
+                    (arrayElemBits_newNonGlobal es st bits st1 hb)
+                    (ShapeState.newNonGlobal_trans
+                      (memberTerm_newNonGlobal hm) (ih st2 rows' st3 hr))
+
 theorem arrayElemRow_name_not_globals (i : BasicExpr) (bits : List String)
     (tv : String) : (arrayElemRow i bits tv).name.name ∉ globalsNames := by
   simp [arrayElemRow, shapeConstraint, array_var_bool_element_not_globals]
 
 theorem arrayElemRowList_not_globals (i : BasicExpr) :
     ∀ (rows : List (Int × List String × String)) (c : ConstraintItem),
-      c ∈ arrayElemRowList i rows → c.name.name ∉ globalsNames := by
+      c ∈ arrayElemRowList i rows → GateNeutral c := by
   intro rows
   induction rows with
   | nil =>
@@ -2848,11 +3977,12 @@ theorem arrayElemRowList_not_globals (i : BasicExpr) :
       intro c hc
       simp only [arrayElemRowList, List.mem_cons] at hc
       rcases hc with rfl | hc
-      · exact arrayElemRow_name_not_globals _ _ _
+      · exact gateNeutral_of_not_linear (arrayElemRow_name_not_globals _ _ _)
+          (by simp [arrayElemRow, shapeConstraint])
       · exact ih c hc
 
 theorem shapeRangeChecks_not_globals (i : BasicExpr) (n : Nat) :
-    ∀ c ∈ shapeRangeChecks i n, c.name.name ∉ globalsNames := by
+    ∀ c ∈ shapeRangeChecks i n, GateNeutral c := by
   intro c hc
   cases i with
   | ident x =>
@@ -2882,10 +4012,27 @@ theorem rewriteArrayElem_newNonGlobal {taken : List String} {m : Model}
     {st' : ShapeState} {cs' : List ConstraintItem}
     (h : rewriteArrayElem taken m st i es T = some (st', cs')) :
     st.NewNonGlobal st' ∧
-      (∀ c ∈ cs', c.name.name ∉ globalsNames) := by
+      (∀ c ∈ cs', GateNeutral c) := by
   obtain ⟨vals, rows, hvals, hrows, hcs⟩ := rewriteArrayElem_decomp h
   refine ⟨?_, ?_⟩
   · exact arrayElemRows_newNonGlobal vals st rows st' hrows
+  · intro c hc
+    rw [hcs] at hc
+    rcases List.mem_append.mp hc with hc | hc
+    · exact arrayElemRowList_not_globals i rows c hc
+    · exact shapeRangeChecks_not_globals i es.length c hc
+
+/-- `rewriteArrayElemLit` keeps the state non-global and emits gate-neutral
+    constraints. -/
+theorem rewriteArrayElemLit_newNonGlobal {taken : List String} {m : Model}
+    {st : ShapeState} {i : BasicExpr} {es : List BasicExpr} {sl : SetLiteral}
+    {st' : ShapeState} {cs' : List ConstraintItem}
+    (h : rewriteArrayElemLit taken m st i es sl = some (st', cs')) :
+    st.NewNonGlobal st' ∧
+      (∀ c ∈ cs', GateNeutral c) := by
+  obtain ⟨vals, rows, hvals, hrows, hcs⟩ := rewriteArrayElemLit_decomp h
+  refine ⟨?_, ?_⟩
+  · exact arrayElemRowsLit_newNonGlobal vals st rows st' hrows
   · intro c hc
     rw [hcs] at hc
     rcases List.mem_append.mp hc with hc | hc
@@ -2900,7 +4047,7 @@ theorem shapeRewriteConstraint_newNonGlobal {taken : List String} {m : Model}
     {cs' : List ConstraintItem}
     (h : shapeRewriteConstraint taken m st c = some (st', cs')) :
     st.NewNonGlobal st' ∧
-      (∀ d ∈ cs', d = c ∨ d.name.name ∉ globalsNames) := by
+      (∀ d ∈ cs', d = c ∨ GateNeutral d) := by
   rcases c with ⟨nm, args, anns⟩
   unfold shapeRewriteConstraint at h
   split at h
@@ -3080,6 +4227,46 @@ theorem shapeRewriteConstraint_newNonGlobal {taken : List String} {m : Model}
         exact ⟨ShapeState.newNonGlobal_refl st,
           fun d hd => Or.inl (List.mem_singleton.mp hd)⟩
     case h_2 =>
+      rename_i sl
+      split at h
+      case h_1 =>
+        rename_i i
+        split at h
+        case h_1 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ⟨ShapeState.newNonGlobal_refl st,
+            fun d hd => Or.inl (List.mem_singleton.mp hd)⟩
+        case h_2 =>
+          rename_i vals hvals
+          obtain ⟨hng, hout⟩ := rewriteArrayElemLit_newNonGlobal h
+          exact ⟨hng, fun y hy => Or.inr (hout y hy)⟩
+      case h_2 =>
+        rename_i x
+        split at h
+        case h_1 =>
+          rename_i vals hvals
+          split at h
+          case h_1 =>
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact ⟨ShapeState.newNonGlobal_refl st,
+              fun d hd => Or.inl (List.mem_singleton.mp hd)⟩
+          case h_2 =>
+            rename_i us hus
+            obtain ⟨hng, hout⟩ := rewriteArrayElemLit_newNonGlobal h
+            exact ⟨hng, fun y hy => Or.inr (hout y hy)⟩
+        case h_2 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ⟨ShapeState.newNonGlobal_refl st,
+            fun d hd => Or.inl (List.mem_singleton.mp hd)⟩
+      case h_3 =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨ShapeState.newNonGlobal_refl st,
+          fun d hd => Or.inl (List.mem_singleton.mp hd)⟩
+    case h_3 =>
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨ShapeState.newNonGlobal_refl st,
@@ -3109,14 +4296,398 @@ theorem shapeRewriteConstraint_newNonGlobal {taken : List String} {m : Model}
     exact ⟨ShapeState.newNonGlobal_refl st,
       fun d hd => Or.inl (List.mem_singleton.mp hd)⟩
 
+
+/-! ## Provenance and static checking of the extended table pass -/
+
+/-- The non-linear non-signature table builtins (arrays of literals or
+    variables). -/
+def shapeTableNonLinearNames : List String :=
+  ["array_bool_xor", "all_different_except_0", "array_bool_or", "bool_clause_reif",
+   "array_bool_element", "array_int_element", "array_var_bool_element",
+   "array_var_int_element", "bool_clause", "array_bool_and", "all_different",
+   "array_var_bool_element_nonshifted", "array_var_int_element_nonshifted",
+   "array_int_maximum", "array_int_minimum"]
+
+/-- The linear table builtins: their source argument list is the paired
+    array shape `[array ks, array xs, ...]` with equal lengths. -/
+def shapeTableLinearNames : List String :=
+  ["int_lin_eq", "int_lin_le", "int_lin_ne",
+   "int_lin_eq_reif", "int_lin_le_reif", "int_lin_ne_reif"]
+
+/-- All non-signature table builtins. -/
+def shapeTableExtraNames : List String :=
+  shapeTableNonLinearNames ++ shapeTableLinearNames
+
+theorem shapeTableNames_not_globals : ∀ n ∈ shapeTableNames, n ∉ globalsNames := by
+  decide
+
+theorem shapeTableExtraNames_not_globals :
+    ∀ n ∈ shapeTableExtraNames, n ∉ globalsNames := by
+  decide
+
+theorem shapeTableNames_not_linear : ∀ n ∈ shapeTableNames, n ∉ linearPairNames := by
+  decide
+
+theorem shapeTableNonLinearNames_not_linear :
+    ∀ n ∈ shapeTableNonLinearNames, n ∉ linearPairNames := by
+  decide
+
+theorem shapeTableFlat_name_mem {L : ShapeLookup} {name : String} {args : List Expr}
+    {flat : List BasicExpr} {tys : List ShapeArgType} {pack : List Value → List Value}
+    (h : shapeTableFlat L name args = some (flat, tys, pack)) :
+    name ∈ shapeTableExtraNames ++ shapeTableNames := by
+  unfold shapeTableFlat at h
+  split at h
+  · rename_i hc
+    exact List.mem_append_right _ (List.contains_iff_mem.mp hc)
+  · split at h
+    case h_1 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_2 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_3 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_4 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_5 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_6 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_7 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_8 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_9 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_10 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_11 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_12 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_13 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_14 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_15 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_16 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_17 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_18 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_19 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_20 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_21 => simp [shapeTableExtraNames, shapeTableNonLinearNames, shapeTableLinearNames]
+    case h_22 => simp at h
+
+theorem shapeTableFlat_name_not_globals {L : ShapeLookup} {name : String}
+    {args : List Expr} {flat : List BasicExpr} {tys : List ShapeArgType}
+    {pack : List Value → List Value}
+    (h : shapeTableFlat L name args = some (flat, tys, pack)) :
+    name ∉ globalsNames :=
+  (by decide : ∀ n ∈ shapeTableExtraNames ++ shapeTableNames, n ∉ globalsNames)
+    name (shapeTableFlat_name_mem h)
+
+theorem shapeTableFlat_linear_args {L : ShapeLookup} {name : String}
+    {args : List Expr} {flat : List BasicExpr} {tys : List ShapeArgType}
+    {pack : List Value → List Value}
+    (h : shapeTableFlat L name args = some (flat, tys, pack))
+    (hl : name ∈ linearPairNames) :
+    ∃ as_ xs rest, args = .array as_ :: .array xs :: rest ∧ as_.length = xs.length := by
+  unfold shapeTableFlat at h
+  by_cases hc : shapeTableNames.contains name = true
+  · rw [if_pos hc] at h
+    exact absurd hl (shapeTableNames_not_linear name (List.contains_iff_mem.mp hc))
+  · rw [if_neg hc] at h
+    split at h
+    case h_12 =>
+      rename_i ks xs b
+      exact ⟨ks, xs, [.basic b], rfl, shapeLinFlat_length h⟩
+    case h_13 =>
+      rename_i ks xs b
+      exact ⟨ks, xs, [.basic b], rfl, shapeLinFlat_length h⟩
+    case h_14 =>
+      rename_i ks xs b
+      exact ⟨ks, xs, [.basic b], rfl, shapeLinFlat_length h⟩
+    case h_15 =>
+      rename_i ks xs b r
+      exact ⟨ks, xs, [.basic b, .basic r], rfl, shapeLinReifFlat_length h⟩
+    case h_16 =>
+      rename_i ks xs b r
+      exact ⟨ks, xs, [.basic b, .basic r], rfl, shapeLinReifFlat_length h⟩
+    case h_17 =>
+      rename_i ks xs b r
+      exact ⟨ks, xs, [.basic b, .basic r], rfl, shapeLinReifFlat_length h⟩
+    all_goals simp_all
+
+theorem shapeConstraint_gateNeutral {n : String} {args : List Expr}
+    (h : n ∉ globalsNames) (hl : n ∉ linearPairNames) :
+    GateNeutral (shapeConstraint n args) := by
+  simpa [GateNeutral, shapeConstraint] using
+    gateNeutral_of_not_linear (c := shapeConstraint n args) h hl
+
+theorem shapeTableFlat_gateNeutral {L : ShapeLookup} {name : String}
+    {args : List Expr} {flat : List BasicExpr} {tys : List ShapeArgType}
+    {pack : List Value → List Value} {anns : List Annotation}
+    (h : shapeTableFlat L name args = some (flat, tys, pack)) :
+    GateNeutral (ConstraintItem.mk (Ident.mk name) args anns) := by
+  have hng := shapeTableFlat_name_not_globals h
+  by_cases hl : name ∈ linearPairNames
+  · obtain ⟨as_, xs, rest, hargs, hlen⟩ := shapeTableFlat_linear_args h hl
+    refine ⟨hng, ?_⟩
+    intro _
+    exact ⟨as_, xs, rest, hargs, hlen⟩
+  · exact gateNeutral_of_not_linear
+      (c := ConstraintItem.mk (Ident.mk name) args anns) hng hl
+
+theorem shapeIntVarAlts_newNonGlobal (taken : List String) (x : String) :
+    ∀ (vals : List Int) {st : ShapeState} {alts : List ShapeAlt}
+      {st' : ShapeState},
+      shapeIntVarAlts taken st x vals = some (alts, st') → st.NewNonGlobal st'
+  | [], st, alts, st', h => by
+      simp only [shapeIntVarAlts, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ShapeState.newNonGlobal_refl st
+  | v :: vs, st, alts, st', h => by
+      simp only [shapeIntVarAlts] at h
+      cases hf : st.freshBool taken (.eq x v) with
+      | mk b st1 =>
+        cases hr : shapeIntVarAlts taken st1 x vs with
+        | none => simp [hf, hr] at h
+        | some q =>
+          obtain ⟨alts1, st2⟩ := q
+          simp only [hf, hr, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ShapeState.newNonGlobal_trans
+            (ShapeState.freshBool_newNonGlobal hf)
+            (shapeIntVarAlts_newNonGlobal taken x vs hr)
+
+theorem shapeSetBits_newNonGlobal (taken : List String) (S : String) :
+    ∀ (us : List Int) {st : ShapeState} {bits : List (Int × String)}
+      {st' : ShapeState},
+      shapeSetBits taken st S us = some (bits, st') → st.NewNonGlobal st'
+  | [], st, bits, st', h => by
+      simp only [shapeSetBits, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ShapeState.newNonGlobal_refl st
+  | v :: vs, st, bits, st', h => by
+      simp only [shapeSetBits] at h
+      cases hf : st.freshBool taken (.member S v) with
+      | mk b st1 =>
+        cases hr : shapeSetBits taken st1 S vs with
+        | none => simp [hf, hr] at h
+        | some q =>
+          obtain ⟨bits1, st2⟩ := q
+          simp only [hf, hr, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ShapeState.newNonGlobal_trans
+            (ShapeState.freshBool_newNonGlobal hf)
+            (shapeSetBits_newNonGlobal taken S vs hr)
+
+theorem shapeAlts_newNonGlobal {L : ShapeLookup} (taken : List String) :
+    ∀ {st : ShapeState} {e : BasicExpr} {alts : List ShapeAlt}
+      {st' : ShapeState},
+      shapeAlts L taken st e = some (alts, st') → st.NewNonGlobal st'
+  | st, .lit l, alts, st', h => by
+      cases l with
+      | int k =>
+          simp only [shapeAlts, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ShapeState.newNonGlobal_refl st
+      | bool b =>
+          simp only [shapeAlts, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ShapeState.newNonGlobal_refl st
+      | set sl =>
+          simp only [shapeAlts, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ShapeState.newNonGlobal_refl st
+  | st, .ident x, alts, st', h => by
+      simp only [shapeAlts] at h
+      split at h
+      · rename_i vals hvals
+        exact shapeIntVarAlts_newNonGlobal taken x.name vals h
+      · split at h
+        · rename_i us hus
+          split at h
+          · rename_i hle
+            unfold shapeSetVarAlts at h
+            cases hb : shapeSetBits taken st x.name us with
+            | none => simp [hb] at h
+            | some q =>
+              obtain ⟨bits, st1⟩ := q
+              simp only [hb, Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              exact shapeSetBits_newNonGlobal taken x.name us hb
+          · simp at h
+        · split at h
+          · rename_i hb
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact ShapeState.newNonGlobal_refl st
+          · simp at h
+
+theorem shapeAltsList_newNonGlobal {L : ShapeLookup} (taken : List String) :
+    ∀ {st : ShapeState} {flat : List BasicExpr} {alts : List (List ShapeAlt)}
+      {st' : ShapeState},
+      shapeAltsList L taken st flat = some (alts, st') → st.NewNonGlobal st'
+  | st, [], alts, st', h => by
+      simp only [shapeAltsList, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ShapeState.newNonGlobal_refl st
+  | st, e :: es, alts, st', h => by
+      simp only [shapeAltsList] at h
+      cases ha : shapeAlts L taken st e with
+      | none => simp [ha] at h
+      | some p =>
+        obtain ⟨as, st1⟩ := p
+        simp only [ha] at h
+        cases hr : shapeAltsList L taken st1 es with
+        | none => simp [hr] at h
+        | some q =>
+          obtain ⟨rest, st2⟩ := q
+          simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ShapeState.newNonGlobal_trans
+            (shapeAlts_newNonGlobal taken ha)
+            (shapeAltsList_newNonGlobal taken hr)
+
+theorem shapeTableClause_gateNeutral (c : ShapeCombo) :
+    GateNeutral (shapeTableClause c) := by
+  unfold shapeTableClause
+  exact shapeConstraint_gateNeutral
+    (by decide : "bool_clause" ∉ globalsNames)
+    (by decide : "bool_clause" ∉ linearPairNames)
+
+theorem shapeTableClauses_gateNeutral (name : String) (pack : List Value → List Value)
+    (cs : List ShapeCombo) :
+    ∀ d ∈ shapeTableClauses name pack cs, GateNeutral d := by
+  intro d hd
+  unfold shapeTableClauses at hd
+  obtain ⟨c, hc, hcd⟩ := List.mem_filterMap.mp hd
+  by_cases hb : fullInterpB (Ident.mk name) (pack c.vals) = true
+  · rw [if_pos hb] at hcd
+    simp at hcd
+  · rw [if_neg hb] at hcd
+    simp only [Option.some.injEq] at hcd
+    subst hcd
+    exact shapeTableClause_gateNeutral c
+
+theorem renameExt_newNonGlobal {taken : List String} {m : Model}
+    {st : ShapeState} {c : ConstraintItem} {st' : ShapeState}
+    {cs' : List ConstraintItem} {newName : String}
+    (h : renameExt (ShapeLookup.spec m) taken st c newName = some (st', cs'))
+    (hng : newName ∉ globalsNames) (hnl : newName ∉ linearPairNames) :
+    st.NewNonGlobal st' ∧ ∀ d ∈ cs', GateNeutral d := by
+  obtain ⟨nm, args, anns⟩ := c
+  simp only [renameExt] at h
+  cases hr : shapeRewriteConstraintL (ShapeLookup.spec m) taken st
+      { name := Ident.mk newName, args := args, anns := anns } with
+  | none =>
+      simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      refine ⟨ShapeState.newNonGlobal_refl st, ?_⟩
+      intro d hd
+      rw [List.mem_singleton] at hd
+      subst hd
+      exact gateNeutral_of_not_linear (c :=
+        ConstraintItem.mk (Ident.mk newName) args anns) hng hnl
+  | some p =>
+      obtain ⟨st1, cs1⟩ := p
+      simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      have hr' : shapeRewriteConstraint taken m st
+          (ConstraintItem.mk (Ident.mk newName) args anns) = some (st1, cs1) := by
+        rw [← shapeRewriteConstraintL_spec]
+        exact hr
+      obtain ⟨hng', hout⟩ := shapeRewriteConstraint_newNonGlobal hr'
+      refine ⟨hng', ?_⟩
+      intro d hd
+      rcases hout d hd with rfl | hd'
+      · exact gateNeutral_of_not_linear (c :=
+          ConstraintItem.mk (Ident.mk newName) args anns) hng hnl
+      · exact hd'
+
+theorem shapeRewriteConstraintExt_newNonGlobal {taken : List String} {m : Model}
+    {st : ShapeState} {c : ConstraintItem} {st' : ShapeState}
+    {cs' : List ConstraintItem}
+    (h : shapeRewriteConstraintExt (ShapeLookup.spec m) taken st c = some (st', cs')) :
+    st.NewNonGlobal st' ∧ ∀ d ∈ cs', GateNeutral d := by
+  rcases c with ⟨nm, args, anns⟩
+  unfold shapeRewriteConstraintExt at h
+  split at h
+  · rename_i flat tys pack htab
+    split at h
+    · rename_i hcount
+      cases halt : shapeAltsList (ShapeLookup.spec m) taken st flat with
+      | none => simp [halt] at h
+      | some p =>
+        obtain ⟨alts, st1⟩ := p
+        simp only [halt, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨shapeAltsList_newNonGlobal taken halt,
+          shapeTableClauses_gateNeutral nm.name pack (shapeCombos alts)⟩
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      refine ⟨ShapeState.newNonGlobal_refl st, ?_⟩
+      intro d hd
+      rw [List.mem_singleton] at hd
+      subst hd
+      exact shapeTableFlat_gateNeutral htab
+  · -- the non-table match on the constraint name and arguments
+    split at h
+    case h_1 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_var_bool_element_nonshifted" :=
+        ident_eq_of_name hnm
+      subst nm
+      exact renameExt_newNonGlobal h
+        (by decide : "array_var_bool_element" ∉ globalsNames)
+        (by decide : "array_var_bool_element" ∉ linearPairNames)
+    case h_2 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_var_int_element_nonshifted" :=
+        ident_eq_of_name hnm
+      subst nm
+      exact renameExt_newNonGlobal h
+        (by decide : "array_var_int_element" ∉ globalsNames)
+        (by decide : "array_var_int_element" ∉ linearPairNames)
+    case h_3 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_var_set_element_nonshifted" :=
+        ident_eq_of_name hnm
+      subst nm
+      exact renameExt_newNonGlobal h
+        (by decide : "array_var_set_element" ∉ globalsNames)
+        (by decide : "array_var_set_element" ∉ linearPairNames)
+    case h_4 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_bool_element" := ident_eq_of_name hnm
+      subst nm
+      exact renameExt_newNonGlobal h
+        (by decide : "array_var_bool_element" ∉ globalsNames)
+        (by decide : "array_var_bool_element" ∉ linearPairNames)
+    case h_5 =>
+      rename_i xarg sarg hnm hargs
+      have hnm' : nm = Ident.mk "dom" := ident_eq_of_name hnm
+      have hargs' : args = [.basic xarg, .basic sarg] := hargs
+      subst nm
+      subst args
+      have hLset := shapeRewriteConstraintL_dom_setIn (m := m) (taken := taken)
+        (st := st) h
+      have hr' : shapeRewriteConstraint taken m st
+          (shapeConstraint "set_in" [.basic xarg, .basic sarg]) = some (st', cs') := by
+        rw [← shapeRewriteConstraintL_spec]
+        exact hLset
+      obtain ⟨hng', hout⟩ := shapeRewriteConstraint_newNonGlobal hr'
+      refine ⟨hng', ?_⟩
+      intro d hd
+      rcases hout d hd with rfl | hd'
+      · exact shapeConstraint_gateNeutral
+          (by decide : "set_in" ∉ globalsNames)
+          (by decide : "set_in" ∉ linearPairNames)
+      · exact hd'
+    case h_6 =>
+      rename_i hnm
+      have hnm' : nm = Ident.mk "array_set_element" := ident_eq_of_name hnm
+      subst nm
+      exact renameExt_newNonGlobal h
+        (by decide : "array_var_set_element" ∉ globalsNames)
+        (by decide : "array_var_set_element" ∉ linearPairNames)
+    case h_7 => simp at h
+
 /-- **Traversal provenance**: with an empty initial state, every final
     constraint is a source constraint or core-named. -/
 theorem shapeExpandConstraints_global_source {taken : List String} {m : Model}
     {cs : List ConstraintItem} {st stF : ShapeState}
     (h : shapeExpandConstraints taken m cs st = some stF)
     (hsrc : ∀ c ∈ cs, c ∈ m.constraints)
-    (hst : ∀ c ∈ st.cons, c ∈ m.constraints ∨ c.name.name ∉ globalsNames) :
-    ∀ c ∈ stF.cons, c ∈ m.constraints ∨ c.name.name ∉ globalsNames := by
+    (hst : ∀ c ∈ st.cons, c ∈ m.constraints ∨ GateNeutral c) :
+    ∀ c ∈ stF.cons, c ∈ m.constraints ∨ GateNeutral c := by
   induction cs generalizing st with
   | nil =>
       simp only [shapeExpandConstraints, Option.some.injEq] at h
@@ -3125,24 +4696,40 @@ theorem shapeExpandConstraints_global_source {taken : List String} {m : Model}
   | cons d cs ih =>
       have hdmem : d ∈ m.constraints := hsrc d (by simp)
       simp only [shapeExpandConstraints] at h
-      cases hr : shapeRewriteConstraint taken m st d with
-      | none => simp [hr] at h
+      cases he : shapeRewriteConstraintExt (ShapeLookup.spec m) taken st d with
       | some p =>
           obtain ⟨st1, cs'⟩ := p
-          simp only [hr] at h
-          obtain ⟨hng, hout⟩ := shapeRewriteConstraint_newNonGlobal hr
+          simp only [he] at h
+          obtain ⟨hng, hout⟩ := shapeRewriteConstraintExt_newNonGlobal he
           have hst1 : ∀ y ∈ (st1.emitList cs').cons,
-              y ∈ m.constraints ∨ y.name.name ∉ globalsNames := by
+              y ∈ m.constraints ∨ GateNeutral y := by
             intro y hy
             simp only [ShapeState.emitList, List.mem_append, List.mem_reverse] at hy
             rcases hy with hy | hy
-            · rcases hout y hy with hy' | hng'
-              · rw [hy']; exact Or.inl hdmem
-              · exact Or.inr hng'
+            · exact Or.inr (hout y hy)
             · rcases hng y hy with hy' | hng'
               · exact hst y hy'
               · exact Or.inr hng'
           exact ih h (fun y hy => hsrc y (List.mem_cons_of_mem _ hy)) hst1
+      | none =>
+          cases hr : shapeRewriteConstraint taken m st d with
+          | none => simp [he, hr] at h
+          | some p =>
+              obtain ⟨st1, cs'⟩ := p
+              simp only [he, hr] at h
+              obtain ⟨hng, hout⟩ := shapeRewriteConstraint_newNonGlobal hr
+              have hst1 : ∀ y ∈ (st1.emitList cs').cons,
+                  y ∈ m.constraints ∨ GateNeutral y := by
+                intro y hy
+                simp only [ShapeState.emitList, List.mem_append, List.mem_reverse] at hy
+                rcases hy with hy | hy
+                · rcases hout y hy with hy' | hng'
+                  · rw [hy']; exact Or.inl hdmem
+                  · exact Or.inr hng'
+                · rcases hng y hy with hy' | hng'
+                  · exact hst y hy'
+                  · exact Or.inr hng'
+              exact ih h (fun y hy => hsrc y (List.mem_cons_of_mem _ hy)) hst1
 
 /-- The initial state contributes no constraints. -/
 theorem ShapeState.initial_cons_nil (taken : List String) :
@@ -3412,7 +4999,7 @@ theorem wf_shapeExpand {taken : List String} {m : Model} {sh : ShapeExpansion}
   · intro c' hc'
     rw [hcons] at hc'
     have hc'F : c' ∈ stF.cons := List.mem_reverse.mp hc'
-    have hprov : c' ∈ m.constraints ∨ c'.name.name ∉ globalsNames :=
+    have hprov : c' ∈ m.constraints ∨ GateNeutral c' :=
       shapeExpandConstraints_global_source hexp (fun c hc => hc)
         (fun c hc0 => by simp [ShapeState.initial] at hc0) c' hc'F
     rcases hprov with hsrc | hng
@@ -3441,6 +5028,6 @@ theorem wf_shapeExpand {taken : List String} {m : Model} {sh : ShapeExpansion}
         obtain ⟨vs, hev⟩ :=
           exists_mapM_eval_of_forall2 (m := sh.model) hndSh hforSh
         exact ⟨params, by rw [hsig]; exact hfull, vs, hforSh, hev,
-          fullDecodes_true_of_not_mem_globals hng params vs⟩
+          fullDecodes_of_gateNeutral hng hev params⟩
 
 end LeanFzn.Compiler

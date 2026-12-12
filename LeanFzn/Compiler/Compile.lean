@@ -133,6 +133,22 @@ def parDeclValue : ParDeclItem → Option Value
   | .basic .bool _ (.bool b) => some (.bool b)
   | _ => none
 
+/-- The scalar parameter bindings of a model. -/
+def parPairs (m : Model) : List (Ident × Value) :=
+  m.parameters.filterMap
+    (fun d => parDeclValue d |>.map (fun v => (d.name, v)))
+
+/-- A parameter environment from an already filtered binding list.  The
+    closure returned here retains only `ps`, not the model it came
+    from; `assemble`/`assembleDom` use it so their store-reconstruction
+    closure does not keep the whole normalized model (in particular its
+    array payloads) alive through search. -/
+def parEnvList (ps : List (Ident × Value)) : Store :=
+  fun x =>
+    match lookupIdent x ps with
+    | some v => some v
+    | none => none
+
 /-- The parameter environment of a model: name → value for every
     scalar int/bool parameter. -/
 def parEnv (m : Model) : Store :=
@@ -574,6 +590,12 @@ inductive AuxShape where
       two-element array maximum, rewritten into the chain
       `int_max(e₁, e₂, r)` (`maxSlot`). -/
   | maxGen2 (e1 e2 r : Ident)
+  /-- `fzn_all_different_int([e₁, …, eₙ])` with a MIXED array: at
+      least one integer-literal entry.  One aux slot per literal
+      carries the literal (domain `[.int k]`), and the call is
+      rewritten to the all-identifier `fzn_all_different_int` over the
+      substituted array (`allDiffIndices` then extracts `.allDiff`). -/
+  | allDiffLits (elems : ArrayLiteral)
   /-- `bool_xor(x, y, z)` (PLAN C0): the Boolean XOR channel
       `z = (x ^^ y)`, rewritten into the FOUR certified `bool_clause`
       shapes (whose positive/negative literal lists select the
@@ -667,6 +689,18 @@ def mixTabOkB (elems : ArrayLiteral) : Bool :=
     | .lit (.int _) => true
     | _ => false) &&
   decide (2 ≤ (tabLitVals elems).length)
+
+/-- A mixed all-different array with at least one integer literal:
+    every entry is a slot identifier or an integer literal.  The
+    literal entries are pinned into auxiliary singleton slots, so the
+    rewritten call is the all-identifier shape the `.allDiff`
+    propagator extracts. -/
+def allDiffLitOkB (elems : ArrayLiteral) : Bool :=
+  elems.all (fun b => match b with
+    | .ident _ => true
+    | .lit (.int _) => true
+    | _ => false) &&
+  decide (1 ≤ (tabLitVals elems).length)
 
 /-- The mixed table with each integer-literal entry replaced, in
     order, by the corresponding aux identifier (PLAN C0 element
@@ -899,6 +933,14 @@ def auxShapeOf (c : ConstraintItem) : Option AuxShape :=
       | [.basic (.ident r), .array [.ident e1, .ident e2]] =>
           some (.minGen2 e1 e2 r)
       | _ => none
+  -- P2: the external all-different call over a mixed array (the shape
+  -- MiniZinc emits when some elements are fixed).  The literal entries
+  -- ride pinned aux slots, the rewrite is the all-identifier call.
+  | "fzn_all_different_int" =>
+      match c.args with
+      | [.array elems] =>
+          if allDiffLitOkB elems then some (.allDiffLits elems) else none
+      | _ => none
   -- PLAN C0: the Boolean XOR channel over three slot identifiers.
   | "bool_xor" =>
       match c.args with
@@ -951,6 +993,7 @@ def AuxShape.pin : AuxShape → Option Value
   | .varElemTabValKs _ _ _ => none
   | .varBoolTabLits _ _ _ => none
   | .varBoolTabValLit _ _ _ => none
+  | .allDiffLits _ => none
 
 /-- The SECOND aux slot's pinned value (`some v` only for the
     two-literal times shapes, whose second literal `k'` needs its own
@@ -972,13 +1015,33 @@ def AuxShape.pinsK : AuxShape → List Value
   | .varElemTabValKs _ tab k' => (tabLitVals tab).map Value.int ++ [.int k']
   | .varBoolTabLits _ _ tab => (tabBoolVals tab).map Value.bool
   | .varBoolTabValLit _ tab b' => (tabBoolVals tab).map Value.bool ++ [.bool b']
+  | .allDiffLits elems => (tabLitVals elems).map Value.int
   | _ => []
 
-/-- The successor aux identifier: the second aux slot's name is the
-    first's name with one more `$` (its dollar-run is one longer, so
-    it encodes the next position). -/
+/-- Split a character list into the prefix ending at the first `#`
+    delimiter and the digit suffix after it.  Aux names have the form
+    `_aux_` followed by a `$`-run, a `#` delimiter, and a decimal
+    counter, so the split point is the delimiter. -/
+def splitAuxCounter : List Char → List Char × List Char
+  | [] => ([], [])
+  | c :: cs =>
+      if c = '#' then ([c], cs)
+      else
+        let r := splitAuxCounter cs
+        (c :: r.1, r.2)
+
+/-- The successor of an aux name: rebuild the prefix (through the `#`
+    delimiter) and increment the decimal counter at the end.  The
+    counter is a decimal numeral (not a unary `$`-run), so names stay
+    short no matter how many aux slots a model allocates. -/
+def nextAuxName (s : String) : String :=
+  let r := splitAuxCounter s.toList
+  String.ofList (r.1 ++ Nat.toDigits 10 (Nat.ofDigitChars 10 r.2 0 + 1))
+
+/-- The successor aux identifier: the next name in the positional aux
+    family. -/
 def nextAuxIdent (aux : Ident) : Ident :=
-  Ident.mk (aux.name.push '$')
+  Ident.mk (nextAuxName aux.name)
 
 /-- The first `k` aux identifiers of the successor chain from `aux`:
     `[aux, aux⁺, aux⁺⁺, …]` (the k-literal element tables' pinned
@@ -1178,6 +1241,11 @@ def AuxShape.expand : AuxShape → Ident → List ConstraintItem
            .array (mixSubstB tab (auxChain aux (tabBoolVals tab).length)),
            .basic (.ident (auxChainLast aux (tabBoolVals tab).length))]
        , anns := [] }]
+  | .allDiffLits elems, aux =>
+      [{ name := Ident.mk "fzn_all_different_int"
+       , args := [.array (mixSubst elems (auxChain aux
+           (tabLitVals elems).length))]
+       , anns := [] }]
 
 /-- The longest string length of a list (the aux-name freshness
     fuel: an aux name is made strictly longer than every taken
@@ -1191,13 +1259,20 @@ def dollarRun : Nat → String
   | 0 => ""
   | n + 1 => (dollarRun n).push '$'
 
-/-- The n-th aux slot's name: `_aux_` followed by a `$`-run whose
-    length strictly dominates every taken name's length (and encodes
-    `n`, so distinct slots get distinct names). `$` cannot appear in
-    a lexed identifier, and the length domination keeps the name
-    fresh even against hand-built models. -/
+/-- The fixed prefix of an aux name: `_aux_`, a `$`-run whose length
+    strictly dominates every taken name's length, and a `#`
+    delimiter.  Neither `$` nor `#` can appear in a lexed identifier,
+    so the prefix is fresh even against hand-built models. -/
+def auxPrefix (bound : Nat) : String :=
+  "_aux_" ++ dollarRun (bound + 1) ++ "#"
+
+/-- The n-th aux slot's name: the fixed fresh prefix followed by the
+    decimal counter.  The counter keeps the name length logarithmic in
+    the allocation counter instead of linear (the old unary scheme
+    allocated quadratic total bytes on models with hundreds of
+    thousands of pinned literals). -/
 def auxName (taken : List String) (n : Nat) : String :=
-  "_aux_" ++ dollarRun (maxStrLength taken + 1 + n)
+  auxPrefix (maxStrLength taken) ++ Nat.repr n
 
 /-- The fresh aux slots for a LIST of pinned values (PLAN C0 element
     values, k-literal generalization): one slot per value, named by
@@ -1216,10 +1291,10 @@ def auxSlotsK (taken : List String) : Nat → List Value →
     accumulator, so the slot's counter — the accumulator's length —
     is its final position in the aux slot list) and contributes its
     rewritten constraints; a TWO-literal times shape consumes TWO
-    (the second's name is the first's with one more `$`, so it
-    occupies the next counter position); a k-literal element table
-    consumes ONE aux slot per pin (`pinsK`, again named by position).
-    The result is (aux slots, expanded constraints). -/
+    (the second is the next positional name, so it occupies the next
+    counter position); a k-literal element table consumes ONE aux
+    slot per pin (`pinsK`, again named by position).  The result is
+    (aux slots, expanded constraints). -/
 def expandPlan (taken : List String) :
     List (String × List Value) → List ConstraintItem →
     List (String × List Value) × List ConstraintItem
@@ -1235,7 +1310,7 @@ def expandPlan (taken : List String) :
           | some v, some v2 =>
               let auxs2 := auxs ++
                 [(auxName taken auxs.length, [v]),
-                 ((auxName taken auxs.length).push '$', [v2])]
+                 (auxName taken (auxs.length + 1), [v2])]
               let (auxs', cs') := expandPlan taken auxs2 rest
               (auxs', sh.expand aux ++ cs')
           | some v, none =>
@@ -1264,7 +1339,7 @@ accumulates in arrays; `expandPlan_eq_fast` proves it equal, and
 
 /-- `auxName` with the length bound already computed. -/
 def auxNameB (bound n : Nat) : String :=
-  "_aux_" ++ dollarRun (bound + 1 + n)
+  auxPrefix bound ++ Nat.repr n
 
 /-- `auxSlotsK` with the length bound already computed. -/
 def auxSlotsKB (bound : Nat) : Nat → List Value → List (String × List Value)
@@ -1276,6 +1351,41 @@ theorem auxSlotsKB_eq (taken : List String) :
   | _, [] => rfl
   | base, v :: ps => by
       simp only [auxSlotsKB, auxSlotsK, auxSlotsKB_eq taken (base + 1) ps]; rfl
+
+/-- Emit a list of constraints into an array accumulator one push at a
+    time.  The compiled form of `out ++ cs.toArray`; appending the
+    whole list each step copies the accumulated array and makes the
+    expansion quadratic in the number of constraints. -/
+def emitInto (out : Array ConstraintItem) :
+    List ConstraintItem → Array ConstraintItem
+  | [] => out
+  | c :: cs => emitInto (out.push c) cs
+
+/-- Push a list of aux slots into an array accumulator one at a time
+    (again avoiding a whole-accumulator copy per allocation). -/
+def pushSlots (auxs : Array (String × List Value)) :
+    List (String × List Value) → Array (String × List Value)
+  | [] => auxs
+  | p :: ps => pushSlots (auxs.push p) ps
+
+theorem emitInto_eq (out : Array ConstraintItem) (cs : List ConstraintItem) :
+    emitInto out cs = out ++ cs.toArray := by
+  induction cs generalizing out with
+  | nil => rfl
+  | cons c cs ih =>
+      change emitInto (out.push c) cs = out ++ (c :: cs).toArray
+      rw [ih, ← Array.toList_inj]
+      simp [Array.toList_append, List.toList_toArray]
+
+theorem pushSlots_eq (auxs : Array (String × List Value))
+    (ps : List (String × List Value)) :
+    pushSlots auxs ps = auxs ++ ps.toArray := by
+  induction ps generalizing auxs with
+  | nil => rfl
+  | cons p ps ih =>
+      change pushSlots (auxs.push p) ps = auxs ++ (p :: ps).toArray
+      rw [ih, ← Array.toList_inj]
+      simp [Array.toList_append, List.toList_toArray]
 
 /-- Tail-recursive `expandPlan` over array accumulators. -/
 def expandPlanLoop (bound : Nat) :
@@ -1290,18 +1400,19 @@ def expandPlanLoop (bound : Nat) :
           let aux := Ident.mk nm
           match sh.pin, sh.pin2 with
           | some v, some v2 =>
-              expandPlanLoop bound ((auxs.push (nm, [v])).push (nm.push '$', [v2]))
-                (out ++ (sh.expand aux).toArray) rest
+              expandPlanLoop bound
+                ((auxs.push (nm, [v])).push (auxNameB bound (auxs.size + 1), [v2]))
+                (emitInto out (sh.expand aux)) rest
           | some v, none =>
               expandPlanLoop bound (auxs.push (nm, [v]))
-                (out ++ (sh.expand aux).toArray) rest
+                (emitInto out (sh.expand aux)) rest
           | _, _ =>
               match sh.pinsK with
-              | [] => expandPlanLoop bound auxs (out ++ (sh.expand aux).toArray) rest
+              | [] => expandPlanLoop bound auxs (emitInto out (sh.expand aux)) rest
               | v :: vs =>
                   expandPlanLoop bound
-                    (auxs ++ (auxSlotsKB bound auxs.size (v :: vs)).toArray)
-                    (out ++ (sh.expand aux).toArray) rest
+                    (pushSlots auxs (auxSlotsKB bound auxs.size (v :: vs)))
+                    (emitInto out (sh.expand aux)) rest
 
 /-- The compiled form of `expandPlan`. -/
 def expandPlanFast (taken : List String) (auxs : List (String × List Value))
@@ -1318,34 +1429,38 @@ theorem expandPlanLoop_eq (taken : List String) :
   | c :: rest, auxs, out => by
       have hnm : auxNameB (maxStrLength taken) auxs.toArray.size = auxName taken auxs.length := by
         simp [auxNameB, auxName]
+      have hnm2 : auxNameB (maxStrLength taken) (auxs.toArray.size + 1)
+          = auxName taken (auxs.length + 1) := by
+        simp [auxNameB, auxName]
       simp only [expandPlanLoop, expandPlan]
       split
       · rw [expandPlanLoop_eq taken rest auxs (out.push c)]
         simp
       · rename_i sh _
-        rw [hnm]
+        rw [hnm, hnm2]
         split
         · rename_i v v2 _ _
           rw [show (auxs.toArray.push (auxName taken auxs.length, [v])).push
-                ((auxName taken auxs.length).push '$', [v2]) =
+                (auxName taken (auxs.length + 1), [v2]) =
               (auxs ++ [(auxName taken auxs.length, [v]),
-                ((auxName taken auxs.length).push '$', [v2])]).toArray by simp,
+                (auxName taken (auxs.length + 1), [v2])]).toArray by simp,
             expandPlanLoop_eq taken rest]
-          simp [Array.append_assoc]
+          simp [emitInto_eq, Array.append_assoc]
         · rename_i v _ _
           rw [show auxs.toArray.push (auxName taken auxs.length, [v]) =
               (auxs ++ [(auxName taken auxs.length, [v])]).toArray by simp,
             expandPlanLoop_eq taken rest]
-          simp [Array.append_assoc]
+          simp [emitInto_eq, Array.append_assoc]
         · split
           · rw [expandPlanLoop_eq taken rest]
-            simp [Array.append_assoc]
+            simp [emitInto_eq, Array.append_assoc]
           · rename_i v vs _
             rw [show auxs.toArray.size = auxs.length by simp, auxSlotsKB_eq,
+              pushSlots_eq,
               show auxs.toArray ++ (auxSlotsK taken auxs.length (v :: vs)).toArray =
                 (auxs ++ auxSlotsK taken auxs.length (v :: vs)).toArray by simp,
               expandPlanLoop_eq taken rest]
-            simp [Array.append_assoc]
+            simp [emitInto_eq, Array.append_assoc]
 
 /-- The array loop is `expandPlan`; the compiler runs the former. -/
 @[csimp] theorem expandPlan_eq_fast : @expandPlan = @expandPlanFast := by
@@ -1474,6 +1589,8 @@ theorem modelExpandDom_eq (m : Model) : modelExpandDom m = modelExpand m := by
     domains, and the compiled constraints. -/
 def assemble (model : Model) (slots : List (String × List Value))
     (dcs : List DomConstraint) : CompiledProblem DomConstraint :=
+  let ps := parPairs model
+  let env := parEnvList ps
   { names := slots.map Prod.fst
     domains := slots.map (fun p => Dom.ofList p.2)
     domainsArray := (slots.map (fun p => Dom.ofList p.2)).toArray
@@ -1484,7 +1601,7 @@ def assemble (model : Model) (slots : List (String × List Value))
     toStore := fun a x =>
       match nameIndex (slots.map Prod.fst) x.name with
       | some i => a[i]?
-      | none => parEnv model x }
+      | none => env x }
 
 /-- Fast twin of `assemble`: the same problem shape, with the slot
     domains already in compact form and the slot-name index built once as a
@@ -1495,6 +1612,8 @@ def assembleDom (model : Model) (slots : List (String × Dom))
     (dcs : List DomConstraint) : CompiledProblem DomConstraint :=
   let names := slots.map Prod.fst
   let idx := nameMap names
+  let ps := parPairs model
+  let env := parEnvList ps
   { names := names
     domains := slots.map Prod.snd
     domainsArray := (slots.map Prod.snd).toArray
@@ -1505,7 +1624,7 @@ def assembleDom (model : Model) (slots : List (String × Dom))
     toStore := fun a x =>
       match idx.get? x.name with
       | some i => a[i]?
-      | none => parEnv model x }
+      | none => env x }
 
 /-- `assembleDom` and `assemble` build the same problem whenever the
     compact slots enumerate to the legacy slots and are canonical. -/

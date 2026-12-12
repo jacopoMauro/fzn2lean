@@ -735,6 +735,12 @@ def graphNames : List String :=
    "fzn_bounded_path", "fzn_bounded_dpath", "fzn_steiner", "fzn_dsteiner",
    "fzn_wst", "fzn_dwst"]
 
+/-- The graph predicates whose GC2 gate reads a scalar or endpoint value
+    are a subset of the graph family. -/
+theorem graphGateNames_subset_graphNames :
+    Graph.graphGateNames.all (fun n => decide (n ∈ graphNames)) = true := by
+  decide
+
 /-- The 6 names of the regular/mdd family (`Regular.lean`). -/
 def regularNames : List String :=
   ["fzn_regular", "fzn_regular_nfa", "fzn_cost_regular",
@@ -804,40 +810,140 @@ def globalsDecodes (n : String) (args : List Value) : Bool :=
   else if n ∈ sched2Names then Sched2.sched2Decodes n args
   else true
 
-/-- **Full decodability**: the family decoder succeeds and, for the
-    `regular` family, the signature's parameter positions satisfy the
-    par condition the decoder's agreement proof needs (only `xs` and the
-    trailing total-cost output may be variables).  The gate is `true`
-    outside `regularNames`. -/
+/-- The standard linear builtins whose first two arguments are summed in
+    lockstep: `Σ as[i]*xs[i]` (`lib-flatzinc-int.html#int-lin-eq` and
+    siblings, `lib-flatzinc-bool.html#bool-lin-eq`). -/
+def linearPairNames : List String :=
+  ["int_lin_eq", "int_lin_le", "int_lin_ne",
+   "int_lin_eq_reif", "int_lin_le_reif", "int_lin_ne_reif",
+   "bool_lin_eq", "bool_lin_le"]
+
+/-- The lengths of the array-valued arguments, in order. -/
+def argArrayLens : List Value → List Nat
+  | [] => []
+  | .array xs :: rest => xs.length :: argArrayLens rest
+  | _ :: rest => argArrayLens rest
+
+/-- `argArrayLens` is invariant under shape agreement. -/
+theorem argArrayLens_eq_of_sameShapeList :
+    ∀ {vs ws : List Value}, Value.SameShapeList vs ws →
+      argArrayLens vs = argArrayLens ws := by
+  intro vs ws h
+  induction h with
+  | nil => rfl
+  | cons hx hxs ih =>
+    cases hx with
+    | bool => exact ih
+    | int => exact ih
+    | setOfInt => exact ih
+    | array harr =>
+      simp only [argArrayLens]
+      rw [ListSameShape.length_eq harr, ih]
+
+/-- **Decodability gate of the linear builtins** (assumption G7 of
+    `specification/flatzinc_specification_assumptions.md`).  The sum
+    `Σ as[i]*xs[i]` needs a common index set, so a call whose coefficient
+    and variable arrays differ in length is not a well-formed FlatZinc
+    constraint, rather than a false one.  The gate reads array lengths
+    only, so it is decided by the shape store.  It is `true` outside
+    `linearPairNames`; the interpreters keep their fail-closed `none`
+    branch for the same mismatch. -/
+def linearDecodes (n : String) (args : List Value) : Bool :=
+  if n ∈ linearPairNames then
+    match argArrayLens args with
+    | al :: xl :: _ => al == xl
+    | _ => true
+  else true
+
+/-- The linear gate is invariant under `ArgsAgree`. -/
+theorem linearDecodes_agree {params : List PredParamType}
+    {vs ws : List Value} (h : ArgsAgree params vs ws) (n : String) :
+    linearDecodes n vs = linearDecodes n ws := by
+  unfold linearDecodes
+  rw [argArrayLens_eq_of_sameShapeList (ArgsAgree.sameShape h)]
+
+/-- The linear gate is neutral outside `linearPairNames`. -/
+theorem linearDecodes_of_not_mem {n : String} (h : n ∉ linearPairNames)
+    (args : List Value) : linearDecodes n args = true := by
+  simp [linearDecodes, h]
+
+/-- Appending a non-array argument leaves the array lengths unchanged. -/
+theorem argArrayLens_append_nonarray (vs : List Value) {x : Value}
+    (hx : ∀ ys, x ≠ .array ys) : argArrayLens (vs ++ [x]) = argArrayLens vs := by
+  induction vs with
+  | nil =>
+    cases x with
+    | array ys => exact absurd rfl (hx ys)
+    | _ => rfl
+  | cons v vs ih =>
+    cases v <;> simp [argArrayLens, ih]
+
+/-- Dropping a trailing non-array argument (the reification literal of
+    `int_lin_*_reif`) between two linear names preserves the gate. -/
+theorem linearDecodes_drop_last {n n' : String} (hn : n ∈ linearPairNames)
+    (hn' : n' ∈ linearPairNames) (vs : List Value) {x : Value}
+    (hx : ∀ ys, x ≠ .array ys) :
+    linearDecodes n (vs ++ [x]) = linearDecodes n' vs := by
+  simp only [linearDecodes, hn, hn', if_true, argArrayLens_append_nonarray vs hx]
+
+/-- The linear gate accepts two arrays of equal length in the leading
+    positions. -/
+theorem linearDecodes_of_len_eq (n : String) {as_ xs : List Value}
+    (rest : List Value) (h : as_.length = xs.length) :
+    linearDecodes n (.array as_ :: .array xs :: rest) = true := by
+  unfold linearDecodes
+  split
+  · simp [argArrayLens, h]
+  · rfl
+
+/-- **Full decodability**: the family decoder succeeds, the linear
+    builtins' paired arrays have equal lengths, and, for the `regular`
+    and `graph` families, the signature's parameter positions satisfy the
+    par conditions the decoder agreement proofs need.  The gate is `true`
+    outside the global families and `linearPairNames`. -/
 def fullDecodes (n : String) (params : List PredParamType) (args : List Value) : Bool :=
-  globalsDecodes n args && Regular.regularGateParB n params
+  globalsDecodes n args && linearDecodes n args &&
+    Regular.regularGateParB n params && Graph.graphGateParB n params &&
+    SetMath.setMathGateParB n params && Sched2.sched2GateParB n params
 
 /-- `fullDecodes` is invariant under `ArgsAgree`: no separate parameter
-    hypothesis is needed, because the regular gate is a Boolean conjunct
-    of the conclusion.  When the gate fails, both sides are `false`. -/
+    hypothesis is needed, because the regular, graph, set/math and sched2
+    gates are Boolean conjuncts of the conclusion.  When a gate fails,
+    both sides are `false`. -/
 theorem fullDecodes_agree {params : List PredParamType}
     {vs ws : List Value} (h : ArgsAgree params vs ws) (n : String) :
     fullDecodes n params vs = fullDecodes n params ws := by
   unfold fullDecodes
-  cases hgate : Regular.regularGateParB n params with
-  | false => simp [hgate]
+  cases hreg : Regular.regularGateParB n params with
+  | false => simp [hreg]
   | true =>
-    simp only [hgate, Bool.and_true]
-    unfold globalsDecodes
-    repeat' split
-    all_goals
-      first
-      | exact AllDiffCounting.allDiffDecodes_agree h n
-      | exact LexSort.lexSortDecodes_agree h n
-      | exact PackSched.packSchedDecodes_agree h n
-      | exact Counting.countingDecodes_agree h n
-      | exact Channeling.channelingDecodes_agree h n
-      | exact SetMath.setMathDecodes_agree h n
-      | exact LexChain.lexChainDecodes_agree h n
-      | exact Graph.graphDecodes_agree h n
-      | exact Regular.regularDecodes_agree_gated h n hgate
-      | exact Sched2.sched2Decodes_agree h n
-      | rfl
+    cases hgraph : Graph.graphGateParB n params with
+    | false => simp [hreg, hgraph]
+    | true =>
+      cases hset : SetMath.setMathGateParB n params with
+      | false => simp [hreg, hgraph, hset]
+      | true =>
+        cases hsched : Sched2.sched2GateParB n params with
+        | false => simp [hreg, hgraph, hset, hsched]
+        | true =>
+          simp only [hreg, hgraph, hset, hsched, Bool.and_true]
+          rw [linearDecodes_agree h n]
+          congr 1
+          unfold globalsDecodes
+          repeat' split
+          all_goals
+            first
+            | exact AllDiffCounting.allDiffDecodes_agree h n
+            | exact LexSort.lexSortDecodes_agree h n
+            | exact PackSched.packSchedDecodes_agree h n
+            | exact Counting.countingDecodes_agree h n
+            | exact Channeling.channelingDecodes_agree h n
+            | exact SetMath.setMathDecodes_agree h n hset
+            | exact LexChain.lexChainDecodes_agree h n
+            | exact Graph.graphDecodes_agree h n hgraph
+            | exact Regular.regularDecodes_agree_gated h n hreg
+            | exact Sched2.sched2Decodes_agree h n hsched
+            | rfl
 
 /-! ### Family disjointness
 
@@ -2695,11 +2801,11 @@ theorem wellFormedB_iff (sig : SigEnv) (m : Model) :
         refine List.any_eq_true.mpr ⟨params, hmem, ?_⟩
         simp only [checkArgsB_iff.mpr hpk, hev, hdec, Bool.true_and]⟩
 
-/-- The decodability gate is neutral on every name outside the ten
-    global families. -/
-theorem fullDecodes_true_of_not_mem_globals {n : String}
+/-- Outside the ten global families the decodability gate is exactly the
+    linear builtins' length gate. -/
+theorem fullDecodes_eq_linear_of_not_mem_globals {n : String}
     (h : n ∉ globalsNames) (params : List PredParamType) (args : List Value) :
-    fullDecodes n params args = true := by
+    fullDecodes n params args = linearDecodes n args := by
   have h1 : n ∉ allDiffNames := fun hn => h (globals_mem_of_family.1 hn)
   have h2 : n ∉ lexSortNames := fun hn => h (globals_mem_of_family.2.1 hn)
   have h3 : n ∉ packSchedNames := fun hn => h (globals_mem_of_family.2.2.1 hn)
@@ -2716,8 +2822,109 @@ theorem fullDecodes_true_of_not_mem_globals {n : String}
       not_or] at hreg
     obtain ⟨hr1, hr2, hr3, hr4, hr5, hr6⟩ := hreg
     simp [Regular.regularGateParB, hr1, hr2, hr3, hr4, hr5, hr6]
+  have hgn : n ∉ Graph.graphGateNames := fun hmem =>
+    h8 (decide_eq_true_iff.mp
+      ((List.all_eq_true.mp graphGateNames_subset_graphNames) n hmem))
+  have hgraph : Graph.graphGateParB n params = true := by
+    simp [Graph.graphGateParB, hgn]
+  have hset : SetMath.setMathGateParB n params = true := by
+    have hsp : n ≠ "fzn_sum_pred" := fun heq =>
+      h6 (by simp [setMathNames, heq])
+    have hsl : n ≠ "fzn_sliding_sum" := fun heq =>
+      h6 (by simp [setMathNames, heq])
+    have hai : n ≠ "fzn_sliding_among_int" := fun heq =>
+      h6 (by simp [setMathNames, heq])
+    have hab : n ≠ "fzn_sliding_among_bool" := fun heq =>
+      h6 (by simp [setMathNames, heq])
+    exact SetMath.setMathGateParB_of_not_special hsp hsl hai hab params
+  have hsched : Sched2.sched2GateParB n params = true := by
+    have h1 : n ≠ "fzn_geost" := fun heq =>
+      h10 (by simp [sched2Names, heq])
+    have h2 : n ≠ "fzn_geost_bb" := fun heq =>
+      h10 (by simp [sched2Names, heq])
+    have h3 : n ≠ "fzn_geost_smallest_bb" := fun heq =>
+      h10 (by simp [sched2Names, heq])
+    exact Sched2.sched2GateParB_of_not_geost h1 h2 h3 params
   simp [fullDecodes, globalsDecodes, h1, h2, h3, h4,
-    h5, h6, h7, h8, h9, h10, hgate]
+    h5, h6, h7, h8, h9, h10, hgate, hgraph, hset, hsched]
+
+/-- The decodability gate is neutral on every name outside the ten
+    global families and the linear builtins. -/
+theorem fullDecodes_true_of_not_mem_globals {n : String}
+    (h : n ∉ globalsNames) (hl : n ∉ linearPairNames)
+    (params : List PredParamType) (args : List Value) :
+    fullDecodes n params args = true := by
+  rw [fullDecodes_eq_linear_of_not_mem_globals h, linearDecodes_of_not_mem hl]
+
+/-- A successful `Option` `mapM` preserves length. -/
+private theorem length_of_mapM_some {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {vs : List β}, l.mapM f = some vs → vs.length = l.length := by
+  intro l
+  induction l with
+  | nil => intro vs h; simp [List.mapM_nil] at h; subst h; rfl
+  | cons a rest ih =>
+      intro vs h
+      rw [List.mapM_cons] at h
+      cases hfa : f a with
+      | none => rw [hfa] at h; simp at h
+      | some w =>
+          rw [hfa] at h
+          cases hr : rest.mapM f with
+          | none => rw [hr] at h; simp at h
+          | some ws =>
+              rw [hr] at h
+              simp at h
+              subst h
+              simp [ih hr]
+
+/-- A constraint no decodability gate can reject: its name is outside the
+    global families and, for a linear builtin, its two leading arguments
+    are array literals of equal length.  The compiler passes emit only such
+    constraints, so this is the invariant their well-formedness proofs
+    carry for the constraints they create. -/
+def GateNeutral (c : ConstraintItem) : Prop :=
+  c.name.name ∉ globalsNames ∧
+    (c.name.name ∈ linearPairNames → ∃ as_ xs rest,
+      c.args = .array as_ :: .array xs :: rest ∧ as_.length = xs.length)
+
+/-- A non-global, non-linear constraint is gate-neutral. -/
+theorem gateNeutral_of_not_linear {c : ConstraintItem}
+    (h : c.name.name ∉ globalsNames) (hl : c.name.name ∉ linearPairNames) :
+    GateNeutral c :=
+  ⟨h, fun hm => absurd hm hl⟩
+
+/-- A gate-neutral constraint passes the decodability gate under every
+    store in which its arguments evaluate. -/
+theorem fullDecodes_of_gateNeutral {c : ConstraintItem} (h : GateNeutral c)
+    {st : Store} {vs : List Value} (hev : c.args.mapM (Expr.eval st) = some vs)
+    (params : List PredParamType) : fullDecodes c.name.name params vs = true := by
+  rw [fullDecodes_eq_linear_of_not_mem_globals h.1]
+  by_cases hl : c.name.name ∈ linearPairNames
+  · obtain ⟨as_, xs, rest, hargs, hlen⟩ := h.2 hl
+    rw [hargs] at hev
+    simp only [List.mapM_cons, Expr.eval, Option.bind_eq_bind] at hev
+    cases ha : as_.mapM (BasicExpr.eval st) with
+    | none => simp [ha] at hev
+    | some va =>
+      cases hx : xs.mapM (BasicExpr.eval st) with
+      | none => simp [ha, hx] at hev
+      | some vx =>
+        cases hr : rest.mapM (Expr.eval st) with
+        | none => simp [ha, hx, hr] at hev
+        | some vr =>
+          simp [ha, hx, hr] at hev
+          subst hev
+          apply linearDecodes_of_len_eq
+          rw [length_of_mapM_some ha, length_of_mapM_some hx, hlen]
+  · exact linearDecodes_of_not_mem hl vs
+
+/-- A linear builtin call with equal-length paired arrays passes the
+    decodability gate. -/
+theorem fullDecodes_linear_of_len_eq {n : String} (h : n ∉ globalsNames)
+    (params : List PredParamType) {as_ xs : List Value} (rest : List Value)
+    (hlen : as_.length = xs.length) :
+    fullDecodes n params (.array as_ :: .array xs :: rest) = true := by
+  rw [fullDecodes_eq_linear_of_not_mem_globals h, linearDecodes_of_len_eq n rest hlen]
 
 
 /-- A statically checked argument list has a successful shape evaluation. -/

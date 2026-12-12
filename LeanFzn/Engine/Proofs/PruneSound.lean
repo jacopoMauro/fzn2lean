@@ -396,7 +396,7 @@ theorem arrayVarBoolElementPropWith_pruneSound (is : List Nat) (i k : Nat)
 /-! ## Linear families -/
 
 theorem linLePropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : Int)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints) :
+    (hmem : LinImplied p coeffs is b) :
     (linLePropWith p T coeffs is b hmem).PruneSound := by
   intro view ps hWF hrun q hq
   by_cases hlen : coeffs.length = is.length

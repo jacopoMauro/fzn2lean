@@ -37,6 +37,8 @@ The language reference is **MiniZinc 2.10.1**, pinned to commit
 Float syntax and semantics are outside the supported fragment; strings are
 supported in annotations.
 
+**Contents:** [Status & maintenance](#repository-status-and-maintenance) · [Using LeanFzn from MiniZinc](#using-leanfzn-from-minizinc) ([Limitations](#limitations)) · [Guarantees & supported scope](#guarantees-and-supported-scope) · [Repository structure](#repository-structure) · [Building & running](#building-and-running) · [Tests & audits](#tests-and-audits)
+
 ## Repository status and maintenance
 
 The production CLI uses the certified Core solver. The retired Legacy solver,
@@ -47,8 +49,9 @@ independent Gecode comparisons.
 The project certifies a solver for a restricted finite-domain fragment.
 Language conformance beyond the reviewed contracts and completeness remain
 open; exportable certificates are out of scope. The semantic inventory passes `--require-clean`: 218
-implemented names, 281 reviewed rows and no open recorded findings. Thirteen
-rows retain explicit restrictions: eight have public admission gates and five
+implemented names, 281 review rows (185 reviewed, 11 restricted, 15 extension,
+70 unsupported) and no open recorded findings. Eleven
+rows retain explicit restrictions: six have public admission gates and five
 native contracts are excluded from public checking and compilation. The
 inventory check validates policy evidence but does not prove upstream
 equivalence. Solver compilation supports fewer shapes than the solution checker.
@@ -90,7 +93,17 @@ To add it to an existing MiniZinc instead, run `minizinc-wrapper/install.sh`
 (it also installs the pinned MiniZinc 2.10.1 if needed) or follow the manual
 steps in that README, then `minizinc --solver leanfzn model.mzn`. The
 wrapper is not part of the certified code: it translates flags and output and
-passes on only the verdicts `leanfzn solve` prints.
+passes on only the verdicts `leanfzn solve` prints. See
+[Limitations](#limitations) for the one-solution restriction on `-a` and `-n`.
+
+### Limitations
+
+`-a` (all solutions) and `-n N` with N > 1 are not supported for satisfaction models: LeanFzn returns at most one solution and prints a note; for optimisation models `-a`/`-i` stream each improving solution.
+
+- Floating-point models are not supported: `float` declarations, float and exponent literals, and FlatZinc float builtins are refused by `solve` and `check` with an `unsupported model` message containing "floating-point" and the marker's line and column, and exit 3.
+- Every FlatZinc integer and Boolean builtin is accepted with constant or variable arguments in any position, including `array_int_maximum` and `array_int_minimum` over arrays of any length.
+- The solver still refuses some shapes of the scheduling and packing globals (`fzn_cumulatives`, `fzn_cumulatives_decomp`, `fzn_bin_packing`, `fzn_geost`, `fzn_geost_bb`, `fzn_geost_smallest_bb`), the flattened lex and diffn families (`fzn_lex2`, `fzn_strict_lex2`, `fzn_lex_chain_less_int`, `fzn_lex_chain_lesseq_int`, `fzn_lex_chain_lesseq_orbitope`, `fzn_diffn_k`, `fzn_diffn_nonstrict_k`), the MDD globals (`fzn_cost_mdd`, `fzn_mdd_nondet`) and one shape of `fzn_global_cardinality_low_up_closed`. They are outside the admitted solver fragment (the nested lex/diffn matrices have no FlatZinc ABI form at all): `solve` reports them as unsupported and exits 3 instead of guessing, and MiniZinc displays `=====UNKNOWN=====`.
+- LeanFzn is currently slower than Gecode: on the 40-model MiniZinc Challenge set, one instance per problem with a 20 s limit, LeanFzn finds a solution for 14 models while Gecode finds one for 25.
 
 ## Guarantees and supported scope
 
@@ -111,6 +124,7 @@ column states the assumptions and the trust that remains outside the proof.
 
 | Property | Established by | Assumptions and remaining trust |
 | --- | --- | --- |
+| MiniZinc front-end and standard-library decompositions (trust boundary) | No LeanFzn proof: MiniZinc 2.10.1's compiler and standard library are trusted to produce the FlatZinc that LeanFzn checks | Every theorem and certified verdict is about the FlatZinc file. `minizinc-wrapper/mznlib/` keeps no global native by default, so every global in a MiniZinc model reaches LeanFzn as its standard-library decomposition; those decompositions are trusted but unverified, and some contradict their documentation ([`bug_minizinc.md`](specification/bug_minizinc.md), items 4, 5 and 8). A hand-written `fzn_all_different_int` wrapper is compiled through a proved translation and available opt-in in `minizinc-wrapper/mznlib-optional/`, but it is withheld from the default library because the 30 s corpus A/B shows a systematic outcome regression (see [`minizinc-wrapper/README.md`](minizinc-wrapper/README.md#keeping-globals-intact-mznlib)). A certified UNSAT can therefore be right about the FlatZinc file and wrong about the MiniZinc model. |
 | Character-level lexing and exact AST recognition | `Lexical.tokenize_correct`, `Lexical.parseModel_iff_sourceGrammar`, and the existing token-parser soundness/completeness proofs | Independent `Lexes` covers all Lean Strings under the declared non-float/R11 lexical policy. Correspondence of that chosen policy and token grammar to every upstream convention remains a separate obligation. |
 | Solution assignment grammar and parsing completeness | `parseSolution_ok_iff_valid`, `parseSolution_eq_ok_iff_grammar`, `Checker/SolutionGrammar` (independent of the parser) | Covers the supported assignment fragment (scalars, one-dimensional arrays, sets, bools, ints). Floats and general MiniZinc expressions are outside the grammar and are rejected. |
 | Solution text/value round trip | `emitCertifiedSolution_roundTrip`, `parse_emitCertifiedSolution_of_satisfies`, `parse_emitCertifiedSolution` | Requires `Satisfies` (or the stated store-typing contract) and `PrintableSolutionName` for every emitted declaration; set equality is extensional. No parser-success premise is assumed. The driver checks names with `outputNamesPrintableB` before searching and refuses a failing model as unsupported (exit 3); `solution_entries_bind_of_gate` discharges the name premise from that check. |
@@ -214,7 +228,8 @@ The accepted constraint families are `int_eq`, `int_ne`, `int_le`, `int_lt`,
 `bool_eq`, `bool_xor`, `bool2int`, `bool_clause`, `array_bool_and`, `array_int_element`,
 `array_var_int_element`, `array_var_bool_element`, the reified forms
 `int_eq_reif`, `int_le_reif`, `int_ne_reif`, `int_lin_eq_reif`,
-`int_lin_le_reif`, `int_lin_ne_reif`, and `all_different`. Constant-set `set_in` and supported `set_in_reif`
+`int_lin_le_reif`, `int_lin_ne_reif`, `all_different`, and its kept
+FlatZinc form `fzn_all_different_int`. Constant-set `set_in` and supported `set_in_reif`
 forms are also compiled; the front end can fold membership restrictions into
 finite integer domains. Bounded scalar set variables (`var set of lo..hi` or
 `var set of {...}`) used by `set_in(k,S)` or `set_in_reif(k,S,b)` with an
@@ -238,12 +253,20 @@ unhandled set shapes are never dropped. See
 Ground constraints whose arguments are all literals are decided during
 normalization by the executable semantics: a true constraint is removed and a
 false one becomes an accepted always-false row, so it compiles to certified
-UNSAT instead of being dropped. Reified integer predicates with a literal
-Boolean result are rewritten to the plain predicate (`true`) or its checked
-negation (`false`); this includes `int_lt_reif`, `int_ge_reif` and
-`int_gt_reif`, whose variable-result forms remain unsupported. Linear
-literal-`false` results stay unsupported because their length-mismatch
-semantics does not match a naive `int_lin_ne` rewrite. `set_card(R,x)` with a
+UNSAT instead of being dropped. Fixed-variable propagation
+([Fixed.lean](LeanFzn/Compiler/Fixed.lean)) exposes ground calls over
+singleton integer ranges (`var k..k`) and literal-initialized scalar variables,
+and rewrites literal set initializers into defining `array_var_set_element`
+rows. Reified integer predicates with a literal Boolean result are rewritten to
+the plain predicate (`true`) or its checked negation (`false`); this includes
+`int_lt_reif`, `int_ge_reif` and `int_gt_reif`. Variable-result forms of those
+predicates, linear literal-`false` results, constant-argument shapes of the
+Boolean/arithmetic/linear/element builtins, `int_pow`, `array_bool_or`,
+`array_bool_xor`, `all_different_except_0`, and the remaining finite set
+relations are handled by the certified finite-domain table/clause pass in
+[SetShape.lean](LeanFzn/Compiler/SetShape.lean) when the product of argument
+domain sizes stays within the 2048-row table limit (`shapeTableLimit`); larger
+shapes stay unsupported (exit 3). `set_card(R,x)` with a
 literal or range set `R` is rewritten to `int_eq(x, |R|)` using the distinct
 cardinality of `R` (duplicates counted once, reversed ranges empty); parameter
 sets and set variables are handled only by the separate supported set passes. See
@@ -263,12 +286,14 @@ with exact integer inequalities (the recognizer's floor/ceiling division is
 never trusted), and a zero coefficient is rejected. See
 [Bounds.lean](LeanFzn/Compiler/Bounds.lean).
 
-A scalar variable may carry a literal initializer, or an
-initializer naming a scalar parameter; the front end turns it into an
-equivalent fixed-value constraint (`int_eq` for integers, `bool_not` for
-Booleans) before compilation. Identifier and set initializers remain
-unsupported. Literal scalar and array parameters and the supported
-variable-array aliases are normalized before scalar compilation; scalar
+A scalar variable may carry a literal initializer (integer, Boolean, or finite
+set), or an initializer naming a scalar parameter; the front end turns integer
+and Boolean initializers into fixed-value constraints (`int_eq` for integers,
+`bool_not` for Booleans) and literal set initializers into defining
+`array_var_set_element` constraints before compilation. Identifier initializers
+to non-parameter variables remain unsupported. Literal scalar and array
+parameters and the supported variable-array aliases are normalized before scalar
+compilation; scalar
 `int`/`bool` parameters are substituted by their declared values in constraint
 arguments and initializers. Literal integer/Boolean parameter arrays are still
 inlined as before, and set parameters remain limited to the supported
@@ -277,7 +302,13 @@ constant-set membership forms. Objectives must name an integer slot.
 Support also depends on the argument form. Linear constraints require inline
 arrays of literal integer coefficients and scalar variable names, matching array
 lengths, and a literal integer right-hand side. `all_different` requires an
-inline array of scalar variable names. Supported parameter arrays and variable-array aliases may also supply these
+inline array of scalar variable names; `fzn_all_different_int` additionally
+accepts inline integer-literal entries, which normalization pins into
+auxiliary singleton slots before extraction. The compiler accepts a matching
+bodiless `predicate` declaration by erasing it before translation, but the
+default MiniZinc library ships no such wrapper, so a MiniZinc `all_different`
+normally arrives decomposed. The `fzn_all_different_int` wrapper is available
+opt-in at `minizinc-wrapper/mznlib-optional/`. Supported parameter arrays and variable-array aliases may also supply these
 arguments after normalization. Other predicates accept the variable/literal
 forms implemented by the [constraint extractor](LeanFzn/Compiler/Extract.lean)
 and [compiler](LeanFzn/Compiler/Compile.lean). Scalar `int`/`bool` parameters
@@ -292,19 +323,21 @@ parameter arrays are inlined as described above. See
 | --- | --- |
 | General objective expressions | Certified optimization currently requires a plain integer variable objective. |
 | Unbounded `var int` without a proved bound derivation | Search enumerates finite domains. A bare `var int` is accepted only when a checked certificate (case split, forced branch, or linear row) bounds it; otherwise compilation reports unsupported. |
-| Set variables outside the supported finite shapes | Bounded scalar set variables are supported through literal membership, variable-element `set_in(x,S)` and `set_in_reif(x,S,b)`, `set_card(S,k)` for a declared set `S`, `set_union` and `set_intersect` over declared or literal finite sets, and `array_var_set_element(i,[S…],T)` over an explicit array of declared finite sets or set literals with a declared finite target and a variable index. An in-range literal index of `array_var_set_element` stays unsupported (exit 3) because the downstream Boolean-element route requires an identifier index; it is never dropped. Difference/subset/superset/symmetric difference, the lexicographic `set_le`/`set_lt`, their reified forms, other element/array set constraints, general set-array uses and unbounded `var set of int` are not compiled. |
+| Set variables outside the supported finite shapes | Bounded scalar set variables are supported through literal membership, variable-element `set_in(x,S)` and `set_in_reif(x,S,b)`, `set_card(S,k)` for a declared set `S`, `set_union` and `set_intersect` over declared or literal finite sets, `array_var_set_element(i,[S…],T)` over an explicit array of declared finite sets or set literals with a declared finite target, and finite-domain table encoding (up to 2048 rows) for `set_eq`, `set_ne`, `set_le`, `set_lt`, `set_subset`, `set_superset`, their reified forms, `set_diff`, and `set_symdiff`. Larger set-table domains, general set-array uses outside these shapes, and unbounded `var set of int` are not compiled (exit 3). |
 | General array variable declarations/indexing | The front end supports aliases of scalar integer/Boolean slots and the compiled element/array families; arbitrary array storage and general index expressions remain unsupported. |
-| Variable initializers | Only literal scalar initializers and initializers naming a scalar parameter are expanded into fixed-value constraints. Identifier initializers and set initializers are not expanded; array initializers are handled only by the supported variable-array alias inlining above. Express other relationships as constraints. |
+| Variable initializers | Literal scalar initializers (integer, Boolean, and finite set) and initializers naming a scalar parameter are expanded into defining constraints. Non-parameter identifier initializers are not expanded; array initializers are handled only by the supported variable-array alias inlining above. Express other relationships as constraints. |
 | General parameter expressions | Scalar `int`/`bool` parameters are substituted by their declared values. Literal integer/Boolean parameter arrays are inlined and supported constant-set membership remains available; arbitrary parameter expressions and array parameters in scalar positions remain outside compilation. |
-| Predicate declaration items | The compiler rejects predicate items and translates only its built-in constraint families. |
+| Predicate declaration items | The compiler accepts a bodiless `predicate` declaration only when its parameter list matches an allowed external signature (currently `fzn_all_different_int`) and erases it before translation; all other predicate declarations are rejected (exit 3). |
 | Empty variable domains | The MiniZinc 2.10 flattener does not emit an empty scalar domain (its Boolean contradictions are constraints, which the literal fold already decides), so this is not a produced shape. A raw FlatZinc empty range (`var 1..0: x`) is still rejected honestly with exit 3; the solver gate does not invent a certified UNSAT for it. |
-| General set constraints and other globals | Only implemented argument patterns and constraint translations have a certified solver route. Constant-set membership, constant-set `set_card`, bounded-set literal membership, variable-element membership and reified membership, declared-set `set_card`, finite `set_union`, finite `set_intersect`, and `array_var_set_element` over explicit set arrays are supported; difference/subset/superset/symmetric difference, the lexicographic comparisons and other set-array uses are not. |
+| General set constraints and other globals | Only implemented argument patterns and constraint translations have a certified solver route. Constant-set membership, constant-set `set_card`, bounded-set literal membership, variable-element membership and reified membership, declared-set `set_card`, finite `set_union`, finite `set_intersect`, `array_var_set_element` over explicit set arrays, and small-domain table encodings (up to 2048 rows) of `set_diff`/`set_symdiff`/`set_eq`/`set_ne`/`set_le`/`set_lt`/`set_subset`/`set_superset` (+ reified forms) are supported; larger tables and other set-array uses are not. |
 | Propagation strength | Core registers dedicated propagators for selected arithmetic, linear, order, Boolean and element shapes, with a generic checking propagator for remaining shapes. A compiled constraint may therefore be checked without strong domain pruning. |
 | Other argument forms of the listed predicates | Compilation only covers specific argument patterns; the predicate name alone does not guarantee acceptance. |
 
 For parsed, well-formed models outside this fragment, `solve` reports an
-unsupported reason and exits with code 3. Syntax outside the parser's language,
-such as floating-point declarations, instead produces a parse error (exit 2).
+unsupported reason and exits with code 3. Floating-point source is refused
+after the parse fails: an `unsupported model` message reports the marker's line
+and column and the exit code is 3. Other syntax outside the parser's language
+keeps the parse error and exit 2.
 
 `LeanFzn.Core.solveModel_sat_correct` and `solveModel_unsat_correct` connect
 Core results to source-model semantics. Core stores entailed clauses with
@@ -467,7 +500,7 @@ its default; set both flags to choose the pair explicitly.
 
 | Command | Exit codes |
 | --- | --- |
-| Parse | 0: success; 1: parse error; 2: usage/IO error |
+| Parse | 0: success; 1: parse error; 2: usage/IO error; 3: unsupported floating-point model |
 | Check | 0: all supplied solutions accepted; 1: unsatisfied condition; 2: malformed model or usage/IO error; 3: unsupported predicate; 4: malformed solution entries |
 | Solve | 0: SAT or certified completed optimum; 1: certified UNSAT or infeasible completed optimization; 2: malformed model or usage/IO/parse error, including unsupported options, plus internal report/checker/sink failures; 3: unsupported compilation/domain gate; 4: Core unknown or genuinely incomplete optimization, with any streamed incumbents retained |
 

@@ -7057,6 +7057,26 @@ theorem mem_constraintNames_arrayElem_target {i : BasicExpr} {es : List BasicExp
     exprNames, basicNames]
   exact List.mem_append_right _ (List.mem_append_right _ (List.mem_singleton_self T))
 
+/-- An element constraint with a literal target mentions the index's names. -/
+theorem mem_constraintNames_arrayElemLit_index {i : BasicExpr} {es : List BasicExpr}
+    {sl : SetLiteral} {anns : List Annotation} {x : String}
+    (hx : x ∈ basicNames i) :
+    x ∈ constraintNames (ConstraintItem.mk (Ident.mk "array_var_set_element")
+      [.basic i, .array es, .basic (.lit (.set sl))] anns) := by
+  simp only [constraintNames, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+    exprNames]
+  exact List.mem_append_left _ hx
+
+/-- An element constraint with a literal target mentions every element name. -/
+theorem mem_constraintNames_arrayElemLit {i : BasicExpr} {es : List BasicExpr}
+    {sl : SetLiteral} {anns : List Annotation} {e : BasicExpr} (he : e ∈ es)
+    {x : String} (hx : x ∈ basicNames e) :
+    x ∈ constraintNames (ConstraintItem.mk (Ident.mk "array_var_set_element")
+      [.basic i, .array es, .basic (.lit (.set sl))] anns) := by
+  simp only [constraintNames, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+    exprNames, basicNames]
+  exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨e, he, hx⟩)
+
 /-- **Soundness of the array-element rewrite.** -/
 theorem rewriteArrayElem_sound {taken : List String} {m : Model}
     {st : ShapeState} {i : BasicExpr} {es : List BasicExpr} {T : String}
@@ -7303,6 +7323,692 @@ theorem rewriteArrayElem_newHolds {taken : List String} {m : Model}
     (ShapeState.newHolds_trans hnewRows hnewRanges)
   simpa [ShapeState.emitList, List.reverse_append] using hchain
 
+/-! ## Literal-target set-array element rewrite -/
+
+/-- The computed value list for a literal target is the sorted union of the
+    literal's values and the element universes. -/
+theorem arrayElemValuesLit_eq {m : Model} {es : List BasicExpr} {sl : SetLiteral}
+    {ut union vals : List Int}
+    (ht : setArgValues? m (.basic (.lit (.set sl))) = some ut)
+    (hu : arrayElemUnion m es = some union)
+    (h : arrayElemValuesLit m es sl = some vals) :
+    vals = (IntSetValue.enumeration (ut ++ union)).sortElems := by
+  unfold arrayElemValuesLit at h
+  rw [ht] at h
+  simp only at h
+  rw [hu] at h
+  exact (Option.some.inj h).symm
+
+/-- Decomposition of a successful literal-target value-list computation. -/
+theorem arrayElemValuesLit_decomp {m : Model} {es : List BasicExpr} {sl : SetLiteral}
+    {vals : List Int} (h : arrayElemValuesLit m es sl = some vals) :
+    ∃ ut union, vals = (IntSetValue.enumeration (ut ++ union)).sortElems ∧
+      setArgValues? m (.basic (.lit (.set sl))) = some ut ∧
+      arrayElemUnion m es = some union := by
+  unfold arrayElemValuesLit at h
+  cases ht : setArgValues? m (.basic (.lit (.set sl))) with
+  | none => rw [ht] at h; simp at h
+  | some ut =>
+      rw [ht] at h
+      simp only at h
+      cases hu : arrayElemUnion m es with
+      | none => rw [hu] at h; simp at h
+      | some union =>
+          rw [hu] at h
+          exact ⟨ut, union, (Option.some.inj h).symm, rfl, rfl⟩
+
+/-- Membership in the literal-target value list, given its decomposition. -/
+theorem arrayElemValuesLit_mem_of {m : Model} {es : List BasicExpr} {sl : SetLiteral}
+    {vals ut union : List Int}
+    (hvals : vals = (IntSetValue.enumeration (ut ++ union)).sortElems)
+    (ht : setArgValues? m (.basic (.lit (.set sl))) = some ut)
+    (hu : arrayElemUnion m es = some union) :
+    ∀ v, v ∈ vals ↔
+      v ∈ ut ∨
+      (∃ e, e ∈ es ∧ ∃ us, setArgValues? m (.basic e) = some us ∧ v ∈ us) := by
+  subst hvals
+  intro v
+  show v ∈ (IntSetValue.enumeration (ut ++ union)).sortElems ↔ _
+  rw [mem_sortElems_setValue]
+  show v ∈ ut ++ union ↔ _
+  rw [List.mem_append, arrayElemUnion_mem hu v]
+
+/-- A literal-target value belongs to the computed value list. -/
+theorem arrayElemValuesLit_mem_of_universe {m : Model} {es : List BasicExpr}
+    {sl : SetLiteral} {vals ut : List Int} {v : Int}
+    (h : arrayElemValuesLit m es sl = some vals)
+    (ht : setArgValues? m (.basic (.lit (.set sl))) = some ut) (hv : v ∈ ut) :
+    v ∈ vals := by
+  obtain ⟨ut', union, hvals, ht', hu⟩ := arrayElemValuesLit_decomp h
+  have hut : ut' = ut := Option.some.inj (ht'.symm.trans ht)
+  subst hut
+  exact (arrayElemValuesLit_mem_of hvals ht' hu v).mpr (Or.inl hv)
+
+/-- `arrayElemRowsLit` keeps every old auxiliary. -/
+theorem arrayElemRowsLit_aux_subset {taken : List String} {m : Model} {i : BasicExpr}
+    {es : List BasicExpr} {sl : SetLiteral} :
+    ∀ (vals : List Int) (st : ShapeState)
+      (rows : List (Int × List String × String)) (st' : ShapeState),
+      arrayElemRowsLit taken m i es sl st vals = some (rows, st') →
+      ∀ a ∈ st.aux, a ∈ st'.aux := by
+  intro vals
+  induction vals with
+  | nil =>
+      intro st rows st' h a ha
+      simp only [arrayElemRowsLit, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ha
+  | cons v vs ih =>
+      intro st rows st' h a ha
+      simp only [arrayElemRowsLit] at h
+      cases hb : arrayElemBits taken m es st v with
+      | none => simp only [hb] at h; simp at h
+      | some p =>
+          obtain ⟨bits, st1⟩ := p
+          simp only [hb] at h
+          cases hm : memberTerm taken m st1 (.basic (.lit (.set sl))) v with
+          | none => simp only [hm] at h; simp at h
+          | some q =>
+              obtain ⟨tv, st2⟩ := q
+              simp only [hm] at h
+              cases hr : arrayElemRowsLit taken m i es sl st2 vs with
+              | none => simp only [hr] at h; simp at h
+              | some r =>
+                  obtain ⟨rows', st3⟩ := r
+                  simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  exact ih st2 rows' st3 hr a
+                    (memberTerm_aux_subset hm a
+                      (arrayElemBits_aux_subset_mem es st bits st1 hb a ha))
+
+/-- `arrayElemRowsLit` preserves cache lookups. -/
+theorem arrayElemRowsLit_cacheLe {taken : List String} {m : Model} {i : BasicExpr}
+    {es : List BasicExpr} {sl : SetLiteral} :
+    ∀ (vals : List Int) (st : ShapeState)
+      (rows : List (Int × List String × String)) (st' : ShapeState),
+      arrayElemRowsLit taken m i es sl st vals = some (rows, st') →
+      st.CacheLe st' := by
+  intro vals
+  induction vals with
+  | nil =>
+      intro st rows st' h
+      simp only [arrayElemRowsLit, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ShapeState.CacheLe.refl st
+  | cons v vs ih =>
+      intro st rows st' h
+      simp only [arrayElemRowsLit] at h
+      cases hb : arrayElemBits taken m es st v with
+      | none => simp only [hb] at h; simp at h
+      | some p =>
+          obtain ⟨bits, st1⟩ := p
+          simp only [hb] at h
+          cases hm : memberTerm taken m st1 (.basic (.lit (.set sl))) v with
+          | none => simp only [hm] at h; simp at h
+          | some q =>
+              obtain ⟨tv, st2⟩ := q
+              simp only [hm] at h
+              cases hr : arrayElemRowsLit taken m i es sl st2 vs with
+              | none => simp only [hr] at h; simp at h
+              | some r =>
+                  obtain ⟨rows', st3⟩ := r
+                  simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  exact (arrayElemBits_cacheLe es st bits st1 hb).trans
+                    ((memberTerm_cacheLe hm).trans
+                      (ih st2 rows' st3 hr))
+
+/-- `arrayElemRowsLit` keeps every old constraint. -/
+theorem arrayElemRowsLit_cons_subset {taken : List String} {m : Model} {i : BasicExpr}
+    {es : List BasicExpr} {sl : SetLiteral} :
+    ∀ (vals : List Int) (st : ShapeState)
+      (rows : List (Int × List String × String)) (st' : ShapeState),
+      arrayElemRowsLit taken m i es sl st vals = some (rows, st') →
+      ∀ c ∈ st.cons, c ∈ st'.cons := by
+  intro vals
+  induction vals with
+  | nil =>
+      intro st rows st' h c hc
+      simp only [arrayElemRowsLit, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact hc
+  | cons v vs ih =>
+      intro st rows st' h c hc
+      simp only [arrayElemRowsLit] at h
+      cases hb : arrayElemBits taken m es st v with
+      | none => simp only [hb] at h; simp at h
+      | some p =>
+          obtain ⟨bits, st1⟩ := p
+          simp only [hb] at h
+          cases hm : memberTerm taken m st1 (.basic (.lit (.set sl))) v with
+          | none => simp only [hm] at h; simp at h
+          | some q =>
+              obtain ⟨tv, st2⟩ := q
+              simp only [hm] at h
+              cases hr : arrayElemRowsLit taken m i es sl st2 vs with
+              | none => simp only [hr] at h; simp at h
+              | some r =>
+                  obtain ⟨rows', st3⟩ := r
+                  simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  exact ih st2 rows' st3 hr c
+                    (memberTerm_cons_subset hm c
+                      (arrayElemBits_cons_subset_mem es st bits st1 hb c hc))
+
+/-- The rows allocated by `arrayElemRowsLit` cover every value of the value
+    list exactly once, with membership bits that read the element set
+    values and a target bit pinned to the literal membership decision. -/
+theorem arrayElemRowsLit_spec {taken : List String} {m : Model} {i : BasicExpr}
+    {es : List BasicExpr} {sl : SetLiteral} {stF : ShapeState} {s' : Store}
+    (hdefs : stF.DefHolds s')
+    (hdecl : ∀ S us, modelSetUniverse? m S = some us →
+      ∀ sv, s' (Ident.mk S) = some (.setOfInt sv) → ∀ w, sv.Contains w → w ∈ us) :
+    ∀ (vals : List Int) (st : ShapeState)
+      (rows : List (Int × List String × String)) (st' : ShapeState),
+      arrayElemRowsLit taken m i es sl st vals = some (rows, st') →
+      (∀ a ∈ st'.aux, a ∈ stF.aux) →
+      st'.CacheLe stF →
+      rows.map (fun r => r.1) = vals ∧
+      ∀ r ∈ rows,
+        r.2.1.length = es.length ∧
+        (∀ (k : Nat) b, r.2.1[k]? = some b → ∀ e sv, es[k]? = some e →
+          BasicExpr.eval s' e = some (.setOfInt sv) →
+          s' (Ident.mk b) = some (.bool (decide (sv.Contains r.1)))) ∧
+        s' (Ident.mk r.2.2) = some (.bool (decide (sl.denote.Contains r.1))) := by
+  intro vals
+  induction vals with
+  | nil =>
+      intro st rows st' h hsub hcache
+      simp only [arrayElemRowsLit, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      refine ⟨rfl, ?_⟩
+      intro r hr
+      simp at hr
+  | cons v vs ih =>
+      intro st rows st' h hsub hcache
+      simp only [arrayElemRowsLit] at h
+      cases hb : arrayElemBits taken m es st v with
+      | none => simp only [hb] at h; simp at h
+      | some p =>
+          obtain ⟨bits, st1⟩ := p
+          simp only [hb] at h
+          cases hm : memberTerm taken m st1 (.basic (.lit (.set sl))) v with
+          | none => simp only [hm] at h; simp at h
+          | some q =>
+              obtain ⟨tv, st2⟩ := q
+              simp only [hm] at h
+              cases hr : arrayElemRowsLit taken m i es sl st2 vs with
+              | none => simp only [hr] at h; simp at h
+              | some r =>
+                  obtain ⟨rows', st3⟩ := r
+                  simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  have hsub2 : ∀ a ∈ st2.aux, a ∈ stF.aux :=
+                    fun a ha => hsub a
+                      (arrayElemRowsLit_aux_subset vs st2 rows' st3 hr a ha)
+                  have hsub1 : ∀ a ∈ st1.aux, a ∈ stF.aux :=
+                    fun a ha => hsub2 a (memberTerm_aux_subset hm a ha)
+                  have hcache2 : st2.CacheLe stF :=
+                    (arrayElemRowsLit_cacheLe vs st2 rows' st3 hr).trans hcache
+                  have hcache1 : st1.CacheLe stF :=
+                    (memberTerm_cacheLe hm).trans hcache2
+                  have hbits := arrayElemBits_spec (taken := taken) (m := m)
+                    (v := v) (stF := stF) (s' := s') hdefs hdecl
+                    es st bits st1 hb hsub1 hcache1
+                  have hspec := ih st2 rows' st3 hr hsub hcache
+                  refine ⟨?_, ?_⟩
+                  · simp [hspec.1]
+                  · intro r hr
+                    rcases List.mem_cons.mp hr with rfl | hr'
+                    · refine ⟨hbits.1, ?_, ?_⟩
+                      · intro k b hbk e sv he hev
+                        exact hbits.2 k b hbk e sv he hev
+                      · exact memberTerm_decide_eval hm hsub2 hcache2 hdefs hdecl
+                          sl.denote (by
+                            simp [Expr.eval, BasicExpr.eval, BasicLiteral.denote])
+                    · exact hspec.2 r hr'
+
+/-- `arrayElemRowsLit` adds only functional definitions of new auxiliaries. -/
+theorem arrayElemRowsLit_newHolds {taken : List String} {m : Model} {i : BasicExpr}
+    {es : List BasicExpr} {sl : SetLiteral} :
+    ∀ (vals : List Int) (st : ShapeState)
+      (rows : List (Int × List String × String)) (st' : ShapeState)
+      (s' : Store),
+      arrayElemRowsLit taken m i es sl st vals = some (rows, st') →
+      st'.DefHolds s' → st.NewHolds st' s' := by
+  intro vals
+  induction vals with
+  | nil =>
+      intro st rows st' s' h hdefs c hc
+      simp only [arrayElemRowsLit, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact Or.inl hc
+  | cons v vs ih =>
+      intro st rows st' s' h hdefs c hc
+      simp only [arrayElemRowsLit] at h
+      cases hb : arrayElemBits taken m es st v with
+      | none => simp only [hb] at h; simp at h
+      | some p =>
+          obtain ⟨bits, st1⟩ := p
+          simp only [hb] at h
+          cases hm : memberTerm taken m st1 (.basic (.lit (.set sl))) v with
+          | none => simp only [hm] at h; simp at h
+          | some q =>
+              obtain ⟨tv, st2⟩ := q
+              simp only [hm] at h
+              cases hr : arrayElemRowsLit taken m i es sl st2 vs with
+              | none => simp only [hr] at h; simp at h
+              | some r =>
+                  obtain ⟨rows', st3⟩ := r
+                  simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  have hdefs1 : st1.DefHolds s' :=
+                    ShapeState.DefHolds.mono
+                      (fun a ha => arrayElemRowsLit_aux_subset vs st2 rows' st3 hr a
+                        (memberTerm_aux_subset hm a ha))
+                      ((memberTerm_cacheLe hm).trans
+                        (arrayElemRowsLit_cacheLe vs st2 rows' st3 hr)) hdefs
+                  have hdefs2 : st2.DefHolds s' :=
+                    ShapeState.DefHolds.mono
+                      (arrayElemRowsLit_aux_subset vs st2 rows' st3 hr)
+                      (arrayElemRowsLit_cacheLe vs st2 rows' st3 hr) hdefs
+                  exact ShapeState.newHolds_trans
+                    (arrayElemBits_newHolds es st bits st1 s' hb hdefs1)
+                    (ShapeState.newHolds_trans (memberTerm_newHolds hm hdefs2)
+                      (ih st2 rows' st3 s' hr hdefs)) c hc
+
+/-- `arrayElemRowsLit` preserves well-formedness. -/
+theorem arrayElemRowsLit_wf {taken : List String} {m : Model} {i : BasicExpr}
+    {es : List BasicExpr} {sl : SetLiteral} :
+    ∀ (vals : List Int) (st : ShapeState)
+      (rows : List (Int × List String × String)) (st' : ShapeState),
+      (∀ e ∈ es, ∀ S, e = .ident (Ident.mk S) → S ∈ taken) →
+      arrayElemRowsLit taken m i es sl st vals = some (rows, st') →
+      st.WF taken m → st'.WF taken m := by
+  intro vals
+  induction vals with
+  | nil =>
+      intro st rows st' hsrc h hwf
+      simp only [arrayElemRowsLit, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact hwf
+  | cons v vs ih =>
+      intro st rows st' hsrc h hwf
+      simp only [arrayElemRowsLit] at h
+      cases hb : arrayElemBits taken m es st v with
+      | none => simp only [hb] at h; simp at h
+      | some p =>
+          obtain ⟨bits, st1⟩ := p
+          simp only [hb] at h
+          cases hm : memberTerm taken m st1 (.basic (.lit (.set sl))) v with
+          | none => simp only [hm] at h; simp at h
+          | some q =>
+              obtain ⟨tv, st2⟩ := q
+              simp only [hm] at h
+              cases hr : arrayElemRowsLit taken m i es sl st2 vs with
+              | none => simp only [hr] at h; simp at h
+              | some r =>
+                  obtain ⟨rows', st3⟩ := r
+                  simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  have hwf1 : st1.WF taken m :=
+                    arrayElemBits_wf (es := es) (st := st) (bits := bits)
+                      (st' := st1) hsrc hb hwf
+                  have hwf2 : st2.WF taken m :=
+                    memberTerm_wf hwf1 (fun S hS => by cases hS) hm
+                  exact ih st2 rows' st3 hsrc hr hwf2
+
+/-- Decomposition of a successful literal-target array-element rewrite. -/
+theorem rewriteArrayElemLit_decomp {taken : List String} {m : Model}
+    {st : ShapeState} {i : BasicExpr} {es : List BasicExpr} {sl : SetLiteral}
+    {st' : ShapeState} {cs' : List ConstraintItem}
+    (h : rewriteArrayElemLit taken m st i es sl = some (st', cs')) :
+    ∃ vals rows, arrayElemValuesLit m es sl = some vals ∧
+      arrayElemRowsLit taken m i es sl st vals = some (rows, st') ∧
+      cs' = arrayElemRowList i rows ++ shapeRangeChecks i es.length := by
+  unfold rewriteArrayElemLit at h
+  cases hv : arrayElemValuesLit m es sl with
+  | none => simp [hv] at h
+  | some vals =>
+      simp only [hv] at h
+      cases hr : arrayElemRowsLit taken m i es sl st vals with
+      | none => simp [hr] at h
+      | some p =>
+          obtain ⟨rows, st0⟩ := p
+          simp only [hr, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ⟨vals, rows, rfl, hr, rfl⟩
+
+/-- `rewriteArrayElemLit` keeps every old auxiliary. -/
+theorem rewriteArrayElemLit_aux_subset {taken : List String} {m : Model}
+    {st : ShapeState} {i : BasicExpr} {es : List BasicExpr} {sl : SetLiteral}
+    {st' : ShapeState} {cs' : List ConstraintItem}
+    (h : rewriteArrayElemLit taken m st i es sl = some (st', cs')) :
+    ∀ a ∈ st.aux, a ∈ st'.aux := by
+  obtain ⟨vals, rows, hvals, hrows, hcs⟩ := rewriteArrayElemLit_decomp h
+  exact arrayElemRowsLit_aux_subset vals st rows st' hrows
+
+/-- `rewriteArrayElemLit` preserves cache lookups. -/
+theorem rewriteArrayElemLit_cacheLe {taken : List String} {m : Model}
+    {st : ShapeState} {i : BasicExpr} {es : List BasicExpr} {sl : SetLiteral}
+    {st' : ShapeState} {cs' : List ConstraintItem}
+    (h : rewriteArrayElemLit taken m st i es sl = some (st', cs')) :
+    st.CacheLe st' := by
+  obtain ⟨vals, rows, hvals, hrows, hcs⟩ := rewriteArrayElemLit_decomp h
+  exact arrayElemRowsLit_cacheLe vals st rows st' hrows
+
+/-- `rewriteArrayElemLit` keeps every old constraint. -/
+theorem rewriteArrayElemLit_cons_subset {taken : List String} {m : Model}
+    {st : ShapeState} {i : BasicExpr} {es : List BasicExpr} {sl : SetLiteral}
+    {st' : ShapeState} {cs' : List ConstraintItem}
+    (h : rewriteArrayElemLit taken m st i es sl = some (st', cs')) :
+    ∀ c ∈ st.cons, c ∈ st'.cons := by
+  obtain ⟨vals, rows, hvals, hrows, hcs⟩ := rewriteArrayElemLit_decomp h
+  exact arrayElemRowsLit_cons_subset vals st rows st' hrows
+
+/-- `rewriteArrayElemLit` preserves well-formedness. -/
+theorem rewriteArrayElemLit_wf {taken : List String} {m : Model}
+    {st : ShapeState} {i : BasicExpr} {es : List BasicExpr} {sl : SetLiteral}
+    {st' : ShapeState} {cs' : List ConstraintItem}
+    (hwf : st.WF taken m) (hmwf : WellFormed fullSig m)
+    (hsup : ∀ x ∈ setTaken m, x ∈ taken)
+    (h : rewriteArrayElemLit taken m st i es sl = some (st', cs')) :
+    st'.WF taken m := by
+  obtain ⟨vals, rows, hvals, hrows, hcs⟩ := rewriteArrayElemLit_decomp h
+  obtain ⟨ut, union, hvalsEq, ht, hu⟩ := arrayElemValuesLit_decomp hvals
+  have hsrc : ∀ e ∈ es, ∀ S, e = .ident (Ident.mk S) → S ∈ taken := by
+    intro e he S hS
+    obtain ⟨us, harg, _⟩ := arrayElemUnion_values hu e he
+    subst hS
+    exact setArgValues?_ident_taken hsup harg S rfl
+  exact arrayElemRowsLit_wf (vals := vals) (es := es) (st := st) (rows := rows)
+    (st' := st') hsrc hrows hwf
+
+/-- Inversion of a source `array_var_set_element` constraint with a literal
+    target set. -/
+theorem arrayVarSetElementLit_holds_inv {s : Store} {i : BasicExpr}
+    {es : List BasicExpr} {sl : SetLiteral} {anns : List Annotation}
+    (h : (ConstraintItem.mk (Ident.mk "array_var_set_element")
+      [.basic i, .array es, .basic (.lit (.set sl))] anns).Holds fullInterp s) :
+    ∃ ii xs, i.eval s = some (.int ii) ∧
+      es.mapM (BasicExpr.eval s) = some xs ∧
+      ∃ sv, valuesGet1 xs ii = some (.setOfInt sv) ∧
+        ∀ j, sv.Contains j ↔ sl.denote.Contains j := by
+  obtain ⟨args, hmap, hinterp⟩ := h
+  have hargs : (ConstraintItem.mk (Ident.mk "array_var_set_element")
+      [.basic i, .array es, .basic (.lit (.set sl))] anns).args =
+      [Expr.basic i, Expr.array es, Expr.basic (.lit (.set sl))] := rfl
+  rw [hargs, mapM_three_iff] at hmap
+  obtain ⟨v1, v2, v3, h1, h2, h3, rfl⟩ := hmap
+  simp only [Expr.eval] at h1 h2 h3
+  obtain ⟨xs, hxs, rfl⟩ := Option.map_eq_some_iff.mp h2
+  have hname : (ConstraintItem.mk (Ident.mk "array_var_set_element")
+      [.basic i, .array es, .basic (.lit (.set sl))] anns).name =
+      Ident.mk "array_var_set_element" := rfl
+  rw [hname, fullInterp_array_var_set_element] at hinterp
+  have h3' : BasicExpr.eval s (.lit (.set sl)) = some v3 := h3
+  simp only [BasicExpr.eval, BasicLiteral.denote] at h3'
+  have hv3 : v3 = .setOfInt sl.denote := (Option.some.inj h3').symm
+  subst v3
+  cases v1 with
+  | int ii =>
+      cases hg : valuesGet1 xs ii with
+      | none => simp [stdInterp, hg] at hinterp
+      | some v =>
+          cases v with
+          | bool b => simp [stdInterp, hg] at hinterp
+          | int k => simp [stdInterp, hg] at hinterp
+          | array ys => simp [stdInterp, hg] at hinterp
+          | setOfInt sv =>
+              simp only [stdInterp, hg] at hinterp
+              exact ⟨ii, xs, h1, hxs, sv, hg, hinterp⟩
+  | bool _ => simp [stdInterp] at hinterp
+  | array _ => simp [stdInterp] at hinterp
+  | setOfInt _ => simp [stdInterp] at hinterp
+
+/-- **Soundness of the literal-target array-element rewrite.** -/
+theorem rewriteArrayElemLit_sound {taken : List String} {m : Model}
+    {st : ShapeState} {i : BasicExpr} {es : List BasicExpr} {sl : SetLiteral}
+    {st' : ShapeState} {cs' : List ConstraintItem} {str : Store}
+    {anns : List Annotation}
+    (h : rewriteArrayElemLit taken m st i es sl = some (st', cs'))
+    (hdefs : st'.DefHolds str)
+    (hholds : (st'.emitList cs').Holds str)
+    (hint : ShapeIntDomains m str) (hset : ShapeSetDomains m str) :
+    (ConstraintItem.mk (Ident.mk "array_var_set_element")
+      [.basic i, .array es, .basic (.lit (.set sl))] anns).Holds fullInterp str := by
+  obtain ⟨vals, rows, hvals, hrows, hcs⟩ := rewriteArrayElemLit_decomp h
+  subst hcs
+  obtain ⟨ut, union, hvalsEq, ht, hu⟩ := arrayElemValuesLit_decomp hvals
+  have hrange := shapeRangeChecks_bounds (i := i) (n := es.length) (s := str)
+    (fun c hc => holds_of_emitList_mem hholds c (List.mem_append_right _ hc))
+  obtain ⟨ii, hi, hii1, hiin⟩ := hrange
+  have hev : ∀ e ∈ es, ∃ sv, e.eval str = some (.setOfInt sv) :=
+    arrayElemUnion_eval hu hset
+  obtain ⟨xs, hxs⟩ := mapM_eval_exists hev
+  have hxslen : xs.length = es.length := mapM_length_option hxs
+  have hrowspec := arrayElemRowsLit_spec (taken := taken) (m := m) (i := i) (es := es)
+    (sl := sl) (stF := st') (s' := str) hdefs hset.2
+    vals st rows st' hrows (fun a ha => ha) (ShapeState.CacheLe.refl st')
+  generalize hkdef : ii.toNat - 1 = k
+  have hii0 : 0 ≤ ii := by omega
+  have htoNat : (ii.toNat : Int) = ii := Int.toNat_of_nonneg hii0
+  have hk_es : k < es.length := by omega
+  have hk_xs : k < xs.length := by omega
+  have hesel : es[k]? = some es[k] := List.getElem?_eq_getElem hk_es
+  have hxsel : xs[k]? = some xs[k] := List.getElem?_eq_getElem hk_xs
+  have hxeval : xs[k]? = (es[k]).eval str :=
+    mapM_eval_getElem? hxs k (es[k]) hesel
+  obtain ⟨svE, hsvE⟩ := hev (es[k]) (List.mem_of_getElem? hesel)
+  have hxset : xs[k] = .setOfInt svE :=
+    Option.some.inj (hxsel.symm.trans (hxeval.trans hsvE))
+  have hget1 : valuesGet1 xs ii = some (.setOfInt svE) := by
+    rw [valuesGet1_eq_getElem? hii1 (by omega)]
+    rw [hkdef]
+    exact List.getElem?_eq_some_iff.mpr ⟨hk_xs, hxset⟩
+  have hiff : ∀ j, svE.Contains j ↔ sl.denote.Contains j := by
+    intro j
+    by_cases hj : j ∈ vals
+    · obtain ⟨r, hr, hrval⟩ := List.mem_map.mp (by rw [hrowspec.1]; exact hj)
+      have hrowHolds : (arrayElemRow i r.2.1 r.2.2).Holds fullInterp str :=
+        holds_of_emitList_mem hholds _ (List.mem_append_left _ (arrayElemRow_mem_rowList hr))
+      obtain ⟨ii', b, xs_b, hi', htv, hbits, hgetb⟩ := arrayElemRow_holds_inv hrowHolds
+      have hii' : ii' = ii := Value.int.inj (Option.some.inj (hi'.symm.trans hi))
+      subst hii'
+      have hspecr := hrowspec.2 r hr
+      have hbT : b = decide (sl.denote.Contains r.1) :=
+        Value.bool.inj (Option.some.inj (htv.symm.trans hspecr.2.2))
+      have hxsblen : xs_b.length = r.2.1.length := by
+        simpa using mapM_length_option hbits
+      have hbk : xs_b[k]? = some (.bool b) := by
+        rw [valuesGet1_eq_getElem? (valuesGet1_bounds hgetb).1 (by omega)] at hgetb
+        simpa [hkdef] using hgetb
+      obtain ⟨bk, hbkb, hbkval⟩ := mapM_shapeName_exists hbits hbk
+      have hk_bits : k < r.2.1.length := by
+        have hb := (valuesGet1_bounds hgetb).2
+        rw [← hxsblen]
+        omega
+      have hsvEk : BasicExpr.eval str es[k] = some (.setOfInt svE) := by
+        simpa [hkdef] using hsvE
+      have hspecbit := hspecr.2.1 k bk hbkb (es[k]) svE hesel hsvEk
+      have hbE : b = decide (svE.Contains r.1) :=
+        Value.bool.inj (Option.some.inj (hbkval.symm.trans hspecbit))
+      rw [hrval] at hbT hbE
+      exact Iff.symm (decide_eq_decide.mp (hbT.symm.trans hbE))
+    · constructor
+      · intro hc
+        have hmem_es : es[k] ∈ es := List.mem_of_getElem? hesel
+        obtain ⟨us, harg, husub⟩ := arrayElemUnion_values hu (es[k]) hmem_es
+        have hsvEk : BasicExpr.eval str es[k] = some (.setOfInt svE) := by
+          simpa [hkdef] using hsvE
+        have hjmem : j ∈ us :=
+          setArgValues?_contains (h := harg) (s := str) hset.2
+            (by simpa [Expr.eval] using hsvEk) j hc
+        exact False.elim (hj ((arrayElemValuesLit_mem_of hvalsEq ht hu j).mpr
+          (Or.inr ⟨es[k], hmem_es, us, harg, hjmem⟩)))
+      · intro hc
+        exact False.elim (hj (arrayElemValuesLit_mem_of_universe hvals ht
+          (setArgValues?_contains (h := ht) (s := str) hset.2
+            (by simp [Expr.eval, BasicExpr.eval, BasicLiteral.denote]) j hc)))
+  refine ⟨[.int ii, .array xs, .setOfInt sl.denote], ?_, ?_⟩
+  · have hargseq : (ConstraintItem.mk (Ident.mk "array_var_set_element")
+        [.basic i, .array es, .basic (.lit (.set sl))] anns).args =
+        [Expr.basic i, Expr.array es, Expr.basic (.lit (.set sl))] := rfl
+    rw [hargseq, mapM_three_iff]
+    refine ⟨.int ii, .array xs, .setOfInt sl.denote, ?_, ?_, ?_, rfl⟩
+    · simpa [Expr.eval] using hi
+    · simpa [Expr.eval] using congrArg (Option.map Value.array) hxs
+    · simp [Expr.eval, BasicExpr.eval, BasicLiteral.denote]
+  · have hname : (ConstraintItem.mk (Ident.mk "array_var_set_element")
+        [.basic i, .array es, .basic (.lit (.set sl))] anns).name =
+        Ident.mk "array_var_set_element" := rfl
+    rw [hname, fullInterp_array_var_set_element]
+    simp only [stdInterp]
+    rw [hget1]
+    exact hiff
+
+/-- **Completeness of the literal-target array-element rewrite.** -/
+theorem rewriteArrayElemLit_newHolds {taken : List String} {m : Model}
+    {st : ShapeState} {i : BasicExpr} {es : List BasicExpr} {sl : SetLiteral}
+    {st' : ShapeState} {cs' : List ConstraintItem} {s s' : Store}
+    {anns : List Annotation}
+    (h : rewriteArrayElemLit taken m st i es sl = some (st', cs'))
+    (hdefs : st'.DefHolds s')
+    (hsrc : (ConstraintItem.mk (Ident.mk "array_var_set_element")
+      [.basic i, .array es, .basic (.lit (.set sl))] anns).Holds fullInterp s)
+    (hint : ShapeIntDomains m s) (hset : ShapeSetDomains m s)
+    (hset' : ShapeSetDomains m s')
+    (hagree : ∀ x ∈ basicNames i, s' (Ident.mk x) = s (Ident.mk x))
+    (hagreeEs : ∀ e ∈ es, ∀ x ∈ basicNames e, s' (Ident.mk x) = s (Ident.mk x)) :
+    st.NewHolds (st'.emitList cs') s' := by
+  obtain ⟨vals, rows, hvals, hrows, hcs⟩ := rewriteArrayElemLit_decomp h
+  subst hcs
+  obtain ⟨ut, union, hvalsEq, ht, hu⟩ := arrayElemValuesLit_decomp hvals
+  obtain ⟨ii, xs, hi, hxs, svE, hget1, hiff⟩ :=
+    arrayVarSetElementLit_holds_inv hsrc
+  have hxslen : xs.length = es.length := mapM_length_option hxs
+  have hrowspec := arrayElemRowsLit_spec (taken := taken) (m := m) (i := i) (es := es)
+    (sl := sl) (stF := st') (s' := s') hdefs hset'.2
+    vals st rows st' hrows (fun a ha => ha) (ShapeState.CacheLe.refl st')
+  have hi' : i.eval s' = some (.int ii) := by
+    rw [basicNames_eval_agree (s := s') (t := s) (b := i) hagree]
+    exact hi
+  have hb1 : 1 ≤ ii := (valuesGet1_bounds hget1).1
+  have hb2 : ii ≤ (es.length : Int) := by
+    have h := (valuesGet1_bounds hget1).2
+    have := mapM_length_option hxs
+    omega
+  have hii0 : 0 ≤ ii := by omega
+  have htoNat : (ii.toNat : Int) = ii := Int.toNat_of_nonneg hii0
+  have hesel : es[ii.toNat - 1]? = some es[ii.toNat - 1] :=
+    List.getElem?_eq_getElem (by omega)
+  have hxget : valuesGet1 xs ii = some xs[ii.toNat - 1] := by
+    rw [valuesGet1_eq_getElem? hb1 (by omega)]
+    exact List.getElem?_eq_getElem (by omega)
+  have hxsk : xs[ii.toNat - 1] = .setOfInt svE :=
+    Option.some.inj (hxget.symm.trans hget1)
+  have hsvEs : BasicExpr.eval s es[ii.toNat - 1] = some (.setOfInt svE) := by
+    have hxev : xs[ii.toNat - 1]? = (es[ii.toNat - 1]).eval s :=
+      mapM_eval_getElem? hxs (ii.toNat - 1) (es[ii.toNat - 1]) hesel
+    have hsome : some xs[ii.toNat - 1] = (es[ii.toNat - 1]).eval s := by
+      rw [← hxev]
+      exact (List.getElem?_eq_getElem (by omega)).symm
+    rw [← hsome, hxsk]
+  have hmem_es : es[ii.toNat - 1] ∈ es := List.mem_of_getElem? hesel
+  have hsvEs' : BasicExpr.eval s' es[ii.toNat - 1] = some (.setOfInt svE) := by
+    rw [basicNames_eval_agree (s := s') (t := s) (b := es[ii.toNat - 1])
+      (fun x hx => hagreeEs (es[ii.toNat - 1]) hmem_es x hx)]
+    exact hsvEs
+  -- every membership bit of every row evaluates to a Boolean
+  have hbitsVal : ∀ r ∈ rows, ∀ b ∈ r.2.1, ∃ v, s' (Ident.mk b) = some v := by
+    intro r hr b hb
+    have hspecr := hrowspec.2 r hr
+    obtain ⟨kb, hkb⟩ := List.mem_iff_getElem?.mp hb
+    have hklt : kb < es.length := by
+      have hlen : r.2.1.length = es.length := hspecr.1
+      rw [← hlen]
+      exact (List.getElem?_eq_some_iff.mp hkb).1
+    have hesk : es[kb]? = some es[kb] := List.getElem?_eq_getElem hklt
+    have hmem : es[kb] ∈ es := List.mem_of_getElem? hesk
+    obtain ⟨us, harg, husub⟩ := arrayElemUnion_values hu (es[kb]) hmem
+    obtain ⟨svb, hsvb⟩ := setArgValues?_eval harg hset
+    have hsvb' : BasicExpr.eval s' es[kb] = some (.setOfInt svb) := by
+      rw [basicNames_eval_agree (s := s') (t := s) (b := es[kb])
+        (fun x hx => hagreeEs (es[kb]) hmem x hx)]
+      exact hsvb
+    have hspecbit := hspecr.2.1 kb b hkb (es[kb]) svb hesk hsvb'
+    exact ⟨_, hspecbit⟩
+  have hrowsHold : ∀ r ∈ rows, (arrayElemRow i r.2.1 r.2.2).Holds fullInterp s' := by
+    intro r hr
+    have hspecr := hrowspec.2 r hr
+    obtain ⟨ys, hys⟩ := mapM_shapeName_of_forall (hbitsVal r hr)
+    have hkbits : ii.toNat - 1 < r.2.1.length := by
+      have hlen : r.2.1.length = es.length := hspecr.1
+      omega
+    have hbkb : r.2.1[ii.toNat - 1]? = some r.2.1[ii.toNat - 1] :=
+      List.getElem?_eq_getElem hkbits
+    have hbval := hspecr.2.1 (ii.toNat - 1) (r.2.1[ii.toNat - 1]) hbkb
+      (es[ii.toNat - 1]) svE hesel hsvEs'
+    have hysval : ys[ii.toNat - 1]? = some (.bool (decide (svE.Contains r.1))) := by
+      rw [mapM_shapeName_getElem? hys hbkb, hbval]
+    have hgetys : valuesGet1 ys ii =
+        some (.bool (decide (svE.Contains r.1))) := by
+      rw [valuesGet1_eq_getElem? hb1 (by
+        have hlen : ys.length = r.2.1.length := by
+          simpa using mapM_length_option hys
+        have hlen2 : r.2.1.length = es.length := hspecr.1
+        omega)]
+      exact hysval
+    have hgetysT : valuesGet1 ys ii = some (.bool (decide (sl.denote.Contains r.1))) := by
+      rw [hgetys, decide_eq_decide.mpr (hiff r.1)]
+    exact arrayElemRow_holds_of hi' hspecr.2.2 hys hgetysT
+  have hrowsAll : ∀ c ∈ arrayElemRowList i rows, c.Holds fullInterp s' := by
+    intro c hc
+    obtain ⟨r, hr, rfl⟩ := mem_arrayElemRowList_elim hc
+    exact hrowsHold r hr
+  have hranges : ∀ c ∈ shapeRangeChecks i es.length, c.Holds fullInterp s' := by
+    cases i with
+    | ident x =>
+        intro c hc
+        simp only [shapeRangeChecks, List.mem_cons, List.mem_singleton,
+          List.not_mem_nil, or_false] at hc
+        rcases hc with rfl | rfl
+        · exact holds_int_le_shape_of (a := shapeInt 1) (b := .ident x)
+            (by simp [shapeInt, BasicExpr.eval, BasicLiteral.denote]) hi' hb1
+        · exact holds_int_le_shape_of (a := .ident x) (b := shapeInt (es.length : Int))
+            hi' (by simp [shapeInt, BasicExpr.eval, BasicLiteral.denote]) hb2
+    | lit l =>
+        cases l with
+        | int kk =>
+            have hkk : kk = ii := by
+              have h := hi'
+              simp only [BasicExpr.eval, BasicLiteral.denote] at h
+              exact Value.int.inj (Option.some.inj h)
+            have hcond : 1 ≤ kk ∧ kk ≤ (es.length : Int) := by
+              rw [hkk]; exact ⟨hb1, hb2⟩
+            intro c hc
+            simp only [shapeRangeChecks] at hc
+            rw [if_pos hcond] at hc
+            simp at hc
+        | bool bb =>
+            simp only [BasicExpr.eval, BasicLiteral.denote] at hi'
+            exact absurd hi' (by simp)
+        | set sl' =>
+            simp only [BasicExpr.eval, BasicLiteral.denote] at hi'
+            exact absurd hi' (by simp)
+  have hnewDefs : st.NewHolds st' s' :=
+    arrayElemRowsLit_newHolds vals st rows st' s' hrows hdefs
+  have hnewRows : st'.NewHolds (st'.emitList (arrayElemRowList i rows)) s' :=
+    ShapeState.newHolds_emitList hrowsAll
+  have hnewRanges : (st'.emitList (arrayElemRowList i rows)).NewHolds
+      ((st'.emitList (arrayElemRowList i rows)).emitList
+        (shapeRangeChecks i es.length)) s' :=
+    ShapeState.newHolds_emitList hranges
+  have hchain := ShapeState.newHolds_trans hnewDefs
+    (ShapeState.newHolds_trans hnewRows hnewRanges)
+  simpa [ShapeState.emitList, List.reverse_append] using hchain
+
+
 /-! ## Per-constraint correctness of the shape rewrite -/
 
 /-- **Soundness of the per-constraint rewrite**: the emitted rows, at the
@@ -7485,6 +8191,40 @@ theorem shapeRewriteConstraint_sound {taken : List String} {m : Model}
         obtain ⟨rfl, rfl⟩ := h
         exact hholds _ (by simp [ShapeState.emitList])
     case h_2 =>
+      rename_i sl
+      split at h
+      case h_1 =>
+        rename_i i
+        split at h
+        case h_1 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact hholds _ (by simp [ShapeState.emitList])
+        case h_2 =>
+          rename_i vals hvals
+          exact rewriteArrayElemLit_sound h hdefs hholds hint hset
+      case h_2 =>
+        rename_i x
+        split at h
+        case h_1 =>
+          rename_i vals hvals
+          split at h
+          case h_1 =>
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact hholds _ (by simp [ShapeState.emitList])
+          case h_2 =>
+            rename_i us hus
+            exact rewriteArrayElemLit_sound h hdefs hholds hint hset
+        case h_2 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact hholds _ (by simp [ShapeState.emitList])
+      case h_3 =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact hholds _ (by simp [ShapeState.emitList])
+    case h_3 =>
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact hholds _ (by simp [ShapeState.emitList])
@@ -7804,6 +8544,61 @@ theorem shapeRewriteConstraint_newHolds {taken : List String} {m : Model}
           ((holds_of_names_agree (s := s') (t := s) (pred := fullInterp)
             (c := _) (fun y hy => hagree y hy)).mpr hsrc)
     case h_2 =>
+      rename_i sl
+      split at h
+      case h_1 =>
+        rename_i i
+        split at h
+        case h_1 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ShapeState.newHolds_emitList_singleton
+            ((holds_of_names_agree (s := s') (t := s) (pred := fullInterp)
+              (c := _) (fun y hy => hagree y hy)).mpr hsrc)
+        case h_2 =>
+          rename_i vals hvals
+          exact rewriteArrayElemLit_newHolds h hdefs hsrc hint hset hset'
+            (fun x hx => by simp [basicNames] at hx)
+            (fun e he x hx =>
+              hagree x (mem_constraintNames_arrayElemLit (sl := sl)
+                (i := .lit (.int i)) he hx))
+      case h_2 =>
+        rename_i x
+        split at h
+        case h_1 =>
+          rename_i vals hvals
+          split at h
+          case h_1 =>
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact ShapeState.newHolds_emitList_singleton
+              ((holds_of_names_agree (s := s') (t := s) (pred := fullInterp)
+                (c := _) (fun y hy => hagree y hy)).mpr hsrc)
+          case h_2 =>
+            rename_i us hus
+            exact rewriteArrayElemLit_newHolds h hdefs hsrc hint hset hset'
+              (fun y hy => by
+                simp only [basicNames, List.mem_singleton] at hy
+                rw [hy]
+                exact hagree x.name
+                  (mem_constraintNames_arrayElemLit_index (sl := sl) (i := .ident x)
+                    (by simp [basicNames])))
+              (fun e he y hy =>
+                hagree y (mem_constraintNames_arrayElemLit (sl := sl)
+                  (i := .ident x) he hy))
+        case h_2 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ShapeState.newHolds_emitList_singleton
+            ((holds_of_names_agree (s := s') (t := s) (pred := fullInterp)
+              (c := _) (fun y hy => hagree y hy)).mpr hsrc)
+      case h_3 =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ShapeState.newHolds_emitList_singleton
+          ((holds_of_names_agree (s := s') (t := s) (pred := fullInterp)
+            (c := _) (fun y hy => hagree y hy)).mpr hsrc)
+    case h_3 =>
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact ShapeState.newHolds_emitList_singleton
@@ -8338,6 +9133,40 @@ theorem shapeRewriteConstraint_wf {taken : List String} {m : Model}
         obtain ⟨rfl, rfl⟩ := h
         exact hwf
     case h_2 =>
+      rename_i sl
+      split at h
+      case h_1 =>
+        rename_i i
+        split at h
+        case h_1 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact hwf
+        case h_2 =>
+          rename_i vals hvals
+          exact rewriteArrayElemLit_wf hwf hmwf hsup h
+      case h_2 =>
+        rename_i x
+        split at h
+        case h_1 =>
+          rename_i vals hvals
+          split at h
+          case h_1 =>
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact hwf
+          case h_2 =>
+            rename_i us hus
+            exact rewriteArrayElemLit_wf hwf hmwf hsup h
+        case h_2 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact hwf
+      case h_3 =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact hwf
+    case h_3 =>
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact hwf
@@ -8517,6 +9346,40 @@ theorem shapeRewriteConstraint_aux_subset {taken : List String} {m : Model}
         obtain ⟨rfl, rfl⟩ := h
         exact fun a ha => ha
     case h_2 =>
+      rename_i sl
+      split at h
+      case h_1 =>
+        rename_i i
+        split at h
+        case h_1 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact fun a ha => ha
+        case h_2 =>
+          rename_i vals hvals
+          exact rewriteArrayElemLit_aux_subset h
+      case h_2 =>
+        rename_i x
+        split at h
+        case h_1 =>
+          rename_i vals hvals
+          split at h
+          case h_1 =>
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact fun a ha => ha
+          case h_2 =>
+            rename_i us hus
+            exact rewriteArrayElemLit_aux_subset h
+        case h_2 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact fun a ha => ha
+      case h_3 =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact fun a ha => ha
+    case h_3 =>
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact fun a ha => ha
@@ -8694,6 +9557,40 @@ theorem shapeRewriteConstraint_cacheLe {taken : List String} {m : Model}
         obtain ⟨rfl, rfl⟩ := h
         exact ShapeState.CacheLe.refl st
     case h_2 =>
+      rename_i sl
+      split at h
+      case h_1 =>
+        rename_i i
+        split at h
+        case h_1 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ShapeState.CacheLe.refl st
+        case h_2 =>
+          rename_i vals hvals
+          exact rewriteArrayElemLit_cacheLe h
+      case h_2 =>
+        rename_i x
+        split at h
+        case h_1 =>
+          rename_i vals hvals
+          split at h
+          case h_1 =>
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact ShapeState.CacheLe.refl st
+          case h_2 =>
+            rename_i us hus
+            exact rewriteArrayElemLit_cacheLe h
+        case h_2 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ShapeState.CacheLe.refl st
+      case h_3 =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ShapeState.CacheLe.refl st
+    case h_3 =>
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact ShapeState.CacheLe.refl st
@@ -8871,6 +9768,40 @@ theorem shapeRewriteConstraint_cons_subset {taken : List String} {m : Model}
         obtain ⟨rfl, rfl⟩ := h
         exact fun c' hc' => hc'
     case h_2 =>
+      rename_i sl
+      split at h
+      case h_1 =>
+        rename_i i
+        split at h
+        case h_1 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact fun c' hc' => hc'
+        case h_2 =>
+          rename_i vals hvals
+          exact rewriteArrayElemLit_cons_subset h
+      case h_2 =>
+        rename_i x
+        split at h
+        case h_1 =>
+          rename_i vals hvals
+          split at h
+          case h_1 =>
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact fun c' hc' => hc'
+          case h_2 =>
+            rename_i us hus
+            exact rewriteArrayElemLit_cons_subset h
+        case h_2 =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact fun c' hc' => hc'
+      case h_3 =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact fun c' hc' => hc'
+    case h_3 =>
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact fun c' hc' => hc'
@@ -8892,532 +9823,5 @@ theorem shapeRewriteConstraint_cons_subset {taken : List String} {m : Model}
     simp only [Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact fun c' hc' => hc'
-
-/-! ## Traversal invariants and correctness -/
-
-/-- The initial shape state is well-formed. -/
-theorem ShapeState.initial_wf (taken : List String) (m : Model) :
-    (ShapeState.initial taken).WF taken m := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro a ha; simp [ShapeState.initial] at ha
-  · rfl
-  · exact ⟨[], by simp, by simp, by simp [ShapeState.initial]⟩
-  · rfl
-  · simp [ShapeState.initial, ShapeAux.depsOk]
-  · simp [ShapeState.initial, ShapeAux.KindDeps]
-  · intro a ha; simp [ShapeState.initial] at ha
-  · intro a ha; simp [ShapeState.initial] at ha
-  · intro k n hk; simp [ShapeState.initial] at hk
-
-/-- **The shape traversal preserves well-formedness.** -/
-theorem shapeExpandConstraints_wf {taken : List String} {m : Model}
-    {cs : List ConstraintItem} {st stF : ShapeState}
-    (hwf : st.WF taken m) (hmwf : WellFormed fullSig m)
-    (hsup : ∀ x ∈ setTaken m, x ∈ taken)
-    (h : shapeExpandConstraints taken m cs st = some stF) :
-    stF.WF taken m := by
-  induction cs generalizing st with
-  | nil =>
-      simp only [shapeExpandConstraints, Option.some.injEq] at h
-      subst h
-      exact hwf
-  | cons c cs ih =>
-      simp only [shapeExpandConstraints] at h
-      cases hr : shapeRewriteConstraint taken m st c with
-      | none => simp [hr] at h
-      | some p =>
-          obtain ⟨st1, cs'⟩ := p
-          simp only [hr, Option.bind_some] at h
-          exact ih (ShapeState.emitList_wf (shapeRewriteConstraint_wf hwf hmwf hsup hr)) h
-
-/-- **The shape traversal keeps every old auxiliary.** -/
-theorem shapeExpandConstraints_aux_subset {taken : List String} {m : Model}
-    {cs : List ConstraintItem} {st stF : ShapeState}
-    (h : shapeExpandConstraints taken m cs st = some stF) :
-    ∀ a ∈ st.aux, a ∈ stF.aux := by
-  induction cs generalizing st with
-  | nil =>
-      simp only [shapeExpandConstraints, Option.some.injEq] at h
-      subst h
-      exact fun a ha => ha
-  | cons c cs ih =>
-      simp only [shapeExpandConstraints] at h
-      cases hr : shapeRewriteConstraint taken m st c with
-      | none => simp [hr] at h
-      | some p =>
-          obtain ⟨st1, cs'⟩ := p
-          simp only [hr, Option.bind_some] at h
-          intro a ha
-          exact ih h a (shapeRewriteConstraint_aux_subset hr a ha)
-
-/-- **The shape traversal preserves cache lookups.** -/
-theorem shapeExpandConstraints_cacheLe {taken : List String} {m : Model}
-    {cs : List ConstraintItem} {st stF : ShapeState}
-    (h : shapeExpandConstraints taken m cs st = some stF) :
-    st.CacheLe stF := by
-  induction cs generalizing st with
-  | nil =>
-      simp only [shapeExpandConstraints, Option.some.injEq] at h
-      subst h
-      exact ShapeState.CacheLe.refl st
-  | cons c cs ih =>
-      simp only [shapeExpandConstraints] at h
-      cases hr : shapeRewriteConstraint taken m st c with
-      | none => simp [hr] at h
-      | some p =>
-          obtain ⟨st1, cs'⟩ := p
-          simp only [hr, Option.bind_some] at h
-          exact (shapeRewriteConstraint_cacheLe hr).trans
-            ((ShapeState.emitList_cacheLe st1 cs').trans (ih h))
-
-/-- **The shape traversal keeps every old constraint.** -/
-theorem shapeExpandConstraints_cons_subset {taken : List String} {m : Model}
-    {cs : List ConstraintItem} {st stF : ShapeState}
-    (h : shapeExpandConstraints taken m cs st = some stF) :
-    ∀ c ∈ st.cons, c ∈ stF.cons := by
-  induction cs generalizing st with
-  | nil =>
-      simp only [shapeExpandConstraints, Option.some.injEq] at h
-      subst h
-      exact fun c hc => hc
-  | cons c cs ih =>
-      simp only [shapeExpandConstraints] at h
-      cases hr : shapeRewriteConstraint taken m st c with
-      | none => simp [hr] at h
-      | some p =>
-          obtain ⟨st1, cs'⟩ := p
-          simp only [hr, Option.bind_some] at h
-          intro c' hc'
-          exact ih h c' (ShapeState.emitList_cons_subset c'
-            (shapeRewriteConstraint_cons_subset hr c' hc'))
-
-/-- **Soundness of the traversal**: satisfaction of the final emitted rows
-    forces every source constraint. -/
-theorem shapeExpandConstraints_sound {taken : List String} {m : Model}
-    {cs : List ConstraintItem} {st stF : ShapeState} {s : Store}
-    (h : shapeExpandConstraints taken m cs st = some stF)
-    (hdefs : stF.DefHolds s) (hholds : stF.Holds s)
-    (hint : ShapeIntDomains m s) (hset : ShapeSetDomains m s) :
-    ∀ c ∈ cs, c.Holds fullInterp s := by
-  induction cs generalizing st with
-  | nil => intro c hc; simp at hc
-  | cons c cs ih =>
-      simp only [shapeExpandConstraints] at h
-      cases hr : shapeRewriteConstraint taken m st c with
-      | none => simp [hr] at h
-      | some p =>
-          obtain ⟨st1, cs'⟩ := p
-          simp only [hr, Option.bind_some] at h
-          have haux : ∀ a ∈ st1.aux, a ∈ stF.aux :=
-            shapeExpandConstraints_aux_subset (st := st1.emitList cs') h
-          have hcons' : ∀ c' ∈ (st1.emitList cs').cons, c' ∈ stF.cons :=
-            shapeExpandConstraints_cons_subset (st := st1.emitList cs') h
-          have hcons : ∀ c' ∈ st1.cons, c' ∈ stF.cons := fun c' hc' =>
-            hcons' c' (ShapeState.emitList_cons_subset c' hc')
-          have hcache : st1.CacheLe stF :=
-            (ShapeState.emitList_cacheLe st1 cs').trans
-              (shapeExpandConstraints_cacheLe h)
-          have hdefs1 : st1.DefHolds s := ShapeState.DefHolds.mono haux hcache hdefs
-          have hholds1 : (st1.emitList cs').Holds s :=
-            ShapeState.holds_mono hcons' hholds
-          intro c' hc'
-          rcases List.mem_cons.mp hc' with rfl | hc'in
-          · exact shapeRewriteConstraint_sound hr hdefs1 hholds1 hint hset
-          · exact ih (st := st1.emitList cs') h c' hc'in
-
-/-- **Completeness of the traversal**: every source constraint yields a
-    `NewHolds` chain from the initial state to the final state. -/
-theorem shapeExpandConstraints_newHolds {taken : List String} {m : Model}
-    {cs : List ConstraintItem} {st stF : ShapeState} {s s' : Store}
-    (h : shapeExpandConstraints taken m cs st = some stF)
-    (hdefs : stF.DefHolds s')
-    (hsrc : ∀ c ∈ cs, c.Holds fullInterp s)
-    (hint : ShapeIntDomains m s) (hset : ShapeSetDomains m s)
-    (hset' : ShapeSetDomains m s')
-    (hagree : ∀ x ∈ taken, s' (Ident.mk x) = s (Ident.mk x))
-    (hnames : ∀ c ∈ cs, ∀ x ∈ constraintNames c, x ∈ taken) :
-    st.NewHolds stF s' := by
-  induction cs generalizing st with
-  | nil =>
-      simp only [shapeExpandConstraints, Option.some.injEq] at h
-      subst h
-      intro c hc
-      exact Or.inl hc
-  | cons c cs ih =>
-      simp only [shapeExpandConstraints] at h
-      cases hr : shapeRewriteConstraint taken m st c with
-      | none => simp [hr] at h
-      | some p =>
-          obtain ⟨st1, cs'⟩ := p
-          simp only [hr, Option.bind_some] at h
-          have hsub : ∀ a ∈ st1.aux, a ∈ stF.aux :=
-            shapeExpandConstraints_aux_subset (st := st1.emitList cs') h
-          have hcache : st1.CacheLe stF :=
-            (ShapeState.emitList_cacheLe st1 cs').trans
-              (shapeExpandConstraints_cacheLe h)
-          have hdefs1 : st1.DefHolds s' := ShapeState.DefHolds.mono hsub hcache hdefs
-          exact ShapeState.newHolds_trans
-            (shapeRewriteConstraint_newHolds hr hdefs1 (hsrc c (by simp)) hint hset
-              hset' (fun x hx => hagree x (hnames c (by simp) x hx)))
-            (ih (st := st1.emitList cs') h
-              (fun c' hc' => hsrc c' (List.mem_cons_of_mem _ hc'))
-              (fun c' hc' => hnames c' (List.mem_cons_of_mem _ hc')))
-
-/-! ## Domains from dynamic satisfaction
-
-A `SatisfiesDyn` witness already contains the variable-domain component
-needed by the traversal's soundness and completeness lemmas. -/
-
-/-- The variable-domain component of `SatisfiesDyn`. -/
-def ShapeVarDomains (m : Model) (s : Store) : Prop :=
-  ∀ d ∈ m.variables, match d with
-    | .basic ty n _ _ => ∃ v, s n = some v ∧ ty.contains v
-    | .array ty n _ _ => ∃ vs, s n = some (.array vs) ∧
-        vs.length = ty.idx.length ∧ ∀ v ∈ vs, ty.elem.contains v
-
-/-- A satisfing store has the traversal's integer-domain fact. -/
-theorem ShapeIntDomains.of_varDomains {m : Model} {s : Store}
-    (hnd : (m.variables.map (fun d => d.name.name)).Nodup)
-    (hdom : ShapeVarDomains m s) : ShapeIntDomains m s := by
-  intro x vals hvals
-  obtain ⟨ty, anns, init, hd, hfin⟩ := modelIntValues?_some hvals
-  obtain ⟨v, hv, hcont⟩ := hdom (.basic ty (Ident.mk x) anns init) hd
-  obtain ⟨i, rfl⟩ := contains_of_finiteIntValues hfin hcont
-  refine ⟨⟨i, hv⟩, ?_⟩
-  intro j hj
-  have hji : j = i := Value.int.inj (Option.some.inj (hj.symm.trans hv))
-  subst hji
-  exact modelIntValues?_mem_of_contains hnd hd hvals hcont
-
-/-- A satisfying store has the traversal's set-domain fact. -/
-theorem ShapeSetDomains.of_varDomains {m : Model} {s : Store}
-    (hnd : (m.variables.map (fun d => d.name.name)).Nodup)
-    (hdom : ShapeVarDomains m s) : ShapeSetDomains m s := by
-  refine ⟨?_, ?_⟩
-  · intro S us hus
-    obtain ⟨ty, anns, init, hd, hset⟩ := modelSetUniverse?_some hus
-    obtain ⟨v, hv, hcont⟩ := hdom (.basic ty (Ident.mk S) anns init) hd
-    obtain ⟨sv, rfl⟩ := contains_of_setUniverse hset hcont
-    exact ⟨sv, hv⟩
-  · intro S us hus sv hsv w hcw
-    obtain ⟨ty, anns, init, hd, hset⟩ := modelSetUniverse?_some hus
-    obtain ⟨v, hv, hcont⟩ := hdom (.basic ty (Ident.mk S) anns init) hd
-    have hveq : v = .setOfInt sv :=
-      Option.some.inj (hv.symm.trans hsv)
-    subst hveq
-    exact modelSetUniverse?_mem_of_contains hnd hd hus hcont hcw
-
-/-- The traversal's integer-domain fact is inherited by the interpreted
-    store. -/
-theorem ShapeIntDomains.encStore {taken : List String} {m : Model}
-    {st : ShapeState} {s : Store}
-    (hwf : st.WF taken m) (hsup : ∀ x ∈ setTaken m, x ∈ taken)
-    (h : ShapeIntDomains m s) : ShapeIntDomains m (st.encStore s) := by
-  intro x vals hvals
-  obtain ⟨ty, anns, init, hd, hfin⟩ := modelIntValues?_some hvals
-  have hxmem : x ∈ m.variables.map (fun d => d.name.name) :=
-    List.mem_map.mpr ⟨_, hd, rfl⟩
-  have hxt : x ∈ taken := hsup x (List.mem_append_right _ hxmem)
-  have heq : st.encStore s (Ident.mk x) = s (Ident.mk x) :=
-    ShapeState.encStore_at_taken hwf hxt
-  obtain ⟨hint, hmem⟩ := h x vals hvals
-  refine ⟨?_, ?_⟩
-  · rw [heq]; exact hint
-  · intro i hi
-    rw [heq] at hi
-    exact hmem i hi
-
-/-- The traversal's set-domain fact is inherited by the interpreted
-    store. -/
-theorem ShapeSetDomains.encStore {taken : List String} {m : Model}
-    {st : ShapeState} {s : Store}
-    (hwf : st.WF taken m) (hsup : ∀ x ∈ setTaken m, x ∈ taken)
-    (h : ShapeSetDomains m s) : ShapeSetDomains m (st.encStore s) := by
-  constructor
-  · intro S us hus
-    obtain ⟨ty, anns, init, hd, hun⟩ := modelSetUniverse?_some hus
-    obtain ⟨sv, hsv⟩ := h.1 S us hus
-    have hxmem : S ∈ m.variables.map (fun d => d.name.name) :=
-      List.mem_map.mpr ⟨_, hd, rfl⟩
-    have hxt : S ∈ taken := hsup S (List.mem_append_right _ hxmem)
-    refine ⟨sv, ?_⟩
-    rw [ShapeState.encStore_at_taken hwf hxt]
-    exact hsv
-  · intro S us hus sv hsv w hcw
-    obtain ⟨ty, anns, init, hd, hun⟩ := modelSetUniverse?_some hus
-    have hxmem : S ∈ m.variables.map (fun d => d.name.name) :=
-      List.mem_map.mpr ⟨_, hd, rfl⟩
-    have hxt : S ∈ taken := hsup S (List.mem_append_right _ hxmem)
-    have heq : st.encStore s (Ident.mk S) = s (Ident.mk S) :=
-      ShapeState.encStore_at_taken hwf hxt
-    rw [heq] at hsv
-    exact h.2 S us hus sv hsv w hcw
-
-/-! ## Initializers under the interpreted store -/
-
-/-- An initializer whose names are not auxiliary names has the same
-    `initializerHolds` value in the interpreted store. -/
-theorem initializerHolds_encodeAux_iff {s : Store} {as : List ShapeAux}
-    {d : VarDeclItem}
-    (hn : d.name.name ∉ as.map (fun a => a.name))
-    (h : ∀ x ∈ varDeclNames d, x ∉ as.map (fun a => a.name)) :
-    d.initializerHolds (encodeAuxStore s as) ↔ d.initializerHolds s := by
-  cases d with
-  | basic ty n anns init =>
-      cases init with
-      | none => simp [VarDeclItem.initializerHolds]
-      | some e =>
-          have he : e.eval (encodeAuxStore s as) = e.eval s :=
-            basicNames_eval_encodeAux (by
-              intro x hx
-              exact h x (by simpa [varDeclNames] using hx))
-          have hn' : encodeAuxStore s as n = s n :=
-            encodeAuxStore_not_mem s as n (by simpa [VarDeclItem.name] using hn)
-          simp only [VarDeclItem.initializerHolds]
-          rw [he, hn']
-  | array ty n anns es =>
-      have hall : ∀ b ∈ es,
-          BasicExpr.eval (encodeAuxStore s as) b = BasicExpr.eval s b := by
-        intro b hb
-        exact basicNames_eval_encodeAux (by
-          intro x hx
-          exact h x (by
-            simp only [varDeclNames, List.mem_flatMap]
-            exact ⟨b, hb, hx⟩))
-      have hmap : es.mapM (BasicExpr.eval (encodeAuxStore s as)) =
-          es.mapM (BasicExpr.eval s) := by
-        rw [mapM_congr_set hall]
-      have hn' : encodeAuxStore s as n = s n :=
-        encodeAuxStore_not_mem s as n (by simpa [VarDeclItem.name] using hn)
-      simp only [VarDeclItem.initializerHolds]
-      rw [hmap, hn']
-
-/-! ## Inversion of the shape pass -/
-
-/-- The invariants of a successful set-shape pass.  The state is the
-    accumulator reached by traversing the source constraints from the
-    initial state; the result model is that state's declarations and
-    emitted rows. -/
-def ShapeExpansion.Inv (taken : List String) (m : Model)
-    (sh : ShapeExpansion) : Prop :=
-  sh.model.parameters = m.parameters ∧
-    sh.model.predicates = m.predicates ∧
-    sh.model.solve = m.solve ∧
-    ∃ state : ShapeState,
-      shapeExpandConstraints taken m m.constraints (ShapeState.initial taken) =
-        some state ∧
-      sh.model.variables = state.decls.reverse ++ m.variables ∧
-      sh.model.constraints = state.cons.reverse ∧
-      sh.aux = state.aux.reverse
-
-/-- Inversion of a successful shape pass. -/
-theorem shapeExpandModelWith_inv {taken : List String} {m : Model}
-    {sh : ShapeExpansion} (h : shapeExpandModelWith taken m = some sh) :
-    sh.Inv taken m := by
-  unfold shapeExpandModelWith at h
-  cases hc : shapeExpandConstraints taken m m.constraints
-      (ShapeState.initial taken) with
-  | none => simp [hc] at h
-  | some stF =>
-      rw [hc] at h
-      simp at h
-      subst h
-      exact ⟨rfl, rfl, rfl, stF, hc, rfl, rfl, rfl⟩
-
-/-- The shape pass leaves parameters, predicates and the solve item
-    untouched. -/
-theorem shapeExpandModelWith_fields {taken : List String} {m : Model}
-    {sh : ShapeExpansion} (h : shapeExpandModelWith taken m = some sh) :
-    sh.model.parameters = m.parameters ∧
-      sh.model.predicates = m.predicates ∧
-      sh.model.solve = m.solve := by
-  obtain ⟨hp, hpr, hs, _⟩ := shapeExpandModelWith_inv h
-  exact ⟨hp, hpr, hs⟩
-
-/-- The shape pass leaves parameters, predicates and the solve item
-    untouched (unnamed variant). -/
-theorem shapeExpandModel_fields {m : Model} {sh : ShapeExpansion}
-    (h : shapeExpandModel m = some sh) :
-    sh.model.parameters = m.parameters ∧
-      sh.model.predicates = m.predicates ∧
-      sh.model.solve = m.solve :=
-  shapeExpandModelWith_fields h
-
-/-- Every source declaration survives the shape pass. -/
-theorem shapeExpandModel_variables_mem {m : Model} {sh : ShapeExpansion}
-    (h : shapeExpandModel m = some sh) {d : VarDeclItem}
-    (hd : d ∈ m.variables) : d ∈ sh.model.variables := by
-  obtain ⟨_, _, _, stF, _, hvars, _, _⟩ := shapeExpandModelWith_inv h
-  rw [hvars]
-  exact List.mem_append_right _ hd
-
-/-- The completeness store of a shape expansion: read the source store
-    through the auxiliaries' functional definitions (allocation order). -/
-def ShapeExpansion.encStore (sh : ShapeExpansion) (s : Store) : Store :=
-  fun x => encodeAuxStore s sh.aux.reverse x
-
-/-- The expansion store is the final state's interpreted store. -/
-theorem ShapeExpansion.encStore_eq_of {sh : ShapeExpansion} {stF : ShapeState}
-    {s : Store} (haux : sh.aux = stF.aux.reverse) :
-    sh.encStore s = stF.encStore s := by
-  funext x
-  show encodeAuxStore s sh.aux.reverse x = encodeAuxStore s stF.aux x
-  rw [haux, List.reverse_reverse]
-
-/-- A taken source name reads the same in the expansion store. -/
-theorem ShapeExpansion.encStore_at_taken {taken : List String} {m : Model}
-    {stF : ShapeState} (hstwf : stF.WF taken m) {x : Ident}
-    (hx : x.name ∈ taken) (s : Store) :
-    stF.encStore s x = s x :=
-  ShapeState.encStore_at_taken hstwf hx
-
-/-! ## Model-level correctness of the shape pass -/
-
-/-- **Soundness of the shape pass**: a store satisfying the expanded
-    model satisfies the source model at the very same store, because
-    every rewritten row forces its source constraint in that store. -/
-theorem shapeExpand_sound {taken : List String} {m : Model}
-    {sh : ShapeExpansion} {t : Store}
-    (hwf : WellFormed fullSig m)
-    (hsup : ∀ x ∈ setTaken m, x ∈ taken)
-    (h : shapeExpandModelWith taken m = some sh)
-    (hs : SatisfiesDyn fullInterp sh.model t) :
-    SatisfiesDyn fullInterp m t := by
-  obtain ⟨_, _, _, stF, hexp, hvars, hcons, haux⟩ :=
-    shapeExpandModelWith_inv h
-  obtain ⟨hconsSat, hdomSat, hinitSat⟩ := hs
-  have hnd : (m.variables.map (fun d => d.name.name)).Nodup :=
-    nodup_name_of_nodup_ident
-      (List.nodup_append.mp hwf.valueNamesUnique).2.1
-  have hstwf : stF.WF taken m :=
-    shapeExpandConstraints_wf (ShapeState.initial_wf taken m) hwf hsup hexp
-  have hmemsub : ∀ d ∈ m.variables, d ∈ sh.model.variables := by
-    intro d hd
-    rw [hvars]
-    exact List.mem_append_right _ hd
-  have hvdom : ShapeVarDomains m t := by
-    intro d hd
-    exact hdomSat d (hmemsub d hd)
-  have hint : ShapeIntDomains m t := ShapeIntDomains.of_varDomains hnd hvdom
-  have hset : ShapeSetDomains m t := ShapeSetDomains.of_varDomains hnd hvdom
-  have hholds : stF.Holds t := by
-    intro c hc
-    exact hconsSat c (by
-      rw [hcons]
-      exact List.mem_reverse.mpr hc)
-  have hdefs : stF.DefHolds t := ShapeState.DefHolds.of_holds hstwf hholds
-  refine ⟨?_, hvdom, ?_⟩
-  · intro c hc
-    exact shapeExpandConstraints_sound hexp hdefs hholds hint hset c hc
-  · intro d hd
-    exact hinitSat d (hmemsub d hd)
-
-/-- **Completeness of the shape pass**: every source store extends to the
-    expansion store, in which every auxiliary takes its functional value
-    and every rewritten row holds. -/
-theorem shapeExpand_complete {taken : List String} {m : Model}
-    {sh : ShapeExpansion} {s : Store}
-    (hwf : WellFormed fullSig m)
-    (hsup : ∀ x ∈ setTaken m, x ∈ taken)
-    (h : shapeExpandModelWith taken m = some sh)
-    (hsat : SatisfiesDyn fullInterp m s) :
-    SatisfiesDyn fullInterp sh.model (sh.encStore s) := by
-  obtain ⟨_, _, _, stF, hexp, hvars, hcons, haux⟩ :=
-    shapeExpandModelWith_inv h
-  have hsat' := hsat
-  obtain ⟨hconsSat, hdomSat, hinitSat⟩ := hsat
-  have hnd : (m.variables.map (fun d => d.name.name)).Nodup :=
-    nodup_name_of_nodup_ident
-      (List.nodup_append.mp hwf.valueNamesUnique).2.1
-  have hstwf : stF.WF taken m :=
-    shapeExpandConstraints_wf (ShapeState.initial_wf taken m) hwf hsup hexp
-  have henc : sh.encStore s = stF.encStore s :=
-    ShapeExpansion.encStore_eq_of haux
-  have hint : ShapeIntDomains m s := ShapeIntDomains.of_varDomains hnd
-    (fun d hd => hdomSat d hd)
-  have hset : ShapeSetDomains m s := ShapeSetDomains.of_varDomains hnd
-    (fun d hd => hdomSat d hd)
-  have hset' : ShapeSetDomains m (stF.encStore s) :=
-    ShapeSetDomains.encStore hstwf hsup hset
-  have hdefs : stF.DefHolds (stF.encStore s) := by
-    refine ⟨fun a ha => ShapeState.aux_definition_holds hnd hsat' hstwf ha, ?_⟩
-    intro k n hk
-    obtain ⟨a, ha, hname, hkind, hty⟩ := hstwf.cacheOk k n hk
-    have hdef := ShapeState.aux_definition_holds hnd hsat' hstwf ha
-    cases a with
-    | mk an aty ak =>
-        simp only at hname hkind hty
-        subst hname
-        subst hkind
-        subst hty
-        simpa using hdef
-  have hnew : (ShapeState.initial taken).NewHolds stF (stF.encStore s) :=
-    shapeExpandConstraints_newHolds hexp hdefs hconsSat hint hset hset'
-      (fun x hx => ShapeState.encStore_at_taken hstwf hx)
-      (fun c hc x hx => hsup x (wf_constraint_names_taken hwf c hc x hx))
-  have hholds0 : (ShapeState.initial taken).Holds (stF.encStore s) := by
-    intro c hc
-    simp [ShapeState.initial] at hc
-  have hfinalHolds : stF.Holds (stF.encStore s) :=
-    ShapeState.holds_of_new hholds0 hnew
-  rw [henc]
-  refine ⟨?_, ?_, ?_⟩
-  · intro c hc
-    rw [hcons] at hc
-    exact hfinalHolds c (List.mem_reverse.mp hc)
-  · intro d hd
-    rw [hvars] at hd
-    rcases List.mem_append.mp hd with hdAux | hdSrc
-    · rw [hstwf.auxDecls] at hdAux
-      obtain ⟨a, ha, had⟩ := List.mem_map.mp (List.mem_reverse.mp hdAux)
-      subst had
-      have hdef := ShapeState.encStore_aux_defined (s := s) hstwf ha
-      have hval : a.value (stF.encStore s) ≠ none :=
-        ShapeState.encStore_aux_total hnd hsat' hstwf ha
-      cases hv : a.value (stF.encStore s) with
-      | none => exact absurd hv hval
-      | some v =>
-          refine ⟨v, ?_, ?_⟩
-          · unfold ShapeAux.defined at hdef
-            simpa [VarDeclItem.name] using hdef.trans hv
-          · exact ShapeAux.value_contains (hstwf.tyOk a ha) hv
-    · cases d with
-      | basic ty n anns init =>
-          obtain ⟨v, hv, hcont⟩ := hdomSat (.basic ty n anns init) hdSrc
-          have hname : n.name ∈ taken :=
-            hsup _ (List.mem_append_right _
-              (List.mem_map.mpr ⟨.basic ty n anns init, hdSrc, rfl⟩))
-          refine ⟨v, ?_, hcont⟩
-          rw [ShapeState.encStore_at_taken hstwf (x := n) hname]
-          exact hv
-      | array ty n anns es =>
-          obtain ⟨vs, hv, hlen, hcont⟩ := hdomSat (.array ty n anns es) hdSrc
-          have hname : n.name ∈ taken :=
-            hsup _ (List.mem_append_right _
-              (List.mem_map.mpr ⟨.array ty n anns es, hdSrc, rfl⟩))
-          refine ⟨vs, ?_, hlen, hcont⟩
-          rw [ShapeState.encStore_at_taken hstwf (x := n) hname]
-          exact hv
-  · intro d hd
-    rw [hvars] at hd
-    rcases List.mem_append.mp hd with hdAux | hdSrc
-    · rw [hstwf.auxDecls] at hdAux
-      obtain ⟨a, ha, had⟩ := List.mem_map.mp (List.mem_reverse.mp hdAux)
-      subst had
-      trivial
-    · exact (initializerHolds_encodeAux_iff
-        (s := s) (as := stF.aux)
-        (by
-          intro hmem
-          obtain ⟨a, ha, han⟩ := List.mem_map.mp hmem
-          exact hstwf.namesAvoid a ha (han ▸
-            hsup d.name.name
-              (List.mem_append_right _ (List.mem_map.mpr ⟨d, hdSrc, rfl⟩))))
-        (by
-          intro x hx hmem
-          obtain ⟨a, ha, han⟩ := List.mem_map.mp hmem
-          exact hstwf.namesAvoid a ha (han ▸
-            hsup x (wf_init_names_taken hwf d hdSrc x hx)))
-        (d := d)).mpr (hinitSat d hdSrc)
 
 end LeanFzn.Compiler

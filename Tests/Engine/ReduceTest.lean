@@ -307,8 +307,22 @@ def trimChecks : IO Unit := do
     (st'.trail.size == st.trail.size &&
       (st'.trail[0]?).map (fun e => e.reason) == some (.reason 1) &&
       (st'.trail[1]?).map (fun e => e.reason) == some (.reason 3))
+  check "trim: below the slack the deferred trim keeps the store and stats"
+    (st.trimReasonsStats.reasons.size == st.reasons.size &&
+      st.trimReasonsStats.stats.reasonsTrimmed == 0)
+  -- The lazy trim leaves up to `reasonTrimSlack` dead slots in place; pad the
+  -- store past that bound so the deferred shrink actually runs.
+  let pad : Array (EClause p T) :=
+    (Array.range (reasonTrimSlack + 44)).map fun i =>
+      mkClause #[pl (6 + i) (litLe 0 (Int.ofNat (7 + i)))]
+  let stBig := { st with reasons := st.reasons ++ pad }
+  let stBig' := stBig.trimReasonsStats
+  check "trim: deferred trim drops the suffix past the slack"
+    (stBig.reasons.size > stBig.reasonBound + reasonTrimSlack &&
+      stBig'.reasons.size == st.reasonBound)
   check "trim: stats record the reclaimed slots"
-    (st.trimReasonsStats.stats.reasonsTrimmed == 2)
+    (stBig'.stats.reasonsTrimmed ==
+      stBig.stats.reasonsTrimmed + (stBig.reasons.size - stBig'.reasons.size))
   check "trim: all-trail-free state keeps every slot"
     ((({ st with trail := #[] }).trimReasons).reasons.size == 0)
 

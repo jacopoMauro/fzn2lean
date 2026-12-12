@@ -22,6 +22,7 @@ Dependencies:
 import LeanFzn.Compiler.Normalize
 import LeanFzn.Compiler.Proofs.Bounds
 import LeanFzn.Compiler.Proofs.Exact
+import LeanFzn.Compiler.Proofs.Fixed
 import LeanFzn.Compiler.Proofs.Fragment
 import LeanFzn.Compiler.Proofs.LiteralFold
 import LeanFzn.Compiler.Proofs.SetExpand
@@ -292,15 +293,16 @@ def SemFaithful (defs : List (Ident × List BasicExpr)) (s : Store) : Prop :=
 theorem mem_setArrayNames_of_elem {m : Model} {ty : ArrayVarType} {n : Ident}
     {anns : List Annotation} {es : List BasicExpr}
     (hd : (.array ty n anns es : VarDeclItem) ∈ m.variables)
-    (h : ty.elem = .par .setOfInt) : n.name ∈ setArrayNames m := by
+    (h : ty.elem.base = .setOfInt) : n.name ∈ setArrayNames m := by
   unfold setArrayNames
   rw [List.mem_filterMap]
-  exact ⟨.array ty n anns es, hd, by simp [h]⟩
+  refine ⟨.array ty n anns es, hd, ?_⟩
+  simp [h]
 
 theorem elem_ne_set_of_not_mem {m : Model} {ty : ArrayVarType} {n : Ident}
     {anns : List Annotation} {es : List BasicExpr}
     (hd : (.array ty n anns es : VarDeclItem) ∈ m.variables)
-    (hx : n.name ∉ setArrayNames m) : ty.elem ≠ .par .setOfInt := by
+    (hx : n.name ∉ setArrayNames m) : ty.elem.base ≠ .setOfInt := by
   intro h
   exact hx (mem_setArrayNames_of_elem hd h)
 
@@ -439,7 +441,7 @@ theorem setElemOkBFast_eq (m : Model) (defs : List (Ident × List BasicExpr))
 
 theorem varArrayOkBFast_eq (m : Model) (defs : List (Ident × List BasicExpr))
     (d : VarDeclItem) :
-    varArrayOkBFast (arrayGate m) defs d = varArrayOkB m defs d := by
+    varArrayOkBFast (arrayGate m) m defs d = varArrayOkB m defs d := by
   cases d with
   | basic ty n anns v => rfl
   | array ty n anns es =>
@@ -460,17 +462,26 @@ theorem varArrayOkBFast_eq (m : Model) (defs : List (Ident × List BasicExpr))
       | setOfIntRange lo hi => simp only [varArrayOkBFast, varArrayOkB, h]
       | setOfIntSet xs => simp only [varArrayOkBFast, varArrayOkB, h]
 
-/-- The precomputed finite-name gate equals the scanning drop test. -/
+/-- Swap the last two conjuncts under a common prefix. -/
+theorem bool_and_swap_last (a b c : Bool) :
+    ((a && b) && c) = ((a && c) && b) := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+/-- The precomputed finite-name and bad-restriction gates equal the
+    scanning drop test. -/
 theorem setInRestrictsOf_eq (m : Model) (c : ConstraintItem) :
-    setInRestrictsOf (basicNamesOf m (fun ty => isFiniteIntType ty)) c =
+    setInRestrictsOf (basicNamesOf m (fun ty => isFiniteIntType ty))
+        (restrictionBadNames (setInRestrictionList m) m) c =
       setInRestricts m c := by
   unfold setInRestrictsOf setInRestricts
   cases hs : setInSubject c with
   | none => rfl
   | some x =>
       show ((basicNamesOf m (fun ty => isFiniteIntType ty)).contains x &&
+          !(restrictionBadNames (setInRestrictionList m) m).contains x &&
           (setInCondOf x c).isSome) =
-        (plainFiniteIntVar m x && (setInCondOf x c).isSome)
+        (plainFiniteIntVar m x && (setInCondOf x c).isSome &&
+          restrictAllPossible m x)
       rw [basicNamesOf_contains]
       unfold plainFiniteIntVar
       have hany : m.variables.any (fun d => match d with
@@ -488,7 +499,19 @@ theorem setInRestrictsOf_eq (m : Model) (c : ConstraintItem) :
             | some e => rfl
             | none => simp [Bool.and_comm]
       rw [hany]
-      rfl
+      have hconds : ∀ y, setInCondsOf (setInRestrictionList m) y =
+          setInConds m y := by
+        intro y
+        rw [setInCondsOf_eq_filterMap]
+        exact (setInConds_eq_filterMap m y).symm
+      have hbad := restrictionBadNames_contains m (setInRestrictionList m) hconds x
+      have hall : (!(restrictionBadNames (setInRestrictionList m) m).contains x) =
+          restrictAllPossible m x := by
+        rw [hbad]
+        unfold restrictAllPossible
+        cases restrictionBad m x <;> rfl
+      rw [hall]
+      exact bool_and_swap_last _ _ _
 
 /-- The precomputed constant-set restriction equals the scanning one. -/
 theorem restrictSetInModelFast_eq (m : Model) :
@@ -501,7 +524,8 @@ theorem restrictSetInModelFast_eq (m : Model) :
     intro d _
     exact restrictVarDeclOf_restrictionList m d
   have hfilter : m.constraints.filter (fun c =>
-      !setInRestrictsOf (basicNamesOf m (fun ty => isFiniteIntType ty)) c) =
+      !setInRestrictsOf (basicNamesOf m (fun ty => isFiniteIntType ty))
+        (restrictionBadNames (setInRestrictionList m) m) c) =
       m.constraints.filter (fun c => !setInRestricts m c) := by
     apply List.filter_congr
     intro c _
@@ -607,13 +631,56 @@ theorem setElemOk_inv {m : Model} {defs : List (Ident × List BasicExpr)}
               obtain ⟨us, huniv⟩ := hdd.2
               exact ⟨x, ty, n, anns, us, rfl, hln, hd, hdd.1, huniv⟩
 
+/-- Inversion of the universe-contained set-element gate on a name. -/
+theorem setElemUnivOk_ident {m : Model} {defs : List (Ident × List BasicExpr)}
+    {us : List Int} {x : Ident}
+    (h : setElemUnivOkB m defs us (.ident x) = true) :
+    lookupIdent x defs = none := by
+  simp only [setElemUnivOkB, Bool.and_eq_true, Option.isNone_iff_eq_none] at h
+  exact h.1
+
+/-- Universe containment implies the plain set-element gate. -/
+theorem setElemUnivOk_imp_ok {m : Model} {defs : List (Ident × List BasicExpr)}
+    {us : List Int} {e : BasicExpr}
+    (h : setElemUnivOkB m defs us e = true) :
+    setElemOkB m defs e = true := by
+  cases e with
+  | lit l =>
+      cases l with
+      | int i => simp [setElemUnivOkB] at h
+      | bool b => simp [setElemUnivOkB] at h
+      | set sl => simp [setElemOkB]
+  | ident x =>
+      simp only [setElemUnivOkB, setElemOkB, Bool.and_eq_true,
+        Option.isNone_iff_eq_none] at h ⊢
+      refine ⟨h.1, ?_⟩
+      obtain ⟨d, hd, hdd⟩ := List.any_eq_true.mp h.2
+      cases d with
+      | array ty n anns es => simp at hdd
+      | basic ty n anns init =>
+          cases init with
+          | some v => simp at hdd
+          | none =>
+              simp only [Bool.and_eq_true, beq_iff_eq] at hdd
+              obtain ⟨hname, huniv⟩ := hdd
+              refine List.any_eq_true.mpr ⟨.basic ty n anns none, hd, ?_⟩
+              simp only [Bool.and_eq_true, beq_iff_eq, hname]
+              cases hu : setUniverse? ty with
+              | none => rw [hu] at huniv; simp at huniv
+              | some vs => simp [hu]
+
 theorem varArrayOk_inv {m : Model} {defs : List (Ident × List BasicExpr)}
     {ty : ArrayVarType} {n : Ident} {anns : List Annotation}
     {es : List BasicExpr}
     (h : varArrayOkB m defs (.array ty n anns es) = true) :
     (ty.elem = .par .int ∧ ∀ e ∈ es, elemOkB m defs .int e = true) ∨
     (ty.elem = .par .bool ∧ ∀ e ∈ es, elemOkB m defs .bool e = true) ∨
-    (ty.elem = .par .setOfInt ∧ ∀ e ∈ es, setElemOkB m defs e = true) := by
+    (ty.elem = .par .setOfInt ∧ ∀ e ∈ es, setElemOkB m defs e = true) ∨
+    (∃ lo hi, ty.elem = .setOfIntRange lo hi ∧
+      ∀ e ∈ es, setElemUnivOkB m defs (setElems (.interval lo hi)) e = true) ∨
+    (∃ xs, ty.elem = .setOfIntSet xs ∧
+      ∀ e ∈ es, setElemUnivOkB m defs
+        ((IntSetValue.enumeration xs).sortElems) e = true) := by
   simp only [varArrayOkB] at h
   revert h
   cases hel : ty.elem with
@@ -621,11 +688,15 @@ theorem varArrayOk_inv {m : Model} {defs : List (Ident × List BasicExpr)}
       cases t
       · exact fun h => Or.inr (Or.inl ⟨rfl, List.all_eq_true.mp h⟩)
       · exact fun h => Or.inl ⟨rfl, List.all_eq_true.mp h⟩
-      · exact fun h => Or.inr (Or.inr ⟨rfl, List.all_eq_true.mp h⟩)
+      · exact fun h => Or.inr (Or.inr (Or.inl ⟨rfl, List.all_eq_true.mp h⟩))
   | intRange lo hi => simp
   | intSet xs => simp
-  | setOfIntRange lo hi => simp
-  | setOfIntSet xs => simp
+  | setOfIntRange lo hi =>
+      exact fun h => Or.inr (Or.inr (Or.inr (Or.inl
+        ⟨lo, hi, rfl, List.all_eq_true.mp h⟩)))
+  | setOfIntSet xs =>
+      exact fun h => Or.inr (Or.inr (Or.inr (Or.inr
+        ⟨xs, rfl, List.all_eq_true.mp h⟩)))
 
 theorem gate_vars {m : Model} (h : arraysOkB m = true) :
     ∀ d ∈ m.variables, varArrayOkB m (arrayDefs m) d = true := by
@@ -666,10 +737,13 @@ theorem defs_elems_free {m : Model} (h : arraysOkB m = true)
     cases hl'
   · have hok := gate_vars h _ hd
     subst hbz
-    rcases varArrayOk_inv hok with ⟨_, h2⟩ | ⟨_, h2⟩ | ⟨_, h2⟩
+    rcases varArrayOk_inv hok with ⟨_, h2⟩ | ⟨_, h2⟩ | ⟨_, h2⟩ |
+      ⟨lo, hi, _, h2⟩ | ⟨xs, _, h2⟩
     · exact (elemOk_ident (h2 _ hb)).1
     · exact (elemOk_ident (h2 _ hb)).1
     · exact setElemOk_ident (h2 _ hb)
+    · exact setElemUnivOk_ident (h2 _ hb)
+    · exact setElemUnivOk_ident (h2 _ hb)
 
 /-- Under the gate, inlining produces array-name-free arguments. -/
 theorem inline_identFree {m : Model} (h : arraysOkB m = true)
@@ -764,6 +838,88 @@ theorem setElem_eval {m : Model} {defs : List (Ident × List BasicExpr)}
     obtain ⟨sv, rfl⟩ := setOfInt_of_contains_of_setUniverse huniv hcont
     exact ⟨sv, hv⟩
 
+/-- A value whose set elements all lie in a given universe. -/
+def SetContainedIn (us : List Int) : Value → Prop
+  | .setOfInt sv => ∀ x, sv.Contains x → x ∈ us
+  | _ => False
+
+/-- A universe-contained set element evaluates to a set whose elements
+    all lie in the universe. -/
+theorem setElemUnivOk_contains {m : Model}
+    {defs : List (Ident × List BasicExpr)} {us : List Int} {s : Store}
+    (hs : BasicRead m s) {e : BasicExpr}
+    (he : setElemUnivOkB m defs us e = true) {v : Value}
+    (hev : e.eval s = some v) :
+    SetContainedIn us v := by
+  cases e with
+  | lit l =>
+      cases l with
+      | bool b => simp [setElemUnivOkB] at he
+      | int i => simp [setElemUnivOkB] at he
+      | set sl =>
+          cases sl with
+          | intSet xs =>
+              have hv : v = .setOfInt (.enumeration xs) := by
+                simpa [BasicExpr.eval, BasicLiteral.denote, SetLiteral.denote]
+                  using hev.symm
+              subst hv
+              intro x hx
+              exact List.contains_iff_mem.mp
+                (List.all_eq_true.mp he x (by simpa [IntSetValue.Contains] using hx))
+          | intRange lo hi =>
+              have hv : v = .setOfInt (.interval lo hi) := by
+                simpa [BasicExpr.eval, BasicLiteral.denote, SetLiteral.denote]
+                  using hev.symm
+              subst hv
+              intro x hx
+              exact List.contains_iff_mem.mp
+                (List.all_eq_true.mp he x (setElems_mem_iff.mp hx))
+  | ident x =>
+      simp only [setElemUnivOkB, Bool.and_eq_true,
+        Option.isNone_iff_eq_none] at he
+      obtain ⟨_, hany⟩ := he
+      obtain ⟨d, hd, hdd⟩ := List.any_eq_true.mp hany
+      cases d with
+      | array ty n anns es => simp at hdd
+      | basic ty n anns init =>
+          cases init with
+          | some w => simp at hdd
+          | none =>
+              simp only [Bool.and_eq_true, beq_iff_eq] at hdd
+              obtain ⟨hname, huniv⟩ := hdd
+              obtain ⟨w, hw, hcont⟩ := hs ty n anns hd
+              have hnx : n = x := ident_eq_of_name hname
+              have hwx : s x = some w := by
+                rw [← hnx]; exact hw
+              have hwv : w = v := Option.some.inj (hwx.symm.trans hev)
+              rw [hwv] at hcont
+              cases ty with
+              | par t => simp [setUniverse?] at huniv
+              | intRange lo hi => simp [setUniverse?] at huniv
+              | intSet xs => simp [setUniverse?] at huniv
+              | setOfIntRange lo hi =>
+                  simp only [setUniverse?] at huniv
+                  cases v with
+                  | bool b => exact hcont
+                  | int i => exact hcont
+                  | array vals => exact hcont
+                  | setOfInt sv =>
+                      intro x hx
+                      exact List.contains_iff_mem.mp
+                        (List.all_eq_true.mp huniv x
+                          (setElems_mem_iff.mp (hcont x hx)))
+              | setOfIntSet xs =>
+                  simp only [setUniverse?] at huniv
+                  cases v with
+                  | bool b => exact hcont
+                  | int i => exact hcont
+                  | array vals => exact hcont
+                  | setOfInt sv =>
+                      intro x hx
+                      exact List.contains_iff_mem.mp
+                        (List.all_eq_true.mp huniv x
+                          (mem_sortElems_enum.mpr (hcont x hx)))
+
 /-- A gated variable array's initializer evaluates, to values inside
     the declared element type. -/
 theorem var_elems {m : Model} (h : arraysOkB m = true) {s : Store}
@@ -773,7 +929,8 @@ theorem var_elems {m : Model} (h : arraysOkB m = true) {s : Store}
     ∃ vs, es.mapM (BasicExpr.eval s) = some vs ∧
       ∀ v ∈ vs, ty.elem.contains v := by
   have hok := gate_vars h _ hd
-  rcases varArrayOk_inv hok with ⟨hel, h2⟩ | ⟨hel, h2⟩ | ⟨hel, h2⟩
+  rcases varArrayOk_inv hok with ⟨hel, h2⟩ | ⟨hel, h2⟩ | ⟨hel, h2⟩ |
+    ⟨lo, hi, hel, h2⟩ | ⟨xs, hel, h2⟩
   · obtain ⟨vs, hvs, hP⟩ := mapM_some_exists (f := BasicExpr.eval s)
       (P := fun v => ValOf .int v) (l := es)
       (fun e he => elem_eval (Or.inl rfl) hs (h2 e he))
@@ -795,6 +952,34 @@ theorem var_elems {m : Model} (h : arraysOkB m = true) {s : Store}
     rw [hel]
     obtain ⟨sv, rfl⟩ := hP v hv
     exact trivial
+  · obtain ⟨vs, hvs, hP⟩ := mapM_some_exists (f := BasicExpr.eval s)
+      (P := SetContainedIn (setElems (.interval lo hi))) (l := es)
+      (fun e he => by
+        obtain ⟨sv, hsv⟩ := setElem_eval hs (setElemUnivOk_imp_ok (h2 e he))
+        exact ⟨.setOfInt sv, hsv, setElemUnivOk_contains hs (h2 e he) hsv⟩)
+    refine ⟨vs, hvs, fun v hv => ?_⟩
+    rw [hel]
+    cases v with
+    | bool b => exact hP (.bool b) hv
+    | int i => exact hP (.int i) hv
+    | array vals => exact hP (.array vals) hv
+    | setOfInt sv =>
+        intro x hx
+        exact mem_setElems_interval.mp (hP (.setOfInt sv) hv x hx)
+  · obtain ⟨vs, hvs, hP⟩ := mapM_some_exists (f := BasicExpr.eval s)
+      (P := SetContainedIn ((IntSetValue.enumeration xs).sortElems)) (l := es)
+      (fun e he => by
+        obtain ⟨sv, hsv⟩ := setElem_eval hs (setElemUnivOk_imp_ok (h2 e he))
+        exact ⟨.setOfInt sv, hsv, setElemUnivOk_contains hs (h2 e he) hsv⟩)
+    refine ⟨vs, hvs, fun v hv => ?_⟩
+    rw [hel]
+    cases v with
+    | bool b => exact hP (.bool b) hv
+    | int i => exact hP (.int i) hv
+    | array vals => exact hP (.array vals) hv
+    | setOfInt sv =>
+        intro x hx
+        exact mem_sortElems_enum.mp (hP (.setOfInt sv) hv x hx)
 
 /-- Every array definition of a gated model evaluates. -/
 theorem defs_eval {m : Model} (h : arraysOkB m = true) {s : Store}
@@ -1138,7 +1323,7 @@ theorem checkArg_inline {m : Model} (hwf : WellFormed fullSig m)
                         · intro b hb
                           have hok := gate_vars hgate _ hd
                           rcases varArrayOk_inv hok with ⟨hel, h2⟩ | ⟨hel, h2⟩ |
-                            ⟨hel, h2⟩
+                            ⟨hel, h2⟩ | ⟨lo, hi, hel, h2⟩ | ⟨xs, hel, h2⟩
                           · have hbase : ty.elem.base = .int := by rw [hel]; rfl
                             rw [ht1, hbase, hv1] at hacc
                             exact checkBase_of_elemOk hnu hacc h2 b hb
@@ -1148,6 +1333,14 @@ theorem checkArg_inline {m : Model} (hwf : WellFormed fullSig m)
                           · have hbase : ty.elem.base = .setOfInt := by rw [hel]; rfl
                             rw [ht1, hbase, hv1] at hacc
                             exact checkBase_of_setElemOk hnu hacc h2 b hb
+                          · have hbase : ty.elem.base = .setOfInt := by rw [hel]; rfl
+                            rw [ht1, hbase, hv1] at hacc
+                            exact checkBase_of_setElemOk hnu hacc
+                              (fun e he => setElemUnivOk_imp_ok (h2 e he)) b hb
+                          · have hbase : ty.elem.base = .setOfInt := by rw [hel]; rfl
+                            rw [ht1, hbase, hv1] at hacc
+                            exact checkBase_of_setElemOk hnu hacc
+                              (fun e he => setElemUnivOk_imp_ok (h2 e he)) b hb
       | array es0 =>
           simp only [Expr.checkArg] at hca
           obtain ⟨hlen, hall⟩ := hca
@@ -1931,7 +2124,7 @@ theorem vars_basic_of_fragment {m mb : Model}
     (hbm : boundsModel se.model = some mb)
     (hinv : se.Inv (setTaken sh.model) sh.model)
     (hc : compileModel mb = .ok problem) :
-    ∀ d ∈ (fragmentModel (normalizeModel m)).variables,
+    ∀ d ∈ (fragmentModel (fixedModel (normalizeModel m))).variables,
       ∃ (ty : BasicVarType) (n : Ident) (anns : List Annotation),
         d = .basic ty n anns none := by
   obtain ⟨_, _, _, stF, hexp, hvars0, hcons0, haux0⟩ := shapeExpandModelWith_inv hsh
@@ -1942,7 +2135,7 @@ theorem vars_basic_of_fragment {m mb : Model}
   have hvars := bounds_vars_none hbm hc
   intro d hd
   have hd' : restrictVarDecl
-      (foldLiteralsModel (fragmentModel (normalizeModel m))) d ∈
+      (foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m)))) d ∈
       (normalizeFull m).variables := by
     simp only [normalizeFull, restrictSetInModelFast_eq, restrictSetInModel, foldLiteralsModel, foldSetCardModel,
       foldGroundModel, foldReifModel]
@@ -2050,7 +2243,7 @@ theorem compileFull_inv_wf {m : Model}
     rw [hshfields.2.2] at h1
     simpa [normalizeFull, restrictSetInModelFast_eq, restrictSetInModel, foldLiteralsModel, foldSetCardModel,
       foldGroundModel, foldReifModel, fragmentModel, expandInitModel,
-      substParamsModel] using h1
+      substParamsModel, fixedModel] using h1
   have hprednf : (normalizeFull m).predicates = [] := by
     have h1 := compileModel_predicates_nil hcn
     rw [boundsModel_predicates hbm] at h1
@@ -2060,19 +2253,22 @@ theorem compileFull_inv_wf {m : Model}
   have hpred : (normalizeModel m).predicates = [] := by
     simpa [normalizeFull, restrictSetInModelFast_eq, restrictSetInModel, foldLiteralsModel, foldSetCardModel,
       foldGroundModel, foldReifModel, fragmentModel, expandInitModel,
-      substParamsModel] using hprednf
-  have hpredf : (fragmentModel (normalizeModel m)).predicates = [] := by
-    simpa [fragmentModel, expandInitModel, substParamsModel] using hpred
+      substParamsModel, fixedModel] using hprednf
+  have hpredfix : (fixedModel (normalizeModel m)).predicates = [] := by
+    simpa [fixedModel] using hpred
+  have hpredf : (fragmentModel (fixedModel (normalizeModel m))).predicates = [] := by
+    simpa [fragmentModel, expandInitModel, substParamsModel] using hpredfix
   have hpredsh : sh.model.predicates = [] := by
     rw [hshfields.2.1]
     exact hprednf
   have hwfn := wf_normalize hwf hgate hsolve0
-  have hwfF := wf_fragment hwfn hpred
+  have hwffix := wf_fixed hwfn hpred
+  have hwfF := wf_fragment hwffix hpredfix
   have hwff := wf_fold hwfF hpredf
   have hwfr := wf_restrict hwff hsolve0
   have hwfrFast : WellFormed fullSig
       (restrictSetInModelFast
-        (foldLiteralsModel (fragmentModel (normalizeModel m)))) := by
+        (foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m))))) := by
     rw [restrictSetInModelFast_eq]
     exact hwfr
   have hwfsh := wf_shapeExpand hwfrFast hprednf (fun _ h => h) hsh
@@ -2216,25 +2412,53 @@ theorem restrictVarType_set {m : Model} {name : String} {ty : BasicVarType}
     (h : ty.base = .setOfInt) : restrictVarType m name ty = ty := by
   cases ty <;> simp_all [BasicVarType.base, BasicParType.base, restrictVarType]
 
-/-- A source basic declaration survives `normalizeFull` with only its
-    type possibly restricted. -/
+/-- A set-typed declaration is never blocked by the nonemptiness gate. -/
+theorem restrictionPossible_of_base_set {m : Model} {name : String}
+    {ty : BasicVarType} (h : ty.base = .setOfInt) :
+    restrictionPossible m name ty = true := by
+  unfold restrictionPossible
+  rw [restrictVarType_set h]
+  cases ty <;> simp_all [finiteTypeNonempty, BasicVarType.base, BasicParType.base]
+
+/-- A source basic declaration survives `normalizeFull` as the gated
+    restricted declaration. -/
 theorem normalizeFull_basic_decl {m : Model} {ty : BasicVarType} {n : Ident}
     {anns : List Annotation}
     (hd : (.basic ty n anns none : VarDeclItem) ∈ m.variables) :
-    (.basic (restrictVarType
-        (foldLiteralsModel (fragmentModel (normalizeModel m))) n.name ty)
-      n anns none : VarDeclItem) ∈ (normalizeFull m).variables := by
+    restrictVarDecl
+        (foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m))))
+        (.basic ty n anns none) ∈ (normalizeFull m).variables := by
   simp only [normalizeFull, restrictSetInModelFast_eq, restrictSetInModel, foldLiteralsModel, foldSetCardModel,
     foldGroundModel, foldReifModel]
   have hnf : (.basic ty n anns none : VarDeclItem) ∈
       (normalizeModel m).variables :=
     List.mem_filter.mpr ⟨hd, rfl⟩
+  have hfix : (.basic ty n anns none : VarDeclItem) ∈
+      (fixedModel (normalizeModel m)).variables := by
+    simp only [fixedModel]
+    refine List.mem_map.mpr ⟨fixedDecl (.basic ty n anns none), ?_, ?_⟩
+    · exact List.mem_map.mpr ⟨_, hnf, rfl⟩
+    · simp [fixedDecl]
   have hfr : (.basic ty n anns none : VarDeclItem) ∈
-      (fragmentModel (normalizeModel m)).variables := by
+      (fragmentModel (fixedModel (normalizeModel m))).variables := by
     rw [fragment_variables_eq]
-    exact List.mem_map.mpr ⟨.basic ty n anns none, hnf,
+    exact List.mem_map.mpr ⟨.basic ty n anns none, hfix,
       by simp [substParamVarDecl, expandInitDecl]⟩
-  exact List.mem_map.mpr ⟨.basic ty n anns none, hfr, by simp [restrictVarDecl]⟩
+  exact List.mem_map.mpr ⟨.basic ty n anns none, hfr, rfl⟩
+
+/-- Some basic declaration with the original name and base type survives
+    `normalizeFull`. -/
+theorem normalizeFull_basic_decl_base {m : Model} {ty : BasicVarType} {n : Ident}
+    {anns : List Annotation}
+    (hd : (.basic ty n anns none : VarDeclItem) ∈ m.variables) :
+    ∃ ty', (.basic ty' n anns none : VarDeclItem) ∈ (normalizeFull m).variables ∧
+      ty'.base = ty.base := by
+  have hdn := normalizeFull_basic_decl (m := m) hd
+  obtain ⟨τ, hτ, hτbase⟩ := restrictVarDecl_basic_base
+    (m := foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m))))
+    (ty := ty) (n := n) (anns := anns)
+  rw [hτ] at hdn
+  exact ⟨τ, hdn, hτbase⟩
 
 /-- A source set declaration survives `normalizeFull` unchanged. -/
 theorem normalizeFull_set_decl {m : Model} {ty : BasicVarType} {n : Ident}
@@ -2243,8 +2467,12 @@ theorem normalizeFull_set_decl {m : Model} {ty : BasicVarType} {n : Ident}
     (hbase : ty.base = .setOfInt) :
     (.basic ty n anns none : VarDeclItem) ∈ (normalizeFull m).variables := by
   have h := normalizeFull_basic_decl (m := m) hd
+  have hpos : restrictionPossible
+      (foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m))))
+      n.name ty = true := restrictionPossible_of_base_set hbase
+  simp only [restrictVarDecl, hpos, if_true] at h
   rwa [restrictVarType_set
-    (m := foldLiteralsModel (fragmentModel (normalizeModel m)))
+    (m := foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m))))
     (name := n.name) (ty := ty) hbase] at h
 
 /-- A non-set declaration is kept by the set expansion pass. -/
@@ -2343,7 +2571,7 @@ theorem semFaithful_exact_at {m : Model} (hgate : arraysOkB m = true)
   · have hnot := elem_ne_set_of_not_mem hd hx
     obtain ⟨vs, ws, hws, hvs, hF⟩ := hsem x es hl
     rcases varArrayOk_inv (gate_vars hgate _ hd) with ⟨hel, h2⟩ | ⟨hel, h2⟩ |
-      ⟨hel, h2⟩
+      ⟨hel, h2⟩ | ⟨lo, hi, hel, h2⟩ | ⟨xs, hel, h2⟩
     · obtain ⟨vs', hvs', hcont⟩ := var_elems hgate hbr hd
       have hvv : vs = vs' := by
         have := hvs.symm.trans hvs'
@@ -2368,7 +2596,9 @@ theorem semFaithful_exact_at {m : Model} (hgate : arraysOkB m = true)
           (fun v hv => isScalar_of_contains_of_base_ne hbase (hcont v (hvv ▸ hv)))
       rw [hws_eq] at hws
       exact ⟨vs', hvs', hws⟩
-    · exact absurd hel hnot
+    · exact absurd (by rw [hel]; rfl) hnot
+    · exact absurd (by rw [hel]; rfl) hnot
+    · exact absurd (by rw [hel]; rfl) hnot
 
 /-- Inlining preserves evaluation on expressions that mention no
     set-valued variable array. -/
@@ -2713,7 +2943,7 @@ theorem compileFull_covers_agree {m : Model}
     rw [hshfields.2.2] at h1
     simpa [normalizeFull, restrictSetInModelFast_eq, restrictSetInModel, foldLiteralsModel, foldSetCardModel,
       foldGroundModel, foldReifModel, fragmentModel, expandInitModel,
-      substParamsModel] using h1
+      substParamsModel, fixedModel] using h1
   have hwfn := wf_normalize hwf hgate hsolve0
   have hprednf : (normalizeFull m).predicates = [] := by
     have h1 := compileModel_predicates_nil hcn
@@ -2724,18 +2954,21 @@ theorem compileFull_covers_agree {m : Model}
   have hpred : (normalizeModel m).predicates = [] := by
     simpa [normalizeFull, restrictSetInModelFast_eq, restrictSetInModel, foldLiteralsModel, foldSetCardModel,
       foldGroundModel, foldReifModel, fragmentModel, expandInitModel,
-      substParamsModel] using hprednf
-  have hpredf : (fragmentModel (normalizeModel m)).predicates = [] := by
-    simpa [fragmentModel, expandInitModel, substParamsModel] using hpred
+      substParamsModel, fixedModel] using hprednf
+  have hpredfix : (fixedModel (normalizeModel m)).predicates = [] := by
+    simpa [fixedModel] using hpred
+  have hpredf : (fragmentModel (fixedModel (normalizeModel m))).predicates = [] := by
+    simpa [fragmentModel, expandInitModel, substParamsModel] using hpredfix
   have hpredsh : sh.model.predicates = [] := by
     rw [hshfields.2.1]
     exact hprednf
-  have hwfF := wf_fragment hwfn hpred
+  have hwffix := wf_fixed hwfn hpred
+  have hwfF := wf_fragment hwffix hpredfix
   have hwff := wf_fold hwfF hpredf
   have hwfr := wf_restrict hwff hsolve0
   have hwfrFast : WellFormed fullSig
       (restrictSetInModelFast
-        (foldLiteralsModel (fragmentModel (normalizeModel m)))) := by
+        (foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m))))) := by
     rw [restrictSetInModelFast_eq]
     exact hwfr
   have hwfsh := wf_shapeExpand hwfrFast hprednf (fun _ h => h) hsh
@@ -2784,16 +3017,27 @@ theorem compileFull_covers_agree {m : Model}
     exact hparam d (List.mem_filter.mp hd).1
   have henv_n : ∀ x v, parEnv (normalizeModel m) x = some v → store x = some v :=
     parEnv_sound hparam_n
-  have hfrag := fragment_covers henv_n hsat_n
-  have hcons_f : ∀ c ∈ (foldLiteralsModel (fragmentModel (normalizeModel m))).constraints,
+  have hnu_nv : ((normalizeModel m).variables.map VarDeclItem.name).Nodup :=
+    (List.nodup_append.mp hwfn.valueNamesUnique).2.1
+  have hsat_fix : SatisfiesDyn fullInterp (fixedModel (normalizeModel m)) store :=
+    fixed_covers hnu_nv hsat_n
+  have hpar : parEnv (fixedModel (normalizeModel m)) =
+      parEnv (normalizeModel m) := by
+    funext x
+    rfl
+  have henv_fix : ∀ x v, parEnv (fixedModel (normalizeModel m)) x = some v →
+      store x = some v := by
+    simpa [hpar] using henv_n
+  have hfrag := fragment_covers henv_fix hsat_fix
+  have hcons_f : ∀ c ∈ (foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m)))).constraints,
       c.Holds fullInterp store :=
     foldLiterals_covers hfrag.1
   obtain ⟨hcons_r, hvars_r⟩ := restrictSetIn_covers hcons_f hfrag.2.1
   have hnf : normalizeFull m = restrictSetInModel
-      (foldLiteralsModel (fragmentModel (normalizeModel m))) := by
+      (foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m)))) := by
     simp [normalizeFull, restrictSetInModelFast_eq]
   have hinit_r : ∀ d ∈ (restrictSetInModel
-      (foldLiteralsModel (fragmentModel (normalizeModel m)))).variables,
+      (foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m))))).variables,
       d.initializerHolds store := by
     simpa [hnf] using normalizeFull_init_trivial hsh hbm hinv hcn
   have hsat_r : SatisfiesDyn fullInterp (normalizeFull m) store := by
@@ -2836,32 +3080,47 @@ theorem compileFull_covers_agree {m : Model}
       rw [henc1, henc2, ← parDeclValue_value hv]
       exact hparam d hdm)
   obtain ⟨a, h1, h2, h3⟩ := hcov
-  refine ⟨a, h1, h2, ?_⟩
+  have h2' : accepts (relabel m se p0) a = true := by
+    simpa [relabel, accepts, shareArrays_eq] using h2
+  refine ⟨a, h1, h2', ?_⟩
   intro ty n anns hd
   have hnone := lookup_arrayDefs_none hnu (x := n) (Or.inr ⟨_, hd, rfl, rfl⟩)
   have hdom := hvar0 (.basic ty n anns none) hd
   have hstore : (relabel m se p0).toStore a n =
       setStore se (p0.toStore a) n := by
-    show fullStore (arrayDefs m) (setStore se (p0.toStore a)) n = _
+    show fullStore (arrayDefs m)
+      (setStore { se with model := m } (p0.toStore a)) n = _
     rw [fullStore_of_none hnone]
+    rfl
   have hdn := normalizeFull_basic_decl (m := m) hd
   have htake : n.name ∈ setTaken (normalizeFull m) :=
     List.mem_append_right _ (List.mem_map.mpr
-      ⟨(.basic _ n anns none : VarDeclItem), hdn, rfl⟩)
+      ⟨restrictVarDecl
+          (foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m))))
+          (.basic ty n anns none), hdn, by
+            show (restrictVarDecl
+              (foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m))))
+              (.basic ty n anns none)).name.name = n.name
+            rw [restrictVarDecl_name]
+            rfl⟩)
   rw [hstore]
   rcases hinv.source _ (hsrc_mem _ hdn) with hkept |
     ⟨i, hi, ty0, anns0, heq0, hty, huniv⟩
   · -- kept (non-set) declaration: the reconstruction is the identity
     have hnotname : n.name ∉ se.setNames := by
       have h := hinv.kept_name_not_set hkept
+      rw [restrictVarDecl_name] at h
       simpa [VarDeclItem.name] using h
     have hnotbool : n.name ∉ se.boolNames := by
       have h := hinv.varName_not_bool (hsrc_mem _ hdn)
+      rw [restrictVarDecl_name] at h
       simpa [VarDeclItem.name] using h
     obtain ⟨d', hd', hname⟩ := boundsModel_variables_mem hbm hkept
     obtain ⟨ty', n', anns', heq'⟩ := compileModel_vars_basic hcn d' hd'
     subst heq'
-    have hn' : n' = n := by simpa [VarDeclItem.name] using hname
+    have hn' : n' = n := by
+      rw [restrictVarDecl_name] at hname
+      simpa [VarDeclItem.name] using hname
     have hread : p0.toStore a n = encodeStore se (sh.encStore store) n := by
       rw [← hn']
       exact h3 ty' n' anns' hd'
@@ -2870,16 +3129,24 @@ theorem compileFull_covers_agree {m : Model}
     obtain ⟨w, hw, hcont⟩ := hdom
     exact ⟨w, w, hw, hw, semEq_refl_of_contains hcont⟩
   · -- removed set variable: the rebuilt set is semantically equal
-    injection heq0 with htyeq hnname hannseq hiniteq
-    have hb0 : ty.base = ty0.base := by
-      rw [← restrictVarType_base
-        (m := foldLiteralsModel (fragmentModel (normalizeModel m)))
-        (name := n.name) (ty := ty), htyeq]
+    obtain ⟨τ, hτ, hτbase⟩ := restrictVarDecl_basic_base
+      (m := foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m))))
+      (ty := ty) (n := n) (anns := anns)
+    rw [hτ] at heq0
+    injection heq0 with hτeq hnname hannseq hiniteq
+    have hb0 : ty.base = ty0.base := by rw [← hτbase, hτeq]
     have hbase : ty.base = .setOfInt := by
       rw [hb0]
       exact setUniverse?_base huniv
+    have hpos : restrictionPossible
+        (foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m))))
+        n.name ty = true := restrictionPossible_of_base_set hbase
     have hty0 : ty0 = ty := by
-      rw [← htyeq, restrictVarType_set hbase]
+      rw [← hτeq]
+      have h := hτ
+      simp only [restrictVarDecl, hpos] at h
+      injection h with hteq _ _ _
+      rw [← hteq, restrictVarType_set hbase]
     subst hty0
     subst hnname
     subst hannseq
@@ -2984,7 +3251,7 @@ theorem compileFull_exact {m : Model}
     rw [hshfields.2.2] at h1
     simpa [normalizeFull, restrictSetInModelFast_eq, restrictSetInModel, foldLiteralsModel, foldSetCardModel,
       foldGroundModel, foldReifModel, fragmentModel, expandInitModel,
-      substParamsModel] using h1
+      substParamsModel, fixedModel] using h1
   have hwfn := wf_normalize hwf hgate hsolve0
   have hprednf : (normalizeFull m).predicates = [] := by
     have h1 := compileModel_predicates_nil hcn
@@ -2995,25 +3262,30 @@ theorem compileFull_exact {m : Model}
   have hpred : (normalizeModel m).predicates = [] := by
     simpa [normalizeFull, restrictSetInModelFast_eq, restrictSetInModel, foldLiteralsModel, foldSetCardModel,
       foldGroundModel, foldReifModel, fragmentModel, expandInitModel,
-      substParamsModel] using hprednf
-  have hpredf : (fragmentModel (normalizeModel m)).predicates = [] := by
-    simpa [fragmentModel, expandInitModel, substParamsModel] using hpred
+      substParamsModel, fixedModel] using hprednf
+  have hpredfix : (fixedModel (normalizeModel m)).predicates = [] := by
+    simpa [fixedModel] using hpred
+  have hpredf : (fragmentModel (fixedModel (normalizeModel m))).predicates = [] := by
+    simpa [fragmentModel, expandInitModel, substParamsModel] using hpredfix
   have hpredsh : sh.model.predicates = [] := by
     rw [hshfields.2.1]
     exact hprednf
-  have hwfF := wf_fragment hwfn hpred
+  have hwffix := wf_fixed hwfn hpred
+  have hwfF := wf_fragment hwffix hpredfix
   have hwff := wf_fold hwfF hpredf
   have hwfr := wf_restrict hwff hsolve0
   have hwfrFast : WellFormed fullSig
       (restrictSetInModelFast
-        (foldLiteralsModel (fragmentModel (normalizeModel m)))) := by
+        (foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m))))) := by
     rw [restrictSetInModelFast_eq]
     exact hwfr
   have hwfsh := wf_shapeExpand hwfrFast hprednf (fun _ h => h) hsh
   have hinv := SetExpansion.Inv.of_wellFormed hwfsh (fun _ h => h) hse
   have hwse := wf_setExpand hwfsh hpredsh (fun _ h => h) hse
   have hwmb := wf_boundsModel hbm hwse
-  obtain ⟨hex1_b, hex2_b⟩ := compile_exact (m := mb) hcn hwmb hmem hacc
+  have hacc0 : accepts p0 a = true := by
+    simpa [relabel, accepts, shareArrays_eq] using hacc
+  obtain ⟨hex1_b, hex2_b⟩ := compile_exact (m := mb) hcn hwmb hmem hacc0
   have hex2_b' : ∀ d ∈ mb.variables, match d with
       | .basic ty n _ _ => ∃ v, (p0.toStore a) n = some v ∧ ty.contains v
       | .array ty n _ _ => ∃ vs, (p0.toStore a) n = some (.array vs) ∧
@@ -3038,20 +3310,20 @@ theorem compileFull_exact {m : Model}
       (setStore se (p0.toStore a)) :=
     shapeExpand_sound hwfrFast (fun _ h => h) hsh hsat_sh
   have hnf : normalizeFull m = restrictSetInModel
-      (foldLiteralsModel (fragmentModel (normalizeModel m))) := by
+      (foldLiteralsModel (fragmentModel (fixedModel (normalizeModel m)))) := by
     simp [normalizeFull, restrictSetInModelFast_eq]
   rw [hnf] at hsat_r
   obtain ⟨hex1n, hex2n⟩ := restrictSetIn_exact hsat_r.1 hsat_r.2.1
-  have hex1f : ∀ c ∈ (fragmentModel (normalizeModel m)).constraints,
+  have hex1f : ∀ c ∈ (fragmentModel (fixedModel (normalizeModel m))).constraints,
       c.Holds fullInterp (setStore se (p0.toStore a)) :=
     foldLiterals_exact hex1n
   have hvars_basic := vars_basic_of_fragment hsh hbm hinv hcn
-  have hinitf : ∀ d ∈ (fragmentModel (normalizeModel m)).variables,
+  have hinitf : ∀ d ∈ (fragmentModel (fixedModel (normalizeModel m))).variables,
       d.initializerHolds (setStore se (p0.toStore a)) := by
     intro d hd
     obtain ⟨ty, n, anns, rfl⟩ := hvars_basic d hd
     exact trivial
-  have hsatf : SatisfiesDyn fullInterp (fragmentModel (normalizeModel m))
+  have hsatf : SatisfiesDyn fullInterp (fragmentModel (fixedModel (normalizeModel m)))
       (setStore se (p0.toStore a)) := by
     refine ⟨hex1f, ?_, hinitf⟩
     intro d hd
@@ -3065,7 +3337,7 @@ theorem compileFull_exact {m : Model}
     have hdnf : d ∈ (normalizeFull m).parameters := by
       simpa [normalizeFull, restrictSetInModelFast_eq, restrictSetInModel, foldLiteralsModel, foldSetCardModel,
         foldGroundModel, foldReifModel, fragmentModel, expandInitModel,
-        substParamsModel] using hd
+        substParamsModel, fixedModel] using hd
     have hnot : d.name.name ∉ se.setNames :=
       hinv.parName_not_set hwfsh (hshfields.1.symm ▸ hdnf)
     have hdb : d ∈ mb.parameters := by
@@ -3095,7 +3367,19 @@ theorem compileFull_exact {m : Model}
           rw [hdn, hyx, hw, hwlv] at h1
           exact h1
     · simp at hv
-  have hsat_n := fragment_exact henv hsatf
+  have hpar : parEnv (fixedModel (normalizeModel m)) =
+      parEnv (normalizeModel m) := by
+    funext x
+    rfl
+  have henv_fix : ∀ x v, parEnv (fixedModel (normalizeModel m)) x = some v →
+      setStore se (p0.toStore a) x = some v := by
+    simpa [hpar] using henv
+  have hsat_fix : SatisfiesDyn fullInterp (fixedModel (normalizeModel m))
+      (setStore se (p0.toStore a)) :=
+    fragment_exact (m := fixedModel (normalizeModel m)) henv_fix hsatf
+  have hnu_nv : ((normalizeModel m).variables.map VarDeclItem.name).Nodup :=
+    (List.nodup_append.mp hwfn.valueNamesUnique).2.1
+  have hsat_n := fixed_exact hnu_nv hsat_fix
   have hex1m : ∀ c ∈ (normalizeModel m).constraints,
       c.Holds fullInterp (setStore se (p0.toStore a)) := hsat_n.1
   have hex2m : ∀ d ∈ (normalizeModel m).variables, match d with
@@ -3183,7 +3467,7 @@ theorem compileFull_exact {m : Model}
         have hdnf : (ParDeclItem.basic t n l) ∈ (normalizeFull m).parameters := by
           simpa [normalizeFull, restrictSetInModelFast_eq, restrictSetInModel, foldLiteralsModel, foldSetCardModel,
             foldGroundModel, foldReifModel, fragmentModel, expandInitModel,
-            substParamsModel] using hdn
+            substParamsModel, fixedModel] using hdn
         have hscal : (normalizeModel m).parameters.filter
             (fun d => parDeclValue d = none) = [] := by
           have h1 := compileModel_params_scalar hcn
@@ -3192,7 +3476,7 @@ theorem compileFull_exact {m : Model}
           rw [hshfields.1] at h1
           simpa [normalizeFull, restrictSetInModelFast_eq, restrictSetInModel, foldLiteralsModel, foldSetCardModel,
             foldGroundModel, foldReifModel, fragmentModel, expandInitModel,
-            substParamsModel] using h1
+            substParamsModel, fixedModel] using h1
         obtain ⟨v, hv⟩ : ∃ v, parDeclValue (ParDeclItem.basic t n l) = some v := by
           cases hpv : parDeclValue (ParDeclItem.basic t n l) with
           | some v => exact ⟨v, rfl⟩
@@ -3223,5 +3507,222 @@ theorem compileFull_exact {m : Model}
         have hm := mapM_lit_eval (setStore se (p0.toStore a)) lits
         simp only [fullStore, arrayValue, lookup_par_array hnu hd,
           Option.bind_some, hm, Option.map_some, ParDeclItem.value]
+
+
+/-! ## The external-predicate gate -/
+
+/-- The per-declaration gate is exactly signature equality. -/
+theorem externalPredicateB_iff {p : PredicateItem} :
+    externalPredicateB p = true ↔ fullSig p.name = [p.params.map (·.type)] := by
+  unfold externalPredicateB
+  exact decide_eq_true_iff
+
+/-- The model gate accepts exactly the declarations whose parameter list
+    is the external signature of the same name. -/
+theorem externalPredicatesB_iff {m : Model} :
+    externalPredicatesB m = true ↔
+      ∀ p ∈ m.predicates, fullSig p.name = [p.params.map (·.type)] := by
+  simp [externalPredicatesB, externalPredicateB]
+
+/-- If every declared predicate duplicates the external signature of its
+    name, the model's signature environment is the external one. -/
+theorem sigEnv_eq_fullSig {m : Model}
+    (hgate : ∀ p ∈ m.predicates,
+      fullSig p.name = [p.params.map (·.type)]) :
+    m.sigEnv fullSig = fullSig := by
+  funext x
+  unfold LeanFzn.Model.sigEnv LeanFzn.Model.declaredSigs
+  cases hlook : lookupIdent x
+      (m.predicates.map (fun p => (p.name, p.params.map (·.type)))) with
+  | none => rfl
+  | some params0 =>
+      obtain ⟨y, hy, hyx⟩ := lookupIdent_inv_mem x _ params0 hlook
+      obtain ⟨p, hpmem, hpeq⟩ := List.mem_map.mp hy
+      have hpy : p.name = y := congrArg Prod.fst hpeq
+      have hparams : p.params.map (·.type) = params0 :=
+        congrArg Prod.snd hpeq
+      have hname : p.name.name = x.name := by
+        rw [hpy]
+        exact hyx
+      rw [← hparams, ← ident_eq_of_name hname]
+      exact (hgate p hpmem).symm
+
+/-- Erasing predicate declarations leaves the static environment
+    definitionally unchanged. -/
+theorem staticEnv_eraseExternalPredicates (m : Model) :
+    (eraseExternalPredicates m).staticEnv = m.staticEnv := rfl
+
+/-- Erasing predicate declarations leaves the shape store definitionally
+    unchanged. -/
+theorem shapeStore_eraseExternalPredicates (m : Model) :
+    (eraseExternalPredicates m).shapeStore = m.shapeStore := rfl
+
+/-- Erasing gated external predicate declarations preserves static
+    well-formedness. -/
+theorem wellFormed_eraseExternalPredicates {m : Model}
+    (hgate : ∀ p ∈ m.predicates,
+      fullSig p.name = [p.params.map (·.type)])
+    (hwf : WellFormed fullSig m) :
+    WellFormed fullSig (eraseExternalPredicates m) := by
+  have hsig : m.sigEnv fullSig = fullSig := sigEnv_eq_fullSig hgate
+  have hdeclE : (eraseExternalPredicates m).declaredSigs = fun _ => [] := by
+    funext x
+    unfold Model.declaredSigs
+    rfl
+  have hsige : (eraseExternalPredicates m).sigEnv fullSig = fullSig := by
+    funext x
+    unfold Model.sigEnv
+    rw [hdeclE]
+  refine ⟨?_, hwf.valueNamesUnique, ?_, hwf.parameterTypes,
+    hwf.variableArrayLengths, hwf.variableInitializers, hwf.objectiveType,
+    ?_, ?_⟩
+  · simp [eraseExternalPredicates]
+  · intro p hp
+    simp [eraseExternalPredicates] at hp
+  · intro c hc
+    have hc' : c ∈ m.constraints := by
+      simpa [eraseExternalPredicates] using hc
+    obtain ⟨params, hmem, hfor⟩ := hwf.constraintsChecked c hc'
+    have hmem' : params ∈ fullSig c.name := by simpa [hsig] using hmem
+    exact ⟨params, by rw [hsige]; exact hmem',
+      by simpa only [staticEnv_eraseExternalPredicates] using hfor⟩
+  · intro c hc
+    have hc' : c ∈ m.constraints := by
+      simpa [eraseExternalPredicates] using hc
+    obtain ⟨params, hmem, vs, hfor, hev, hdec⟩ :=
+      hwf.constraintsDecode c hc'
+    have hmem' : params ∈ fullSig c.name := by simpa [hsig] using hmem
+    exact ⟨params, by rw [hsige]; exact hmem', vs,
+      by simpa only [staticEnv_eraseExternalPredicates] using hfor,
+      by simpa only [shapeStore_eraseExternalPredicates] using hev,
+      by simpa [eraseExternalPredicates] using hdec⟩
+
+/-- A successful external compile admits the original source model. -/
+theorem compileModelExternal_admitted {m : Model}
+    {p : CompiledProblem DomConstraint}
+    (h : compileModelExternal m = .ok p) : Admission.Admitted m := by
+  unfold compileModelExternal at h
+  split at h
+  · rename_i hgate
+    cases hcm : compileModelFull (eraseExternalPredicates m) with
+    | error e => rw [hcm] at h; cases h
+    | ok p0 =>
+        rw [hcm] at h
+        have h0 := compileModelFull_admitted hcm
+        show Admission.Admitted m
+        intro c hc
+        exact h0 c hc
+  · cases h
+
+/-- A successful external compile implies that the original model's
+    signature environment is the external one. -/
+theorem compileModelExternal_sigEnv {m : Model}
+    {p : CompiledProblem DomConstraint}
+    (h : compileModelExternal m = .ok p) : m.sigEnv fullSig = fullSig := by
+  unfold compileModelExternal at h
+  split at h
+  · rename_i hgate
+    exact sigEnv_eq_fullSig ((externalPredicatesB_iff).mp hgate)
+  · cases h
+
+/-- **EXACTNESS through the external-predicate gate**: an accepted
+    assignment's store satisfies the ORIGINAL model (whose gated
+    predicate declarations were erased before compilation). -/
+theorem compileModelExternal_exact {m : Model}
+    {problem : CompiledProblem DomConstraint}
+    (hc : compileModelExternal m = .ok problem)
+    (hwf : WellFormed fullSig m)
+    {a : List Value}
+    (hmem : a ∈ allAssigns problem.domains)
+    (hacc : accepts problem a = true) :
+    SatisfiesDyn fullInterp m (problem.toStore a) ∧
+      LeanFzn.Semantics.ParamHonest m (problem.toStore a) := by
+  unfold compileModelExternal at hc
+  split at hc
+  · rename_i hgateB
+    cases hcm : compileModelFull (eraseExternalPredicates m) with
+    | error e => rw [hcm] at hc; cases hc
+    | ok p0 =>
+        rw [hcm] at hc
+        have hproblem : problem = { p0 with source := m } :=
+          (Except.ok.inj hc).symm
+        subst hproblem
+        have hgate := (externalPredicatesB_iff).mp hgateB
+        have hwfE := wellFormed_eraseExternalPredicates hgate hwf
+        have hex := compileFull_exact (problem := p0) hcm hwfE hmem hacc
+        simpa [eraseExternalPredicates, SatisfiesDyn,
+          LeanFzn.Semantics.ParamHonest] using hex
+  · cases hc
+
+/-- **COVERAGE WITH AGREEMENT through the external-predicate gate**:
+    every parameter-honest store satisfying the ORIGINAL model has an
+    accepted assignment of the external compile whose reconstructed
+    store agrees (up to semantic equality) on every declared scalar. -/
+theorem compileModelExternal_covers_agree {m : Model}
+    {problem : CompiledProblem DomConstraint}
+    (hc : compileModelExternal m = .ok problem)
+    (hwf : WellFormed fullSig m)
+    {store : Store}
+    (hsat : SatisfiesDyn fullInterp m store)
+    (hparam : LeanFzn.Semantics.ParamHonest m store) :
+    ∃ a, a ∈ allAssigns problem.domains ∧ accepts problem a = true ∧
+      ∀ (ty : BasicVarType) (n : Ident) (anns : List Annotation),
+        (.basic ty n anns none : VarDeclItem) ∈ m.variables →
+        ∃ v w, problem.toStore a n = some v ∧ store n = some w ∧
+          Value.SemEq v w := by
+  unfold compileModelExternal at hc
+  split at hc
+  · rename_i hgateB
+    cases hcm : compileModelFull (eraseExternalPredicates m) with
+    | error e => rw [hcm] at hc; cases hc
+    | ok p0 =>
+        rw [hcm] at hc
+        have hproblem : problem = { p0 with source := m } :=
+          (Except.ok.inj hc).symm
+        subst hproblem
+        have hgate := (externalPredicatesB_iff).mp hgateB
+        have hwfE := wellFormed_eraseExternalPredicates hgate hwf
+        have hsatE : SatisfiesDyn fullInterp (eraseExternalPredicates m) store := by
+          simpa [eraseExternalPredicates, SatisfiesDyn] using hsat
+        have hparamE : LeanFzn.Semantics.ParamHonest
+            (eraseExternalPredicates m) store := by
+          simpa [eraseExternalPredicates, LeanFzn.Semantics.ParamHonest] using hparam
+        obtain ⟨a, hmem, hacc, hagree⟩ :=
+          compileFull_covers_agree (problem := p0) hcm hwfE hsatE hparamE
+        refine ⟨a, hmem, hacc, ?_⟩
+        intro ty n anns hd
+        exact hagree ty n anns (by simpa [eraseExternalPredicates] using hd)
+  · cases hc
+
+/-- **COVERAGE through the external-predicate gate**: every
+    parameter-honest store satisfying the ORIGINAL model has an accepted
+    assignment of the external compile. -/
+theorem compileModelExternal_covers {m : Model}
+    {problem : CompiledProblem DomConstraint}
+    (hc : compileModelExternal m = .ok problem)
+    (hwf : WellFormed fullSig m)
+    {store : Store}
+    (hsat : SatisfiesDyn fullInterp m store)
+    (hparam : LeanFzn.Semantics.ParamHonest m store) :
+    ∃ a, a ∈ allAssigns problem.domains ∧ accepts problem a = true := by
+  unfold compileModelExternal at hc
+  split at hc
+  · rename_i hgateB
+    cases hcm : compileModelFull (eraseExternalPredicates m) with
+    | error e => rw [hcm] at hc; cases hc
+    | ok p0 =>
+        rw [hcm] at hc
+        have hproblem : problem = { p0 with source := m } :=
+          (Except.ok.inj hc).symm
+        subst hproblem
+        have hgate := (externalPredicatesB_iff).mp hgateB
+        have hwfE := wellFormed_eraseExternalPredicates hgate hwf
+        have hsatE : SatisfiesDyn fullInterp (eraseExternalPredicates m) store := by
+          simpa [eraseExternalPredicates, SatisfiesDyn] using hsat
+        have hparamE : LeanFzn.Semantics.ParamHonest
+            (eraseExternalPredicates m) store := by
+          simpa [eraseExternalPredicates, LeanFzn.Semantics.ParamHonest] using hparam
+        exact compileFull_covers (problem := p0) hcm hwfE hsatE hparamE
+  · cases hc
 
 end LeanFzn.Compiler

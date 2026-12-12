@@ -70,14 +70,14 @@ def CompiledProblem.addConstraint (p : CompiledProblem DomConstraint)
   { p with constraints := p.constraints ++ [c] }
 
 /-- Compile an optimization model: the satisfy part via
-    `compileModelFull`, the objective as a slot + direction. -/
+    `compileModelExternal`, the objective as a slot + direction. -/
 def compileModelOpt (m : Model) :
     Except String (CompiledProblem DomConstraint × ObjectiveSpec) :=
   match objectiveOf m.solve with
   | none => .error "not an optimization model with a variable objective"
   | some (dir, x) =>
     if objVarOkB m x then
-      match compileModelFull (satisfyPart m) with
+      match compileModelExternal (satisfyPart m) with
       | .error e => .error e
       | .ok p =>
         match nameIndex p.names x.name with

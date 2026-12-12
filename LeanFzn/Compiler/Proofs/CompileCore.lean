@@ -365,6 +365,20 @@ theorem dotProduct_intVals_exists {coeffs : List Int} :
           simp only [intVals, List.map_cons,
             List.getElem!_eq_getElem?_getD, LeanFzn.Semantics.dotProduct, hp', hd']
 
+/-- An all-integer list of assignment reads has an integer view. -/
+theorem valueInts_map_exists {is : List Nat} {a : List Value}
+    (hint : ∀ i, i ∈ is → ∃ p, a[i]! = Value.int p) :
+    ∃ l, valueInts (is.map (fun i => a[i]!)) = some l := by
+  induction is with
+  | nil => exact ⟨[], rfl⟩
+  | cons i is ih =>
+      obtain ⟨p, hp⟩ := hint i (by simp)
+      obtain ⟨l, hl⟩ := ih (by
+        intro j hj
+        exact hint j (by simp [hj]))
+      refine ⟨p :: l, ?_⟩
+      simp only [List.map_cons, hp, valueInts, hl, Option.map_some]
+
 /-- Inversion of the two-element unit-coefficient dot product. -/
 theorem dotProduct_two_one_inv {x y : Value} {k : Int}
     (h : dotProduct [Value.int 1, Value.int 1] [x, y] = some k) :
@@ -908,6 +922,33 @@ theorem eval_ident_arr_ident {m : Model}
   rw [toStore_read (m := m) hnu hyk halt]
   rfl
 
+/-- The `Expr.eval` of a literal-index / identifier-array / identifier
+    argument list at the assembled store (the literal-index
+    `array_var_bool_element` converse bridge). -/
+theorem eval_lit_arr_ident {m : Model}
+    {slots : List (String × List Value)} {dcs : List DomConstraint}
+    {a : List Value} {k : Int} {y : Ident} {elems : ArrayLiteral}
+    {is : List Nat} {ky : Nat}
+    (hnu : (slots.map Prod.fst).Nodup) (halt : a.length = slots.length)
+    (hyk : nameIndex (slots.map Prod.fst) y.name = some ky)
+    (his : linIndices (slots.map Prod.fst) elems = some is)
+    (hin : ∀ j, j ∈ is → j < a.length) :
+    ([Expr.basic (.lit (.int k)), Expr.array elems, Expr.basic (.ident y)].mapM
+      (Expr.eval ((assemble m slots dcs).toStore a)))
+      = some [.int k, .array (is.map (fun j => a[j]!)), a[ky]!] := by
+  have hA : (Expr.array elems).eval ((assemble m slots dcs).toStore a) =
+      some (.array (is.map (fun j => a[j]!))) :=
+    eval_array_arg (m := m) (dcs := dcs) hnu halt his hin
+  show (do
+      let v1 ← (Expr.basic (.lit (.int k))).eval
+        ((assemble m slots dcs).toStore a)
+      let v2 ← (Expr.array elems).eval ((assemble m slots dcs).toStore a)
+      let v3 ← (assemble m slots dcs).toStore a y
+      pure [v1, v2, v3]) = _
+  rw [hA]
+  rw [toStore_read (m := m) hnu hyk halt]
+  rfl
+
 /-- The `Expr.eval` of a linear argument list followed by a reification
     identifier (the `int_lin_*_reif` converse bridge). -/
 theorem eval_lin_reif_args {m : Model}
@@ -1243,6 +1284,12 @@ theorem extractConstraint_holds_converse {m : Model}
       nameIndex (slots.map Prod.fst) x.name = some i →
       (c.name.name = "bool_clause" ∨ c.name.name = "array_bool_and") →
       ∃ p, a[i]! = Value.bool p)
+    (halloc : ∀ (elems : ArrayLiteral) (x : Ident) (i : Nat),
+      Expr.array elems ∈ c.args →
+      BasicExpr.ident x ∈ elems →
+      nameIndex (slots.map Prod.fst) x.name = some i →
+      c.name.name = "fzn_all_different_int" →
+      ∃ p, a[i]! = Value.int p)
     (hsat : dc.SatisfiedBy a) :
     c.Holds fullInterp ((assemble m slots dcs).toStore a) := by
   -- (the typed-reads premises are NAME-CONDITIONED: the eq/ne slot
@@ -1295,7 +1342,9 @@ theorem extractConstraint_holds_converse {m : Model}
     ⟨x, elems, is, k, hname, hargs, hk, his, hdc'⟩ |
     ⟨x, elems, is, k, hname, hargs, hk, his, hdc'⟩ |
     ⟨x, s, i, hname, hargs, hxi, hdc'⟩ |
-    ⟨x, s, r, i, k, hname, hargs, hxi, hrk, hdc'⟩
+    ⟨x, s, r, i, k, hname, hargs, hxi, hrk, hdc'⟩ |
+    ⟨elems, is, hname, hargs, hidx, hdc'⟩ |
+    ⟨k, elems, y, hname, hargs, hlit⟩
   · -- int_eq(x, y): the dedicated reads lemma
     subst hdc'
     have hmemx : Expr.basic (.ident x) ∈ c.args := by
@@ -2056,6 +2105,69 @@ theorem extractConstraint_holds_converse {m : Model}
       rw [hread, hreadr]
       exact (reif_disj_iff (s.denote.Contains p) rb).mpr hriff
 
+  · -- fzn_all_different_int([elems])
+    subst hdc'
+    have hin : ∀ i, i ∈ is → i < a.length := by
+      intro i hi
+      have hilt := allDiffIndices_lt elems is hidx i hi
+      have hlen : (slots.map Prod.fst).length = slots.length := by simp
+      have halt2 : a.length = (slots.map Prod.fst).length := by
+        rw [halt]; exact hlen.symm
+      omega
+    have hint : ∀ i, i ∈ is → ∃ p, a[i]! = Value.int p := by
+      intro i hi
+      obtain ⟨x, hx, hxi⟩ := allDiffIndices_mem elems is hidx i hi
+      exact halloc elems x i (by rw [hargs]; exact List.mem_cons_self)
+        hx hxi hname
+    obtain ⟨l, hl⟩ := valueInts_map_exists hint
+    have hvs : is.map (fun i => a[i]!) = AllDiffCounting.toVals l :=
+      eq_toVals_of_valueInts hl
+    have hdiff : valuesAllDifferent (AllDiffCounting.toVals l) = true := by
+      rw [← hvs]
+      exact (valuesAllDifferent_iff_nodup _).mpr hsat
+    refine ⟨[.array (is.map (fun i => a[i]!))], ?_, ?_⟩
+    · rw [hargs]
+      exact eval_allDiff_args (m := m) hnu halt hidx hin
+    · rw [ident_eq_of_name hname]
+      have hg : "fzn_all_different_int" ∈ globalsNames := by
+        simp [globalsNames, allDiffNames]
+      have ha' : "fzn_all_different_int" ∈ allDiffNames := by
+        simp [allDiffNames]
+      simp only [fullInterp, if_pos hg, globalsInterp, if_pos ha',
+        AllDiffCounting.allDiffInterp, AllDiffCounting.oneIntArr, hl]
+      exact (AllDiffCounting.intPairwiseDistinctB_iff l).mp hdiff
+  · -- array_var_bool_element at a literal index
+    rcases litElemSlot_cases hlit with
+      ⟨is, r, i, his, hr, hk, hlook, hdcb⟩ |
+      ⟨is, r, his, hr, hdclin, hout⟩
+    · -- the index selects the equality between table slot and result
+      subst hdcb
+      obtain ⟨p, q, hai, har, hpq⟩ := hsat
+      have hpb : a[i]! = Value.bool p := bang_of_getElem? hai
+      have hqb : a[r]! = Value.bool q := bang_of_getElem? har
+      have hin : ∀ j, j ∈ is → j < a.length := by
+        intro j hj
+        have hlt := linIndices_lt elems is his j hj
+        have hlen : (slots.map Prod.fst).length = slots.length := by simp
+        omega
+      refine ⟨[.int k, .array (is.map (fun j => a[j]!)), .bool q], ?_, ?_⟩
+      · rw [hargs]
+        rw [eval_lit_arr_ident (m := m) (dcs := dcs) hnu halt hr his hin,
+          hqb]
+      · rw [ident_eq_of_name hname, fullInterp_std (by decide)]
+        show (match [.int k, .array (is.map (fun j => a[j]!)), .bool q] with
+          | [Value.int i, Value.array ys, Value.bool e] =>
+              valuesGet1 ys i = some (.bool e)
+          | _ => False)
+        change valuesGet1 (is.map (fun j => a[j]!)) k = some (.bool q)
+        rw [valuesGet1_eq_of_pos hk]
+        rw [List.getElem?_map, hlook]
+        simp [hai, hpq]
+    · -- out-of-range: the always-false row cannot be satisfied
+      subst hdclin
+      have hfalse : False := by
+        simpa [DomConstraint.SatisfiedBy, dotLe, dotProduct, intVals] using hsat
+      exact hfalse.elim
 
 /-! ## The slot/typing chain (the int-reads premises) -/
 
@@ -2972,6 +3084,34 @@ theorem checkArg_bool_array_elem {m : Model} {c : ConstraintItem}
   rcases hpt with rfl | rfl
   · exact hchk.2 (.ident x) hxmem
   · exact False.elim hchk
+
+/-- The element check of the single array argument of
+    `fzn_all_different_int`: the signature makes every element
+    identifier `int`-typed. -/
+theorem checkArg_allDiff_elem {m : Model} {c : ConstraintItem}
+    {params : List PredParamType}
+    (hsig : params ∈ m.sigEnv fullSig c.name)
+    (hchecked : Forall2 (Expr.checkArg m.staticEnv) c.args params)
+    (hpred : m.predicates = [])
+    (hname : c.name.name = "fzn_all_different_int")
+    {elems : ArrayLiteral} {x : Ident}
+    (harg : Expr.array elems ∈ c.args)
+    (hxmem : BasicExpr.ident x ∈ elems) :
+    (Expr.basic (.ident x)).checkArg m.staticEnv (.basic (.var (.par .int))) := by
+  obtain ⟨pt, hptmem, hchk⟩ :=
+    forall2_mem (Expr.checkArg m.staticEnv) c.args params hchecked
+      (Expr.array elems) harg
+  have hsig' : params ∈ m.sigEnv fullSig (Ident.mk c.name.name) := hsig
+  rw [hname] at hsig'
+  have hres : m.sigEnv fullSig (Ident.mk "fzn_all_different_int") =
+      [[.array .int (.var (.par .int))]] := by
+    simp [Model.sigEnv, Model.declaredSigs, hpred, lookupIdent, fullSig,
+      globalsSig, stdSig]
+  rw [hres, List.mem_singleton] at hsig'
+  subst hsig'
+  simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hptmem
+  subst hptmem
+  exact hchk.2 (.ident x) hxmem
 
 /-! ## The compile-list inversions (the whole-model assemblies' fuel) -/
 

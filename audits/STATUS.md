@@ -4,9 +4,14 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: 1 December 2026. C0–C11 are landed locally. The verification
-ledger below records the checks owed for each landing. Upstream review checklist rows
-remain unticked pending human review.
+Last updated: 12 December 2026. C0–C11 are on `main` up to `0b3e246`. The
+2–8 December follow-up work (G7/GC2 shape gates and the C6 restricted-row
+audit, fixed-variable propagation, certified finite-domain table encoding,
+n-ary max/min bounds, opt-in `fzn_all_different_int`, P0/P3 engine hot-path
+optimizations, and v1.0 R1–R3 CLI/wrapper/differential work) lands in the
+commit that carries this update (`v1.0 follow-up: shape gates, new encodings, CLI and differential work`).
+It is checked locally (below) but not yet validated for its committed revision.
+Upstream review checklist rows remain unticked pending human review.
 
 ## What is certified
 
@@ -69,6 +74,45 @@ recorded by hash. No source of the `leanfzn` binary has changed since: the
 later source changes are in the reference library, tests, audit scripts and
 the test targets of `lakefile.toml`.
 
+### Local verification of working tree on top of `0b3e246` (8 December 2026)
+
+| Check | Result |
+| --- | --- |
+| Build (`lake build LeanFzn Tests leanfzn LeanFzn.Specification.UpstreamLink`) | pass (777 jobs) |
+| Axiom audit (`audits/run_axiom_audit.sh`) | 2247/2247 theorem profiles, allowlist-only axioms, no `sorryAx` |
+| Module boundaries (`audits/check_module_boundaries.py`) | 305 modules, no cycles, public Core/CLI independent of Legacy |
+| Gate usage (`audits/check_gate_usage.py`) | 3 raw-`Model` verdict definitions, all allow-listed, 14 entries |
+| Native seams (`audits/check_native_seams.sh`) | 65 entries (33 `implemented_by`, 32 `csimp`) pass the strict kernel-checked shape (adds `litEqB_eq_litEqFast`, `dropChangeFrom_eq_fast`) |
+| Upstream citations (`audits/check_upstream_citations.py` + `--self-test`) | 39 citations verified against the pinned bundle; self-test 4/4 |
+| Semantic inventory (`audits/check_semantic_inventory.py --require-clean`) | pass: 218 implemented names, 281 rows (185 reviewed, 11 restricted [6 gated, 5 excluded], 15 extension, 70 unsupported) |
+| Differential self-test & `--const-args --quick` | self-test pass; `--const-args --quick` 78 names, 212/212 agree, 0 unsupported/gave-up/disagree |
+| G-series Lean side | 9 recorded models, 36 cases, 0 failures |
+| Updated Lean test executables (11 run) | `tests_array_params`, `tests_literal_fold`, `tests_set_shape`, `tests_rank_circuit`, `tests_engine_linear`, `tests_engine_linear_ext`, `tests_engine_reduce`, `tests_engine_analyze`, `tests_engine_search`, `tests_integration_portfolio`, `tests_upstream` all pass |
+| Python suites | all 8 `Tests/Cli/test_*.py` suites (75 tests), `Tests/Architecture` (19 tests), `Tests/Audits` (251 tests, 1 skipped) pass |
+| MiniZinc wrapper (`minizinc-wrapper/test.sh`, pinned MiniZinc 2.10.1) | 17/17 checks pass (default + opt-in native `fzn_all_different_int`, `-a`/`-n 2` notes, float refusal) |
+| Quick suite (`audits/benchmark_performance.py --tier quick`) | 11/11 complete, contract agreement 11/11, witnesses 8/8 |
+| Coverage fuzz spot-check (`--seeds 30` vs Gecode 6.4.0) | 124/124 models agree, 0 unsupported, 0 hard failures |
+
+### Local full gates on the same tree (12 December 2026), logs `tmp/gates/pre-commit-20261212/`
+
+Run on the uncommitted working tree on top of `0b3e246`, with an incremental
+build. Every stage log reports success; the closing `GATES: PASS` line of the
+run was not saved. No Lean source has changed since the run.
+
+| Check | Result |
+| --- | --- |
+| Build, axiom audit, boundaries, gate usage, native seams, upstream citations, semantic inventory | pass, same counts as the 8 December table |
+| Registered executables | 40 run and print a report; 3 skipped by design (`leanfzn`, `challenge_scan`, `tests_upstream_values`) |
+| Python suites | CLI suites pass; `Tests/Architecture` 19 tests; `Tests/Audits` 251 tests (1 skipped) |
+| Differential quick suite | 988 agree, 0 disagree, 13 findings, 2 `upstream_shape`, 204 `lean_malformed`, 2 empty-edge, 0 uncovered |
+| `--const-args` and G-series Lean side | 212/212 agree; 36 cases, 0 failures |
+| Quick suite | 11/11 complete, witnesses 8/8 |
+| Coverage fuzz vs Gecode 6.4.0 | 842 models, 842 comparisons, 842 agree, 0 unsupported, 0 hard failures |
+| Repository-minimal | pass: 180 support files audited, 1 allow-listed |
+
+`audits/run_release_gates.sh` has not been run on this work, and `run_gates.sh`
+has not been run from a clean checkout of the committed revision.
+
 ### Static re-check: `fd83d6c` plus this documentation update (29 November)
 
 Repository-minimal, module boundaries, gate usage, semantic inventory
@@ -108,6 +152,7 @@ change is **not** validated, and the tables above do not cover it.
 | `e6896f7` (`C8: add solver verdict cross-check mode to differential harness (W5.5)`) | `Tests/Upstream/Predicates/differential.py` (`--solver-verdict`, `--leanfzn`, `fzn_model`, `run_leanfzn_solve`, `run_leanfzn_check`, fail-closed `CriticalCheckerContradiction`), `Tests/Upstream/Predicates/differential_policy.py`, `Tests/Audits/test_differential_policy.py` (`SolverVerdictTests`), and `Tests/Upstream/README.md` (74 self-test cases, seed `20261120` spot-check documented) | V1 and V2 (full `--solver-verdict` differential run); locally: `--self-test` (74 cases), `Tests/Audits/test_differential*.py`, 8-predicate `--solver-verdict` spot-check (31 solver agreements, 36 witness checks, 11 `unsupported`, 0 contradictions/errors), and all 6 static audits passed |
 | `e364671` (`C11: prove output_var/output_array selection and add --all-vars (W8)`) | `Emit/Model.lean` (`outputVariables`, `emitSelectedSolution` sharing `isOutputDecl` with `Report/Basic.lean`), `Emit/TokenRoundTrip.lean`, `Emit/RoundTrip.lean` (`emitSelectedSolution_projection`, `emitSelectedSolution_filter_projection`), `Report/{Basic,Runtime,Proofs}.lean` (`renderSolutionTextFor`, `selected_entries_bind_of_gate`, `modelInfo_outputs_mem_iff`), `Cli/Main.lean` (`--all-vars` keeps full checker input while default text projects `output_var`/`output_array` and JSONL keeps full `entries`), wrapper `BOOL_OPTIONS` & README, solve-to-check harnesses (`--all-vars`), `audits/certified_axioms.lean`, `README.md`, `code-structure.md`, `STATUS.md` | V1 full gates and release gates (batch B4); locally: incremental `Emit`/`Report`/`leanfzn`/compiler-test builds (562 jobs), 4 updated Lean compiler test executables, `#print axioms` on all 21 new declarations, `Tests/Cli` (63 tests), `Tests/Audits` (234 tests, 1 skipped), `Tests/Architecture` (19 tests), `--solver-verdict` spot-check (`int_lin_le_reif`, `--instances 4`: 3 solver agreements, 3 witness checks, 0 contradictions/errors), and all 6 static audits passed |
 | `C8/C9 fix: reject contradictory solver output and exit-0 empty stdout` | `Tests/Upstream/Predicates/differential.py` (`run_leanfzn_solve` rejects mixed witness/`=====UNSATISFIABLE=====` or stray lines on exit 0/1 and proof markers on exit 3/4), `audits/strategy_matrix.py` (`outcome_of` maps zero-witness exit `0` to `'error'` instead of `'none'`), `audits/corpus_audit.py` (fails on contradictory UNSAT/witness output, exit-3 witnesses, or exit `0` with zero witnesses), and regression tests in `Tests/Audits/{test_differential_policy.py,test_strategy_outcomes.py}` | V1, V2, and V3 on the verification machine; locally: `--self-test` (74 cases), `Tests/Audits`, `Tests/Architecture`, `--solver-verdict` spot-check (`int_lin_le_reif`, `--instances 4`), and all 6 static audits |
+| `v1.0 follow-up: shape gates, new encodings, CLI and differential work` (2–8 December 2026: `C1`/`C3`/`C6`, `P0`/`P2`/`P3`, `R1`–`R3`) | G7/GC2 decodability gates in `Semantics/Globals*` and `C6` lift of `fzn_cumulative`/`fzn_global_cardinality_low_up_closed` (11 remaining restricted rows, `test_restricted_rows.py`, `bug_minizinc.md`); `Compiler/Fixed.lean` + `Proofs/{Fixed,SetCongr}.lean`; certified finite-domain table encoding (`SetShape.lean`, `Proofs/SetShapeExt.lean`, 2048-row limit); `compileModelExternal` + opt-in `mznlib-optional/fzn_all_different_int.mzn`; n-ary `maxGen`/`minGen` exact checking + `Engine/Props/ExtremeBounds.lean`; `Engine/Proofs/ExplainMono.lean` binary-search explanation + `litEqFast`/`dropChangeFromFast` `@[csimp]` seams + lazy `trimReasonsStats`; `--stats` SIGTERM/SIGINT handler (`test_signal_stats.py`); R1 wrapper `-a`/`-n` note, R2 `Parser/FloatScan.lean` (`test_float_message.py`), R3a `--const-args` gate (`differential.py`, `run_gates.sh`) | V1 (clean-checkout `audits/run_gates.sh` and `audits/run_release_gates.sh`), V2 and V3 on the committed revision; checked locally on 8 and 12 December, see the two tables above |
 
 On the verification machine, from a clean checkout of the revision:
 
@@ -216,11 +261,13 @@ documented decomposition and reported as a skip.
 - C7 compares all 13 names previously uncovered in targeted runs. Some
   malformed boundary cases still receive `upstream_shape` skips. The full
   coverage run is owed in V2.
-- Two `fzn_bin_packing` calls, `(5, [1], [-1])` and `(5, [1], [3, 2])`,
-  are false in LeanFzn and rejected by Gecode. Chuffed returns SAT when
-  posting the same calls through the standard decomposition. The primary
-  run retains the original shape skips. Cross-backend review is pending,
-  with reproduction details in `Tests/Upstream/README.md`.
+- `fzn_bin_packing` on `(5, [1], [-1])`: LeanFzn answers false and the pinned
+  Gecode rejects the call. The call is outside the documented contract and is
+  recorded as a finding under GC1
+  (`specification/flatzinc_specification_assumptions.md`,
+  `documented_findings.json`). Still open: enabling the Chuffed retry for this
+  predicate in the harness, including the second witness `(5, [1], [3, 2])`;
+  reproduction details are in `Tests/Upstream/README.md`.
 - Solver verdict cross-checking (`--solver-verdict`, C8 / W5.5) is implemented
   in `Tests/Upstream/Predicates/differential.py`: runs `leanfzn solve` and
   `leanfzn check` against `fullInterpB` and MiniZinc (stopping immediately on
@@ -228,6 +275,9 @@ documented decomposition and reported as a skip.
   `--instances 4`, `--allow-documented`) recorded 31 solver agreements, 36
   witness checks, 11 `unsupported` (exit 3), 0 contradictions, and 0 errors;
   full corpus run is owed in V2.
+- `specification/bug_minizinc.md` and the findings file cite a V2 run of
+  3–4 December. Its logs are not in the repository and no table here records
+  it, so V2 stays owed until it is recorded for an exact revision.
 - The C2 review findings in `Tests/Upstream/Predicates/documented_findings.py`
   are closed: a rewrite is claimed only when it lands inside LeanFzn's
   admitted contract (per-name `CONTRACTS` predicates; an `fzn_cumulative`
@@ -337,4 +387,5 @@ arguments the compiler does not admit. The maintainer decided on 30 November
 1. On the verification machine (`tmp/handoff/` bundle): run **V1** (clean full build, `run_gates.sh`, `run_release_gates.sh`), **V2** (full differential coverage + full `--solver-verdict` cross-check), and **V3** (`audits/corpus_audit.py` on the challenge corpus to produce the unsupported-reason ranking).
 2. Unblock and execute **C12** in priority order from V3's unsupported-reason ranking (keep admission sound, preserve theorems without new premises, extend tests/differential/inventory).
 3. Run performance measurement and tuning last (**P1** checker timing A/B, **P2** solver corpus baseline, **P3** PGO refresh and profiling).
-4. Complete human review of `specification/upstream_semantics_review.md` and the cross-backend `fzn_bin_packing` findings (`Tests/Upstream/README.md`), and keep `semantic_conformance.json` hashes current whenever a contract/helper/reference changes.
+4. Complete human review of `specification/upstream_semantics_review.md`, the new entries in `documented_findings.json`, and the open `fzn_bin_packing`
+   Chuffed retry (`Tests/Upstream/README.md`), and keep `semantic_conformance.json` hashes current whenever a contract/helper/reference changes.

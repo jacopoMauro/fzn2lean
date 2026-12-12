@@ -939,6 +939,22 @@ theorem accepts_satisfiedB {p : CompiledProblem DomConstraint} {a : Assignment}
     dc.satisfiedB a = true :=
   List.all_eq_true.mp hacc dc hmem
 
+/-- A linear budget is implied by a compiled problem when every accepted
+assignment satisfies it.  The budget's propagator needs nothing more: its
+conflict and pruning reasons are entailed in exactly this sense.  A budget
+that is itself a constraint of the problem is the common case
+(`linImplied_of_mem`); a redundant budget derived from another constraint,
+such as `x ≤ r` for an operand of `r = max os`, is the other. -/
+def LinImplied (p : CompiledProblem DomConstraint) (coeffs : List Int) (is : List Nat)
+    (b : Int) : Prop :=
+  ∀ a : Assignment, accepts p a = true →
+    (DomConstraint.linLe coeffs is b).satisfiedB a = true
+
+theorem linImplied_of_mem {p : CompiledProblem DomConstraint} {coeffs : List Int}
+    {is : List Nat} {b : Int} (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints) :
+    LinImplied p coeffs is b :=
+  fun _ hacc => accepts_satisfiedB hacc hmem
+
 theorem eval_posLe_some {a : Assignment} {s : Nat} {k : Int} {x : Int}
     (hx : slotInt a s = some x) :
     ∃ z, (posLe s k).eval a = some z := by
@@ -1053,7 +1069,7 @@ extracted term list.  This is the arithmetic bridge used by the conflict
 proof (`linConflict_entailed`) and by N9. -/
 theorem dot_ge_totalMin (p : CompiledProblem DomConstraint)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (bds : Array (Int × Int))
     (hbds : linExtractBounds view.doms is.toArray = some bds)
@@ -1061,7 +1077,7 @@ theorem dot_ge_totalMin (p : CompiledProblem DomConstraint)
     linDotSum (linTerms coeffs.toArray is.toArray bds) a ≤ b := by
   have hbdsize : bds.size = is.toArray.size := (linExtractBounds_spec hbds).1
   have hdc : (DomConstraint.linLe coeffs is b).satisfiedB a = true :=
-    accepts_satisfiedB hacc hmem
+    hmem a hacc
   have hdotle : dotLe (intVals coeffs) (is.map (fun i => a[i]!)) b = true := by
     simpa [DomConstraint.satisfiedB] using hdc
   obtain ⟨d, hd, hdle⟩ := (dotLe_eq _ _ _).mp hdotle
@@ -1078,7 +1094,7 @@ theorem dot_ge_totalMin (p : CompiledProblem DomConstraint)
 
 theorem linConflict_entailed (p : CompiledProblem DomConstraint)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (bds : Array (Int × Int))
     (hbds : linExtractBounds view.doms is.toArray = some bds)
@@ -1087,7 +1103,7 @@ theorem linConflict_entailed (p : CompiledProblem DomConstraint)
   intro a ha hacc
   have hbdsize : bds.size = is.toArray.size := (linExtractBounds_spec hbds).1
   have hdc : (DomConstraint.linLe coeffs is b).satisfiedB a = true :=
-    accepts_satisfiedB hacc hmem
+    hmem a hacc
   have hdotle : dotLe (intVals coeffs) (is.map (fun i => a[i]!)) b = true := by
     simpa [DomConstraint.satisfiedB] using hdc
   obtain ⟨d, hd, hdle⟩ := (dotLe_eq _ _ _).mp hdotle
@@ -1132,7 +1148,7 @@ namespace LeanFzn.Engine
 
 theorem linPrunes_sound (p : CompiledProblem DomConstraint)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (bds : Array (Int × Int))
     (hbds : linExtractBounds view.doms is.toArray = some bds) :
@@ -1143,7 +1159,7 @@ theorem linPrunes_sound (p : CompiledProblem DomConstraint)
   let terms := linTerms coeffs.toArray is.toArray bds
   have hbdsize : bds.size = is.toArray.size := (linExtractBounds_spec hbds).1
   have hdc : (DomConstraint.linLe coeffs is b).satisfiedB a = true :=
-    accepts_satisfiedB hacc hmem
+    hmem a hacc
   have hdotle : dotLe (intVals coeffs) (is.map (fun i => a[i]!)) b = true := by
     simpa [DomConstraint.satisfiedB] using hdc
   obtain ⟨d, hd, hdle⟩ := (dotLe_eq _ _ _).mp hdotle
@@ -1356,7 +1372,7 @@ theorem linPrune_other_lits_evalLit_false (_p : CompiledProblem DomConstraint)
 
 def linPrunesWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (bds : Array (Int × Int))
     (hbds : linExtractBounds view.doms is.toArray = some bds) :
@@ -1367,7 +1383,7 @@ def linPrunesWith (p : CompiledProblem DomConstraint) (T : LitTable)
 
 theorem linPrunesWith_mem (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (bds : Array (Int × Int))
     (hbds : linExtractBounds view.doms is.toArray = some bds)
@@ -1390,7 +1406,7 @@ theorem linPrunesWith_mem (p : CompiledProblem DomConstraint) (T : LitTable)
 
 def linLeOutWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (bds : Array (Int × Int))
     (hbds : linExtractBounds view.doms is.toArray = some bds) : PropOut p T :=
@@ -1444,7 +1460,7 @@ def linLeProp (p : CompiledProblem DomConstraint) (T : LitTable)
             | none => .fix
             | some _ =>
                 linLeOutWith p T coeffs is b view
-                  (linLeHmemOfFind p coeffs is b hfind) hsize bds hbds
+                  (linImplied_of_mem (linLeHmemOfFind p coeffs is b hfind)) hsize bds hbds
       else
         -- §A: a compiled `linLe` always has equal coefficient/variable
         -- lengths, so this defensive branch is unreachable in practice.
@@ -1457,7 +1473,7 @@ def linLeProp (p : CompiledProblem DomConstraint) (T : LitTable)
 supplies the proof that the corresponding `linLe` is present. -/
 def linLePropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints) : PropV2 p T :=
+    (hmem : LinImplied p coeffs is b) : PropV2 p T :=
   let cs := coeffs.toArray
   let slots := is.toArray
   { vars := slots
@@ -1475,7 +1491,7 @@ def linLePropWith (p : CompiledProblem DomConstraint) (T : LitTable)
 
 theorem linLeProp_run_conflict (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (_hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (_hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (hWF : ViewWF view is.toArray)
     {ec : EClause p T}
@@ -1510,7 +1526,7 @@ theorem linLeProp_run_conflict (p : CompiledProblem DomConstraint) (T : LitTable
               linConflictLits (linTerms coeffs.toArray is.toArray bds)
             exact LitTable.decodeClause_map_pLit T _
           · exact linConflict_entailed p coeffs is b view
-              (linLeHmemOfFind p coeffs is b hfind) hsize bds hbds hconf
+              (linImplied_of_mem (linLeHmemOfFind p coeffs is b hfind)) hsize bds hbds hconf
           · exact linConflict_lits_evalLit_false p coeffs is b view hsize bds hbds hWF
         · split at h <;> cases h
   · rw [dif_neg hsize'] at h
@@ -1518,7 +1534,7 @@ theorem linLeProp_run_conflict (p : CompiledProblem DomConstraint) (T : LitTable
 
 theorem linLeProp_run_prune (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (_hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (_hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (hWF : ViewWF view is.toArray)
     {ps : Array (PLit × EClause p T)}
@@ -1557,7 +1573,7 @@ theorem linLeProp_run_prune (p : CompiledProblem DomConstraint) (T : LitTable)
             intro q hq
             obtain ⟨l, reason, hprune, hlit, hdec, hent⟩ :=
               linPrunesWith_mem p T coeffs is b view
-                (linLeHmemOfFind p coeffs is b hfind) hsize bds hbds hq
+                (linImplied_of_mem (linLeHmemOfFind p coeffs is b hfind)) hsize bds hbds hq
             have hb' : linTotalMin (linTerms coeffs.toArray is.toArray bds) ≤ b := by
               omega
             refine ⟨l, reason, hprune, hlit, hdec, hent, ?_, ?_⟩
@@ -1571,7 +1587,7 @@ theorem linLeProp_run_prune (p : CompiledProblem DomConstraint) (T : LitTable)
 /-- Public conflict contract for the exact `PropOut` returned by `run`. -/
 theorem linLeProp_conflict_entailed (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (hWF : ViewWF view is.toArray)
     {ec : EClause p T}
@@ -1585,7 +1601,7 @@ theorem linLeProp_conflict_entailed (p : CompiledProblem DomConstraint) (T : Lit
 current view. -/
 theorem linLeProp_conflict_lits_false (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (hWF : ViewWF view is.toArray)
     {ec : EClause p T}
@@ -1602,7 +1618,7 @@ theorem linLeProp_conflict_lits_false (p : CompiledProblem DomConstraint) (T : L
 /-- Public prune-reason contract for the exact `PropOut` returned by `run`. -/
 theorem linLeProp_prune_reason_entailed (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (hWF : ViewWF view is.toArray)
     {ps : Array (PLit × EClause p T)}
@@ -1618,7 +1634,7 @@ theorem linLeProp_prune_reason_entailed (p : CompiledProblem DomConstraint) (T :
 literal of its decoded reason is false on the current view. -/
 theorem linLeProp_prune_lit_none (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (hWF : ViewWF view is.toArray)
     {ps : Array (PLit × EClause p T)}
@@ -1652,7 +1668,7 @@ theorem linLeProp_run_fix_of_size_ne (p : CompiledProblem DomConstraint) (T : Li
 
 theorem linLePropWith_run_conflict (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (hWF : ViewWF view is.toArray)
     {ec : EClause p T}
@@ -1691,7 +1707,7 @@ theorem linLePropWith_run_conflict (p : CompiledProblem DomConstraint) (T : LitT
 
 theorem linLePropWith_run_prune (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (hWF : ViewWF view is.toArray)
     {ps : Array (PLit × EClause p T)}
@@ -1741,7 +1757,7 @@ theorem linLePropWith_run_prune (p : CompiledProblem DomConstraint) (T : LitTabl
 membership-explicit `linLePropWith`. -/
 theorem linLePropWith_conflict_entailed (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (hWF : ViewWF view is.toArray)
     {ec : EClause p T}
@@ -1755,7 +1771,7 @@ theorem linLePropWith_conflict_entailed (p : CompiledProblem DomConstraint) (T :
 on the current view. -/
 theorem linLePropWith_conflict_lits_false (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (hWF : ViewWF view is.toArray)
     {ec : EClause p T}
@@ -1773,7 +1789,7 @@ theorem linLePropWith_conflict_lits_false (p : CompiledProblem DomConstraint) (T
 `linLePropWith`. -/
 theorem linLePropWith_prune_reason_entailed (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (hWF : ViewWF view is.toArray)
     {ps : Array (PLit × EClause p T)}
@@ -1789,7 +1805,7 @@ theorem linLePropWith_prune_reason_entailed (p : CompiledProblem DomConstraint) 
 and every other literal of its decoded reason is false on the view. -/
 theorem linLePropWith_prune_lit_none (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (hmem : LinImplied p coeffs is b)
     (hsize : coeffs.toArray.size = is.toArray.size)
     (hWF : ViewWF view is.toArray)
     {ps : Array (PLit × EClause p T)}
@@ -1811,7 +1827,7 @@ theorem linLePropWith_prune_lit_none (p : CompiledProblem DomConstraint) (T : Li
 no-op, never an empty-clause conflict. -/
 theorem linLePropWith_run_fix_of_size_ne (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
-    (_hmem : DomConstraint.linLe coeffs is b ∈ p.constraints)
+    (_hmem : LinImplied p coeffs is b)
     (hsize : coeffs.length ≠ is.length) :
     (linLePropWith p T coeffs is b _hmem).run view = .fix := by
   unfold linLePropWith

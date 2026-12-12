@@ -600,6 +600,330 @@ agreement theorems. Upstream tests:
 `Tests/Upstream/assumptions/element_nonshifted.mzn` and
 `element_nonshifted_shift.mzn`, replayed by `run.sh`.
 
+## G7. Linear builtins with paired arrays of different lengths are not well-formed
+
+**Unresolved question.** The handbook gives `int_lin_le(as, xs, y)` as
+"Constrains Σ as[i]*xs[i] ≤ y" (`minizinc-2.10.1/lib-flatzinc-int.html`), and
+likewise for `int_lin_eq`, `int_lin_ne`, their `_reif` forms and
+`bool_lin_eq`/`bool_lin_le` (`lib-flatzinc-bool.html`). The sum pairs `as[i]`
+with `xs[i]`, so it is only defined when the two arrays share an index set,
+but the signature `array [int] of int: as, array [int] of var int: xs` does
+not say so, and the handbook does not say what a call with arrays of
+different lengths means.
+
+**Decision.** A call to one of these eight builtins whose first two arrays
+differ in length is **not a well-formed FlatZinc model**. It is neither a
+false constraint nor a true one. The CLI rejects it with
+`model is not well-formed` (exit 2), and the checker reports a malformed model
+instead of judging a candidate solution. The interpreters keep their
+fail-closed reading (the sum is undefined, so the predicate is false), but
+that branch is unreachable for a well-formed model.
+
+**Chosen-policy example and rationale.** MiniZinc 2.10.1 gives no answer for
+these calls. `int_lin_le([3, -2], [], -1)` crashes the compiler with a
+segmentation fault, and `int_lin_le([0], [-2, -3], -1)` stops with
+"integer division by zero" (reproductions in
+[bug_minizinc.md](bug_minizinc.md), items 1 and 2). Both failures happen
+during flattening, so MiniZinc never emits such a call as FlatZinc. Rejecting
+the model is the only reading that neither invents a value the reference does
+not supply nor turns a malformed input into a claim about satisfiability. It
+also matches how the global constraints already treat arrays that their
+formula pairs by position (GC2 below).
+
+**Alternative and its effect.** Before this decision the sum was `none`, so
+the predicate was false: `leanfzn solve` answered `=====UNSATISFIABLE=====`
+for `int_lin_le([3, -2], [], -1)`, and a different code path answered
+`unsupported predicate 'int_lin_le'` for `int_lin_le([0], [x1, x2], -1)`.
+Reading the call as false makes UNSAT a statement about an input that is not
+a valid model. Truncating to the shorter array would make
+`int_lin_le([3, -2], [], -1)` mean `0 ≤ -1` (false), while
+`int_lin_le([0], [x1, x2], -1)` would mean `0 ≤ -1`, ignoring `x2`. Either
+truncation invents a meaning that MiniZinc does not have.
+
+**Implementation.** `linearPairNames`, `argArrayLens` and `linearDecodes`
+in `LeanFzn/Semantics/Globals.lean`. `fullDecodes` conjoins `linearDecodes`
+with the global families' gates, so the condition is part of the
+`constraintsDecode` field of `WellFormed`, and `wellFormedB_iff` /
+`wellFormedFastB` decide it. The gate reads array lengths only, so it is
+invariant under `ArgsAgree` (`linearDecodes_agree`). The compiler passes that
+emit linear rows (the ground-fold false row, the literal-reification rewrite,
+set expansion and set-shape cardinality rows) carry the `GateNeutral`
+invariant, which says the emitted row's two leading array literals have
+equal lengths; `fullDecodes_of_gateNeutral` turns it into the gate.
+
+## GC-series: how the prose specifications of global constraints are formalised
+
+The handbook specifies each global constraint with a sentence or two and
+ships a decomposition in `share/minizinc/std/`. Neither defines every input
+the FlatZinc syntax admits, and the two sometimes disagree. The rules below
+fix how LeanFzn turns that material into a definite predicate. They apply to
+every family in `LeanFzn/Semantics/Globals/*` and to the standard builtins in
+`LeanFzn/Semantics/StdLib.lean`.
+
+### GC1. The documented sentence is the reference; decompositions are evidence
+
+**Decision.** The predicate formalises the handbook sentence. The std
+decomposition is used to settle details the sentence leaves open (argument
+order, index base, the meaning of an empty bound), and it is cross-checked
+by the differential harness. When the decomposition contradicts the
+sentence, the sentence wins and the contradiction is recorded as an
+upstream defect. A solver's native builtin (Gecode's or Chuffed's FlatZinc
+implementation) is never a reference, even when MiniZinc uses it in place of
+the std decomposition.
+
+**Effect, with the recorded cases.**
+
+* `fzn_seq_precede_chain_int([-2])`: the sentence ("i precedes i+1 for all
+  positive i") is vacuously true, and LeanFzn says true. The std
+  decomposition declares an auxiliary over `l..u` but assigns it
+  `max(·, 0)`, so it is unsatisfiable for all-negative arrays
+  ([bug_minizinc.md](bug_minizinc.md), item 4).
+* `fzn_value_precede_chain_int([-2, 2], [])`: vacuously true by the
+  sentence, and LeanFzn says true. The decomposition evaluates
+  `lb_array([])` and stops with an evaluation error (item 5).
+* `set_lt({0}, {2})`: true by "lexicographic order of the sorted lists of
+  elements" (G5), and LeanFzn and Chuffed say true. Gecode's native
+  `set_lt` says false, and it reverses the documented order on every pair
+  tried (item 3).
+
+* `set_le_reif({}, {1}, false)`: false by G5 (`{}` is the least set, so
+  `b` must be true), and LeanFzn says false. The std `nosets.mzn` body
+  returns `true` for an empty first set and drops `b` (item 8).
+* `fzn_bin_packing(5, [1], [-1])`: the handbook states the sentence under
+  "Assumptions: forall i, w[i] >= 0; c >= 0", and `binPackingProp` keeps
+  those assumptions as conjuncts, so a call that breaks one is false
+  (GC3). The std `bin_packing` wrapper asserts them, but the FlatZinc-level
+  `fzn_bin_packing` does not, and its decomposition answers sat. Gecode's
+  native propagator rejects such calls instead. This is a call outside the
+  documented contract rather than an upstream defect, and it is recorded
+  as a finding.
+
+Taking a decomposition or a native builtin as the reference instead would
+copy each of these defects into the specification.
+
+**How the differential harness applies GC1.** The reference answer is the
+pinned MiniZinc compiled with `-G std` and `nosets.mzn`, so the std
+decompositions decide and Gecode only executes primitive builtins
+(`Tests/Upstream/README.md`). Where a std decomposition contradicts the
+documented sentence, the case is recorded in
+`Tests/Upstream/Predicates/documented_findings.json` with LeanFzn's reading
+as the intended one. An upstream "undefined result becomes false" warning
+does not exempt a case from comparison. A solution found is `sat`, and an
+UNSAT verdict that agrees with a false Lean answer is an agreement (GC3).
+Only the vacuous-case conflicts of GC4 are kept apart, as `empty_edge`.
+
+### GC2. Shape conditions that the formula needs belong to well-formedness
+
+**Decision.** When the formula pairs arrays by position, or reads one array
+at the indices of another, the length relation it needs is a static
+condition of the call. It is checked by the family's decodability gate,
+which is part of `WellFormed`, and a call that violates it is a malformed
+model (CLI exit 2). Examples: `bin.length ≤ weight.length` for
+`fzn_bin_packing_capa`/`_load`, `weight.length ≤ xs.length` and
+`profit.length ≤ xs.length` for `fzn_knapsack`, the `fzn_mdd` node range,
+and, since G7, the paired arrays of the linear builtins. A gate reads only
+what the shape store determines (array lengths and the values of parameter
+arguments, never a variable's value), so its verdict does not depend on a
+solution.
+
+**Effect.** Such calls never reach a satisfiability answer. MiniZinc's own
+behaviour on them varies by backend, from an assertion ("must have identical
+index sets") through a type error to a silent answer
+([bug_minizinc.md](bug_minizinc.md), items 6 and 7), so no single upstream
+answer exists to match. Reading them as false would report UNSAT for
+inputs that are not models.
+
+**Gates (C1).** An independent audit covered all 84 supported globals in
+`LeanFzn/Semantics/Globals` whose interpretation pairs arrays by position,
+reads one array at another's indices, or assumes a length/index-set
+relation. The following length relations are now part of the family
+decodability predicates:
+
+- *Scheduling/table* (`PackSched`): `fzn_disjunctive`/`_strict` require
+  `#start = #duration`; `fzn_cumulative` requires
+  `#start = #duration = #resource`; `fzn_table_int` requires `0 < #xs`
+  and `#tuples` a multiple of `#xs` (a flat row-major table). The
+  `fzn_bin_packing_*` and `fzn_knapsack` gates predate C1.
+- *Counting* (`Counting`): `fzn_distribute` requires
+  `#count ≤ #cover`; `fzn_global_cardinality`/`_closed` require
+  `#cover ≤ #counts`; `fzn_global_cardinality_low_up`/`_closed` require
+  `#cover = #lower_bound = #upper_bound`.
+- *Channeling* (`Channeling`): `fzn_inverse` requires `#x = #y`;
+  `fzn_write` requires `#I ≤ #O`; `fzn_writes` requires `#I ≤ #O` and
+  `#P ≤ #V`. The error index of `fzn_write` and the selected
+  positions/values of `fzn_writes` stay value-dependent (GC3).
+- *Set/math* (`SetMath`): `fzn_sum_set` requires `#values ≤ #weights`;
+  `fzn_sum_pred` requires every element of every `sets` entry to lie in
+  `1..#coefficients`; the `fzn_sliding_*` names require `0 < #xs` and a
+  nonnegative window. The `sets` contents and the window are parameter
+  values read by the gate, so `setMathGateParB` requires those signature
+  positions to be `par`.
+- *Lex/sort* (`LexSort`, `LexChain`): `fzn_arg_sort_int` requires
+  `#xs ≤ 1 ∨ #xs ≤ #perm` (a singleton has an empty loop); the eight
+  nested-matrix `LexChain` names (`fzn_lex_chain_less_int`,
+  `fzn_lex_chain_lesseq_int`, `fzn_lex2`, `fzn_strict_lex2`,
+  `fzn_lex_chain_greater_int`, `fzn_lex_chain_greatereq_int`, and the two
+  `_orbitope` names) require the nested column matrix to be rectangular.
+  The two 1-D `fzn_lex_greater_int`/`fzn_lex_greatereq_int` keep prefix
+  semantics (GC3). Orbitope `kind` values are not gated: upstream's
+  `else true` accepts values outside `1..2`.
+- *Graph* (`Graph`): the sixteen edge-family names require
+  `#from = #to = #es`; the `_int` overloads also require `#nodes = N`;
+  the enum overloads require every endpoint in `1..#nodes`; the
+  Steiner/WST names additionally require `#w = #es`. The exact
+  individual equalities replace the former sum-only check, which
+  accepted ragged arrays when the lengths happened to add up.
+- *Geometric* (`Sched2`): `fzn_geost`, `fzn_geost_bb` and
+  `fzn_geost_smallest_bb` require the static part of the upstream
+  admissibility (nonnegative `k`, `#kind * k ≤ #xs`, rectangle rows,
+  and the `_bb` bound lengths); the variable `kind` range stays in the
+  interpreter. `fzn_diffn_k`/`_nonstrict_k` require equally many boxes,
+  rectangular matrices and matching row widths.
+
+A gate that inspects a parameter value is paired with a `*GateParB`
+conjunct requiring the corresponding signature positions to be `par`:
+`ArgsAgree` gives equality only at `par` positions, so a gate reading a
+value at a `var` position could otherwise decide differently for the same
+model after evaluation. `fullDecodes` conjoins the family gates with
+these position checks.
+
+**Deliberate divergence.** `fzn_disjunctive`/`_strict` equality is a C1
+policy choice. The std decomposition loops over `index_set(duration)` and
+can be vacuously true on a short `start` (one task, or all-zero
+durations); the documented sentence ("no two tasks overlap") takes both
+arrays as the task list, so unequal lengths are malformed. The
+differential harness records this class as `lean_malformed`, and
+`bug_minizinc.md` item 17 records the upstream behaviour.
+
+The former `fzn_global_cardinality_low_up`/`_closed` class-only findings
+are removed from `documented_findings.json`: their length relations are
+exactly the GC2 equality above, so every instance is malformed and no
+value-level remainder exists. `fzn_cumulative`'s witnessed `unequal array
+lengths` class stays in the table with a `gc2` note as the value-level
+record of the interpreter against the decomposition, while its instances
+are likewise reported under `lean_malformed`.
+
+**`fzn_link_set_to_booleans` is a GC1 conjunct, not a gate.** The
+handbook shape condition, "the index set of `bs` must be a superset of
+the possible values of `s`", depends on the variable set `s`. The shape
+store records only a dummy value for a variable set, so no static gate
+can decide it. `linkSetBoolsProp` conjoins the condition under GC1: a
+call whose set value lies outside `1..#bs` is false, not malformed. This
+is the documented sentence winning over the std decomposition, which
+accepts `s = {0}, bs = [false, false]`; Gecode and the handbook reject
+that value.  The divergence is recorded as the
+`fzn_link_set_to_booleans` `set outside 1..#bs` finding (witness
+`{0}, [false, false]`).
+
+**Families with no new gate.** The audit's remaining rows are
+deliberately left to the interpreter. Each row records the rule that
+decides the mismatch instead of a gate:
+
+| names | rule | why no static gate |
+| --- | --- | --- |
+| `fzn_diffn`, `fzn_diffn_nonstrict`, `fzn_geost_nonoverlap_k`, `fzn_diffn_nonoverlap_k` | GC3/GC4 | the pair loop is masked by a true disjunct and by guards on the size arrays, so a short parallel array can be legitimately true; equality would over-reject upstream-accepted calls |
+| `fzn_if_then_else_int`, `_bool`, `_set`, `_var_int`, `_var_bool`, `_var_set`, `fzn_if_then_else_partiality` | GC3 | the selected index is a variable, only the selected `x`/`y` element is read, and the partiality matrix is conditionally masked |
+| `fzn_inverse_in_range` | GC3 | the range guard reads the variable values of both arrays |
+| `fzn_int_set_channel` | GC3 | the set and the positions are variable-valued |
+| `fzn_range`, `fzn_roots` | GC3 | the set argument is a variable set; its value is unknown before solving |
+| `fzn_circuit`, `fzn_subcircuit` | GC3 | one self-indexing array; the index values are variable |
+| `fzn_lex_less_int`, `fzn_lex_lesseq_int`, `fzn_lex_greater_int`, `fzn_lex_greatereq_int`, `fzn_sort` | GC3 | prefix semantics: a longer `ys` is allowed and only the prefix is read |
+| `fzn_symmetric_all_different` | GC3 | one array; the self-indexing values are variable |
+| `fzn_cumulatives`, `fzn_cumulatives_decomp`, `fzn_writes_seq`, `fzn_regular*`, MDD* | already gated | their decoders already reject malformed tables and length relations |
+
+A disagreement on one of these rows is therefore a value question decided
+by the documented sentence, not by a shape gate; `documented_findings.json`
+classifies any remaining conflict, and no row is allowed to turn a shape
+mismatch into a silent SAT.
+
+### GC3. Value-dependent undefinedness is false (fail closed)
+
+**Decision.** A condition that depends on argument values (an index outside
+the array, a negative duration, a read of a bound array past its end at a
+position the values select) makes the predicate **false**. This matches
+MiniZinc's "undefined result becomes false in Boolean context" and the G2/G4
+treatment of a zero divisor and `0 ^ negative`.
+
+**Effect.** A value-dependent condition cannot be a static gate (GC2),
+because a variable's value is not known before solving. Making it false
+keeps every satisfying assignment one at which the formula is defined.
+Making it true or leaving it unconstrained would accept assignments at
+which the reference has no value.
+
+### GC4. Vacuous instances follow the sentence
+
+**Decision.** An instance that makes the documented condition vacuous (an
+empty array under a "for every element" condition, a chain with fewer than
+two values) is **true**, even when a decomposition cannot evaluate it.
+Emptiness is only false when the sentence itself needs a value that does
+not exist (for example a minimum of an empty array), which is GC3.
+
+**Effect.** This is what separates `fzn_value_precede_chain_int([-2, 2], [])`
+(true here, an evaluation error upstream) from
+`array_int_minimum(m, [])` (false here, undefined upstream). A uniform
+"empty is false" rule would reject the first, contradicting its sentence. A
+uniform "empty is true" rule would invent a minimum for the second. The
+differential harness reports the remaining conflicts of this kind as
+`empty_edge`: `fzn_strictly_increasing_int([])` and `fzn_dag` on a graph
+with no edges are true here, while their std decompositions read an
+element or the minimum of an empty array and become false.
+
+### C6. Restricted-row audit: two lifts and eleven retained premises
+
+Task C6 audited the thirteen restricted rows in
+`specification/minizinc-2.10.1/semantic_conformance.json` (review date
+6 December 2026). Two rows became `reviewed` because their only shape premise
+had already moved into a proved decoder gate and their remaining value premise
+is a proved admission gate:
+
+- `fzn_cumulative`: `PackSched.packSchedDecodes` (inside `fullDecodes`, hence
+  `WellFormed.constraintsDecode`) requires equal start/duration/resource
+  lengths; `ConstraintAdmitted` requires parameter/literal, nonnegative
+  duration and resource values. `PackSched.packSchedDecodes_agree` and
+  `fullDecodes_agree` keep the gate stable under `ArgsAgree`,
+  `wellFormedB_iff` connects the executable checker to `WellFormed`, and
+  `checkModelSolution_admitted`/`compileModelFull_admitted` make the admission
+  gate precede public answers.
+- `fzn_global_cardinality_low_up_closed`: `Counting.countingDecodes` (inside
+  `fullDecodes`) requires equal cover/lower/upper lengths, and
+  `ConstraintAdmitted` keeps the wrapper's empty-input condition that every
+  lower bound is `<= 0` and every upper bound is `>= 0`.
+  `Counting.countingDecodes_agree`, `fullDecodes_agree`,
+  `WellFormed.constraintsDecode`/`wellFormedB_iff`,
+  `checkModelSolution_admitted` and `compileModelFull_admitted` supply the same
+  preservation chain.
+
+The other eleven rows stay `restricted`. The table names the exact premise,
+the enforcement point, and the refusal regression in
+`Tests/Cli/test_restricted_rows.py`; that test runs the outside call on the
+plain, `--phase-stats` and `--threads=2` solve paths and on the `check` path,
+requires exit 2 (malformed) or 3 (unsupported) and requires that no
+`==========` or `=====UNSATISFIABLE=====` marker is printed.
+
+| Row | Status | Exact premise | Enforcement / gate | Refusal evidence |
+| --- | --- | --- | --- | --- |
+| `fzn_bin_packing` | restricted | Normalized `1..n` declarations; equal bin/weight lengths; nonnegative parameter/literal capacity and weights. The declared `lb_array(bin)..ub_array(bin)` hull is not observable in a decoded `Value`, so unoccupied declared bins are not checked. | `ConstraintAdmitted` checks the nonnegative values and equal lengths; `packSchedDecodes` checks the bin/weight relation. The admitted fragment avoids the unobservable hull. | `fzn_bin_packing(1,[1],[-1])` exits 3. |
+| `fzn_cost_mdd` | restricted | Canonical layered fragment only (`N = L`, `level[n] = n`, every edge advances one level, level-`L` edges return to 0); no public source call is admitted. | `ConstraintAdmitted` returns false; the structural decoder remains internal. | A canonical ground call exits 3. |
+| `fzn_cost_regular` | restricted | Flat row-major `Q*S` transition and cost matrices, `Q >= 0`, `S >= 0`, set-valued `F`; the native multidimensional ABI is a project restriction. | `Regular.regularDecodes` is called by both `ConstraintAdmitted` and `fullDecodes`; admission runs first, so the public refusal is exit 3. | `fzn_cost_regular([1],1,1,[],1,{1},[],2)` exits 3. |
+| `fzn_cumulative` | **reviewed (C6)** | Equal start/duration/resource lengths; parameter/literal nonnegative duration and resource. Decision-variable duration/resource remains outside admission. | `PackSched.packSchedDecodes` (GC2, exit 2) plus `ConstraintAdmitted` (exit 3), preserved by the theorems listed above. | `fzn_cumulative([0],[],[],1)` exits 2; `fzn_cumulative([0],[-1],[1],1)` exits 3. |
+| `fzn_cumulatives` | restricted | `start.length <= duration/resource/machine.length`; constant machine entries in `1..bound.length`; `min_machine = 1` for the normalized source ABI. The raw reads are conditionally masked, but the gate requires every read to be valid. | `ConstraintAdmitted` checks the length inequalities, `BoundedMachineArray`, and `min_machine = 1`; `cumulativesShapeB` is the unconditional decoder shape gate. | A short machine array exits 3; `min_machine = 5` exits 3. |
+| `fzn_cumulatives_decomp` | restricted | Same length and machine-range premises, without a `min_machine` argument; conditions masked by the decomposition are still required to be valid. | `ConstraintAdmitted` checks the same length/machine conditions; `cumulativesShapeB` is unconditional. | A short machine array exits 3; a machine id outside `1..bound.length` exits 3. |
+| `fzn_geost` | restricted | No public source call is admitted; rectangle/shape index metadata is not established by a decoded flat `Value`. | `ConstraintAdmitted` returns false. | A canonical ground call exits 3. |
+| `fzn_geost_bb` | restricted | No public source call is admitted; rectangle/shape index and bound metadata is not established by a decoded flat `Value`. | `ConstraintAdmitted` returns false. | A canonical ground call exits 3. |
+| `fzn_geost_smallest_bb` | restricted | No public source call is admitted; rectangle/shape index, bound and attained-face metadata is not established by a decoded flat `Value`. | `ConstraintAdmitted` returns false. | A canonical ground call exits 3. |
+| `fzn_global_cardinality_low_up_closed` | **reviewed (C6)** | Equal cover/lower/upper lengths; for empty `xs` every lower bound `<= 0` and every upper bound `>= 0`. | `Counting.countingDecodes` (GC2, exit 2) plus `ConstraintAdmitted` (exit 3), preserved by the theorems listed above. | `fzn_global_cardinality_low_up_closed([1],[1],[1,1],[1,1])` exits 2; `fzn_global_cardinality_low_up_closed([],[1],[1],[1])` exits 3. |
+| `fzn_mdd_nondet` | restricted | Only the existential root-to-terminal walk relation is implemented; it is not proved equivalent to the native node/edge activation and per-label support system, so no public source call is admitted. | `ConstraintAdmitted` returns false. | A canonical ground call exits 3. |
+| `fzn_regular` | restricted | Flat row-major `Q*S` transition matrix, `Q >= 0`, `S >= 0`, set-valued `F`; the native multidimensional ABI is a project restriction. | `Regular.regularDecodes` is called by both `ConstraintAdmitted` and `fullDecodes`; admission runs first, so the public refusal is exit 3. | `fzn_regular([1],1,1,[],1,{1})` exits 3. |
+| `fzn_regular_nfa` | restricted | Flat row-major `Q*S` matrix of transition sets, `Q >= 0`, `S >= 0`, set-valued `F`; the native multidimensional ABI is a project restriction. | `Regular.regularDecodes` is called by both `ConstraintAdmitted` and `fullDecodes`; admission runs first, so the public refusal is exit 3. | `fzn_regular_nfa([1],1,1,[],1,{1})` exits 3. |
+
+The reviewed rows keep their fixed finding links (`SC-09`/`SC-16` and
+`SC-04`), and the remaining restricted rows keep their admission `policy`,
+`scope`, `review_basis`, `gate`, `theorems`, and `regressions` entries in the
+inventory. `bin_packing` is the one row whose declared-domain hull is simply
+not representable in the public decoded interface; the other retained
+premises are either refused outright (`excluded`) or checked by
+`ConstraintAdmitted`/the family decoder (`runtime_gate`).
+
 ## Solution assignment syntax and checker interface
 
 The solution language for the supported non-float fragment follows the pinned

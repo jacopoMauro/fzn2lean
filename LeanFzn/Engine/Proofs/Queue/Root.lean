@@ -1033,6 +1033,7 @@ theorem RootInv.newLevel {p : CompiledProblem DomConstraint} {T : LitTable}
 theorem RootInv.trimReasonsStats {p : CompiledProblem DomConstraint} {T : LitTable}
     {init : Array DomC} {st : EngineState p T} (h : RootInv p T init st) :
     RootInv p T init st.trimReasonsStats :=
-  h.congr rfl rfl (fun _ => rfl) rfl rfl rfl rfl rfl rfl
+  h.congr (by simp) (by simp) (fun _ => by simp) (by simp) (by simp)
+    (by simp) (by simp) (by simp) (by simp)
 
 end LeanFzn.Engine

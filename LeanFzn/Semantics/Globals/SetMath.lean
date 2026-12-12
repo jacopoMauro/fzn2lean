@@ -1818,6 +1818,87 @@ theorem slidingAmongBoolArgs_isSome_agree {params : List PredParamType}
                 valueBools_isSome_sameShape ha]
   · cases hx <;> cases hy <;> cases hz <;> cases hw <;> cases hu <;> rfl
 
+/-- Lengths of the array arguments, in order (non-array actual arguments
+    are skipped).  Array lengths are the only argument-shape information a
+    static gate may inspect, and they are invariant under `ArgsAgree`. -/
+private def arrayLens : List Value → List Nat
+  | [] => []
+  | .array xs :: rest => xs.length :: arrayLens rest
+  | _ :: rest => arrayLens rest
+
+/-- `arrayLens` is invariant under shape agreement (`ArgsAgree`). -/
+private theorem arrayLens_eq_of_sameShapeList :
+    ∀ {vs ws : List Value}, Value.SameShapeList vs ws →
+      arrayLens vs = arrayLens ws := by
+  intro vs ws h
+  induction h with
+  | nil => rfl
+  | cons hx hxs ih =>
+    cases hx with
+    | bool => exact ih
+    | int => exact ih
+    | setOfInt => exact ih
+    | array harr =>
+      simp only [arrayLens]
+      rw [ListSameShape.length_eq harr, ih]
+
+/-- Every value of every set entry lies in `1..n`.  This is the
+    parameter-only part of `fzn_sum_pred`'s shape condition. -/
+private def setEntriesInRangeB (ss : List IntSetValue) (n : Nat) : Bool :=
+  ss.all (fun s =>
+    match s with
+    | .enumeration xs =>
+        xs.all (fun x => decide (1 ≤ x ∧ x ≤ (n : Int)))
+    | .interval lo hi =>
+        decide (hi < lo ∨ (1 ≤ lo ∧ hi ≤ (n : Int))))
+
+/-- `fzn_sum_set`: `values.length ≤ weights.length` (the loop runs over
+    `index_set(values)` and reads `weights[j]`). -/
+private def sumSetGateB (args : List Value) : Bool :=
+  match arrayLens args with
+  | [vl, wl] => decide (vl ≤ wl)
+  | _ => false
+
+/-- `fzn_sum_pred`: every element of every `sets` entry is a valid
+    1-based coefficient index.  The `sets` value is read at signature
+    position 1, which `setMathGateParB` requires to be `par`; only the
+    coefficient length is read from position 2. -/
+private def sumPredGateB (args : List Value) : Bool :=
+  match (args[1]? : Option Value), arrayLens args with
+  | some (.array a), _ :: cl :: _ =>
+      match valueSets a with
+      | some ss => setEntriesInRangeB ss cl
+      | none => false
+  | _, _ => false
+
+/-- Sliding-window shape gate: `0 < #xs` and `0 ≤ w`.  A window wider
+    than `xs` is not a shape error: the upstream decomposition has no
+    window loop and is true (GC4). -/
+private def slidingGateB (args : List Value) : Bool :=
+  match (args[2]? : Option Value), arrayLens args with
+  | some (.int w), [xl] => decide (0 < xl ∧ 0 ≤ w)
+  | _, _ => false
+
+/-- The sliding names whose first three arguments (the two bounds and the
+    window size) are read by the GC2 gate. -/
+private def slidingGateNames : List String :=
+  ["fzn_sliding_sum", "fzn_sliding_among_int", "fzn_sliding_among_bool"]
+
+/-- The signature positions read by the value-dependent GC2 gates must be
+    `par`: `fzn_sum_pred` reads `sets` (position 1); the sliding names
+    read the window size (position 2, covered by requiring the first
+    three).  Neutral outside those names. -/
+def setMathGateParB (n : String) (params : List PredParamType) : Bool :=
+  match n with
+  | "fzn_sum_pred" =>
+      match params[1]? with
+      | some pt => pt.isPar
+      | none => false
+  | _ =>
+      if n ∈ slidingGateNames then
+        (params.take 3).all (fun pt => pt.isPar)
+      else true
+
 /-- Boolean decodability gate of the set/math family.  Neutral (`true`)
     outside the family. -/
 def setMathDecodes (n : String) (args : List Value) : Bool :=
@@ -1826,38 +1907,85 @@ def setMathDecodes (n : String) (args : List Value) : Bool :=
   | "fzn_set_member" => (setAndInt args).isSome
   | "fzn_partition_set" => (setArrAndSet args).isSome
   | "fzn_at_most1" => (AllDiffCounting.oneSetArr args).isSome
-  | "fzn_sum_set" => (sumSetArgs args).isSome
-  | "fzn_sum_pred" => (sumPredArgs args).isSome
+  | "fzn_sum_set" => (sumSetArgs args).isSome && sumSetGateB args
+  | "fzn_sum_pred" => (sumPredArgs args).isSome && sumPredGateB args
   | "fzn_range" => (intArrSetSet args).isSome
   | "fzn_roots" => (intArrSetSet args).isSome
   | "fzn_array_int_union" => (intArrAndSet args).isSome
   | "fzn_array_set_union" => (setArrAndOneSet args).isSome
   | "fzn_array_set_intersect" => (setArrAndOneSet args).isSome
-  | "fzn_sliding_sum" => (slidingSumArgs args).isSome
-  | "fzn_sliding_among_int" => (slidingAmongIntArgs args).isSome
-  | "fzn_sliding_among_bool" => (slidingAmongBoolArgs args).isSome
+  | "fzn_sliding_sum" => (slidingSumArgs args).isSome && slidingGateB args
+  | "fzn_sliding_among_int" =>
+      (slidingAmongIntArgs args).isSome && slidingGateB args
+  | "fzn_sliding_among_bool" =>
+      (slidingAmongBoolArgs args).isSome && slidingGateB args
   | _ => true
 
-/-- The decodability gate is invariant under `ArgsAgree`. -/
+/-- The decodability gate is invariant under `ArgsAgree` when the
+    signature positions the value-reading gates inspect are `par`. -/
 theorem setMathDecodes_agree {params : List PredParamType}
-    {vs ws : List Value} (h : ArgsAgree params vs ws) (n : String) :
+    {vs ws : List Value} (h : ArgsAgree params vs ws) (n : String)
+    (hgate : setMathGateParB n params = true) :
     setMathDecodes n vs = setMathDecodes n ws := by
+  have hlens : arrayLens vs = arrayLens ws :=
+    arrayLens_eq_of_sameShapeList (ArgsAgree.sameShape h)
   unfold setMathDecodes
   split
   · exact twoSets_isSome_agree h
   · exact setAndInt_isSome_agree h
   · exact setArrAndSet_isSome_agree h
   · exact oneSetArr_isSome_agree_local h
-  · exact sumSetArgs_isSome_agree h
-  · exact sumPredArgs_isSome_agree h
+  · simp only [sumSetArgs_isSome_agree h, hlens, sumSetGateB]
+  · -- `fzn_sum_pred` reads the `par` `sets` argument.
+    have h1 : vs[1]? = ws[1]? := by
+      cases hp : params[1]? with
+      | none => simp [setMathGateParB, hp] at hgate
+      | some pt =>
+          have hpt : pt.isPar = true := by
+            simpa [setMathGateParB, hp] using hgate
+          exact ArgsAgree.getElem?_eq_of_getElem?_par 1 h hp hpt
+    simp only [sumPredArgs_isSome_agree h, hlens, sumPredGateB, h1]
   · exact intArrSetSet_isSome_agree h
   · exact intArrSetSet_isSome_agree h
   · exact intArrAndSet_isSome_agree h
   · exact setArrAndOneSet_isSome_agree h
   · exact setArrAndOneSet_isSome_agree h
-  · exact slidingSumArgs_isSome_agree h
-  · exact slidingAmongIntArgs_isSome_agree h
-  · exact slidingAmongBoolArgs_isSome_agree h
+  · -- The sliding gate reads the `par` bounds/window and the `xs` length.
+    have hpar : (params.take 3).all (fun pt => pt.isPar) = true := by
+      simpa [setMathGateParB, slidingGateNames] using hgate
+    have htake : vs.take 3 = ws.take 3 :=
+      ArgsAgree.take_eq_of_take_par h (List.all_eq_true.mp hpar)
+    have h2 : vs[2]? = ws[2]? := by
+      have := congrArg (fun l => l[2]?) htake
+      simpa [List.getElem?_take] using this
+    simp only [slidingSumArgs_isSome_agree h, hlens, slidingGateB, h2]
+  · have hpar : (params.take 3).all (fun pt => pt.isPar) = true := by
+      simpa [setMathGateParB, slidingGateNames] using hgate
+    have htake : vs.take 3 = ws.take 3 :=
+      ArgsAgree.take_eq_of_take_par h (List.all_eq_true.mp hpar)
+    have h2 : vs[2]? = ws[2]? := by
+      have := congrArg (fun l => l[2]?) htake
+      simpa [List.getElem?_take] using this
+    simp only [slidingAmongIntArgs_isSome_agree h, hlens, slidingGateB,
+      h2]
+  · have hpar : (params.take 3).all (fun pt => pt.isPar) = true := by
+      simpa [setMathGateParB, slidingGateNames] using hgate
+    have htake : vs.take 3 = ws.take 3 :=
+      ArgsAgree.take_eq_of_take_par h (List.all_eq_true.mp hpar)
+    have h2 : vs[2]? = ws[2]? := by
+      have := congrArg (fun l => l[2]?) htake
+      simpa [List.getElem?_take] using this
+    simp only [slidingAmongBoolArgs_isSome_agree h, hlens, slidingGateB,
+      h2]
   · rfl
+
+/-- `setMathGateParB` is neutral on names whose gates read no parameter
+    values. -/
+theorem setMathGateParB_of_not_special {n : String}
+    (hsp : n ≠ "fzn_sum_pred") (hsl : n ≠ "fzn_sliding_sum")
+    (hai : n ≠ "fzn_sliding_among_int")
+    (hab : n ≠ "fzn_sliding_among_bool") (params : List PredParamType) :
+    setMathGateParB n params = true := by
+  simp [setMathGateParB, slidingGateNames, hsp, hsl, hai, hab]
 
 end LeanFzn.Semantics.Globals.SetMath

@@ -5,6 +5,7 @@ tmp/
 # Python caches and machine-local agent/container settings
 __pycache__/
 *.py[cod]
+.pytest_cache/
 /.claude/
 /.codex/
 /.mcp.json

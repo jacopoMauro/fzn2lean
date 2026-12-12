@@ -5,9 +5,11 @@ S4, S5 and S6): `set_in`/`set_in_reif` over a declared set variable,
 `set_intersect` over declared/literal sets, and `array_var_set_element`
 over literal or declared-set arrays are rewritten into scalar
 auxiliaries, literal membership rows and per-value Boolean rows before
-the S3 set expansion runs.  The pre-pass must be the identity on a model
-without those shapes, and a false ground row must be certified UNSAT
-rather than dropped.
+the S3 set expansion runs.  The checked shape table additionally rewrites
+the remaining set relations over declared variables, and the scalar
+`array_set_element` builtin is renamed to the variable form.  The
+pre-pass must be the identity on a model without those shapes, and a
+false ground row must be certified UNSAT rather than dropped.
 Dependencies: Compiler.Normalize/SetShape, parser, CLI; no Legacy imports.
 DAG: certified set-shape pre-pass -> this regression executable.
 -/
@@ -16,6 +18,8 @@ import LeanFzn.Parser.Parser
 import LeanFzn.Cli.Main
 
 open LeanFzn LeanFzn.Semantics LeanFzn.Compiler
+
+set_option maxRecDepth 4000
 
 structure St where
   passed : Nat
@@ -172,6 +176,86 @@ def main : IO UInt32 := do
   st ← st.check "compileModelFull accepts a smaller-target element model"
     (compileOk smallT)
 
+  -- C3: the scalar `array_set_element` builtin is renamed to the variable
+  -- form before the set-shape pre-pass, so a literal array gets the same
+  -- Boolean element rows as `array_var_set_element`.
+  let elemBuiltin :=
+    "var 1..2: i :: output_var;\nvar set of 1..3: T :: output_var;\n\
+     constraint array_set_element(i, [{1}, {2}], T);\n\
+     solve satisfy;"
+  let shb := shape! elemBuiltin
+  st ← st.check "literal-array array_set_element is rewritten into Boolean element rows"
+    (!containsName shb.model "array_set_element" &&
+     !containsName shb.model "array_var_set_element" &&
+     (shb.model.constraints.filter (fun c => c.name.name == "array_var_bool_element")).length == 3)
+  st ← st.check "compileModelFull accepts a literal-array array_set_element model"
+    (compileOk elemBuiltin)
+
+  -- D: a literal target set pins the selected element's membership against
+  -- that literal; variable and literal indices take the same rewrite, and
+  -- the scalar builtin reaches it through the rename.
+  let elemLitT :=
+    "var 1..2: i :: output_var;\nvar set of 1..3: S1 :: output_var;\n\
+     var set of 1..3: S2 :: output_var;\n\
+     constraint array_var_set_element(i, [S1, S2], {1});\nsolve satisfy;"
+  let shlt := shape! elemLitT
+  let ltrows := shlt.model.constraints.filter
+    (fun c => c.name.name == "array_var_bool_element")
+  st ← st.check "literal-target array element is rewritten into Boolean element rows"
+    (!containsName shlt.model "array_var_set_element" && ltrows.length == 3)
+  st ← st.check "literal-target rows carry one bit per array position"
+    (ltrows.all (fun c => match c.args with
+      | [_, .array bits, _] => bits.length == 2
+      | _ => false))
+  st ← st.check "compileModelFull accepts a literal-target element model"
+    (compileOk elemLitT)
+
+  let elemLitIdx :=
+    "var set of 1..3: S1 :: output_var;\nvar set of 1..3: S2 :: output_var;\n\
+     constraint array_var_set_element(2, [S1, S2], {1});\nsolve satisfy;"
+  let shli := shape! elemLitIdx
+  st ← st.check "literal-index literal-target array element is rewritten"
+    (!containsName shli.model "array_var_set_element" &&
+     (shli.model.constraints.filter
+       (fun c => c.name.name == "array_var_bool_element")).length == 3)
+  st ← st.check "compileModelFull accepts a literal-index literal-target model"
+    (compileOk elemLitIdx)
+
+  let elemBuiltinLitT :=
+    "var 1..3: i :: output_var;\n\
+     constraint array_set_element(i, [{}, {}, {1}], {1});\nsolve satisfy;"
+  let shblt := shape! elemBuiltinLitT
+  st ← st.check "literal-target array_set_element is rewritten into Boolean element rows"
+    (!containsName shblt.model "array_set_element" &&
+     !containsName shblt.model "array_var_set_element" &&
+     (shblt.model.constraints.filter
+       (fun c => c.name.name == "array_var_bool_element")).length == 1)
+  st ← st.check "compileModelFull accepts a literal-target array_set_element model"
+    (compileOk elemBuiltinLitT)
+
+  -- R3b: constant-argument array extremes use the table pass, while the
+  -- all-variable two-element shape keeps its native encoding.
+  let maxConstT :=
+    "var -1..1: r :: output_var;\nvar 0..2: x :: output_var;\n\
+     constraint array_int_maximum(r, [0, x]);\nsolve satisfy;"
+  let shmax := shape! maxConstT
+  st ← st.check "constant-argument array_int_maximum is table-encoded"
+    (!containsName shmax.model "array_int_maximum")
+  st ← st.check "compileModelFull accepts constant-argument array_int_maximum"
+    (compileOk maxConstT)
+  let minConstT :=
+    "var 0..2: r :: output_var;\nvar 0..2: x :: output_var;\n\
+     constraint array_int_minimum(r, [x, 1]);\nsolve satisfy;"
+  let shmin := shape! minConstT
+  st ← st.check "constant-argument array_int_minimum is table-encoded"
+    (!containsName shmin.model "array_int_minimum")
+  st ← st.check "compileModelFull accepts constant-argument array_int_minimum"
+    (compileOk minConstT)
+  st ← st.check "all-variable two-element array_int_maximum keeps its native shape"
+    (containsName (shape! "var 0..2: r; var 0..2: x; var 0..2: y; \
+      constraint array_int_maximum(r, [x, y]); solve satisfy;").model
+      "array_int_maximum")
+
   let dir : System.FilePath := "/tmp/leanfzn_setshape_test"
   IO.FS.createDirAll dir
 
@@ -186,6 +270,50 @@ def main : IO UInt32 := do
     "i = 2;\nS1 = {2, 3};\nS2 = {};\nT = {1};\n----------\n"
   let (elemBad, _) ← runCli ["check", elemPosPath.toString, elemSol.toString]
   st ← st.check "checker rejects a mutated array element witness" (elemBad == 1)
+
+  -- C3 CLI: the renamed literal-array builtin solves and its witness is
+  -- accepted; selecting one literal element cannot satisfy both members.
+  let (asePosPath, asePosCode, asePosOut) ← runModel dir "array_set_element_pos" elemBuiltin
+  st ← st.check "CLI solves the literal-array array_set_element model" (asePosCode == 0)
+  let aseSol := dir / "array_set_element_pos.sol"
+  IO.FS.writeFile aseSol asePosOut
+  let (aseChk, _) ← runCli ["check", asePosPath.toString, aseSol.toString]
+  st ← st.check "checker accepts the emitted array_set_element witness" (aseChk == 0)
+  let (_, aseBadCode, aseBadText) ← runModel dir "array_set_element_unsat"
+    "var 1..2: i :: output_var;\nvar set of 1..3: T :: output_var;\n\
+     constraint array_set_element(i, [{1}, {2}], T);\n\
+     constraint set_in(1, T);\nconstraint set_in(2, T);\nsolve satisfy;"
+  st ← st.check "array_set_element cannot select both literal members"
+    (aseBadCode == 1 && (aseBadText.splitOn "=====UNSATISFIABLE=====").length == 2)
+
+  -- D CLI: a literal-target element solves and its witness is accepted;
+  -- an empty selected element cannot equal the literal target {1}.
+  let (ltPosPath, ltPosCode, ltPosOut) ← runModel dir "elem_lit_target_pos" elemLitT
+  st ← st.check "CLI solves the literal-target element model" (ltPosCode == 0)
+  let ltSol := dir / "elem_lit_target_pos.sol"
+  IO.FS.writeFile ltSol ltPosOut
+  let (ltChk, _) ← runCli ["check", ltPosPath.toString, ltSol.toString]
+  st ← st.check "checker accepts the literal-target element witness" (ltChk == 0)
+
+  -- R3b CLI: constant-argument array extremes solve and their witnesses check.
+  let (maxPath, maxCode, maxOut) ← runModel dir "array_max_const" maxConstT
+  st ← st.check "CLI solves constant-argument array_int_maximum" (maxCode == 0)
+  let maxSol := dir / "array_max_const.sol"
+  IO.FS.writeFile maxSol maxOut
+  let (maxChk, _) ← runCli ["check", maxPath.toString, maxSol.toString]
+  st ← st.check "checker accepts array_int_maximum witness" (maxChk == 0)
+  let (minPath, minCode, minOut) ← runModel dir "array_min_const" minConstT
+  st ← st.check "CLI solves constant-argument array_int_minimum" (minCode == 0)
+  let minSol := dir / "array_min_const.sol"
+  IO.FS.writeFile minSol minOut
+  let (minChk, _) ← runCli ["check", minPath.toString, minSol.toString]
+  st ← st.check "checker accepts array_int_minimum witness" (minChk == 0)
+
+  let (_, ltBadCode, ltBadText) ← runModel dir "elem_lit_target_empty"
+    "var 1..2: i :: output_var;\n\
+     constraint array_var_set_element(i, [{}, {}], {1});\nsolve satisfy;"
+  st ← st.check "empty element against literal target {1} is certified UNSAT"
+    (ltBadCode == 1 && (ltBadText.splitOn "=====UNSATISFIABLE=====").length == 2)
 
   -- S5 CLI: selecting a set with a value outside the target's declared
   -- universe is false, never dropped.
@@ -301,32 +429,55 @@ def main : IO UInt32 := do
      constraint set_in(1, A);\nconstraint set_in(1, B);\nsolve satisfy;"
   st ← st.check "literal intersection result is satisfiable" (interLitCode == 0)
 
-  -- Unhandled shapes stay unsupported (exit 3), never silently accepted.
+  -- The remaining set predicates over variable sets are rewritten through
+  -- the checked shape table; each negative row below shows the rewrite is
+  -- not a drop.
   let (_, diffCode, _) ← runModel dir "diff"
     "var set of 1..3: A :: output_var;\nvar set of 1..3: B :: output_var;\n\
      var set of 1..3: C :: output_var;\nconstraint set_diff(A, B, C);\n\
      solve satisfy;"
-  st ← st.check "unhandled set_diff stays unsupported" (diffCode == 3)
+  st ← st.check "set_diff over variable sets is supported" (diffCode == 0)
+  let (_, diffBadCode, diffBadText) ← runModel dir "diff_self"
+    "var set of 1..3: A :: output_var;\nvar set of 1..3: C :: output_var;\n\
+     constraint set_diff(A, A, C);\nconstraint set_in(1, C);\nsolve satisfy;"
+  st ← st.check "set_diff of a set with itself cannot contain a member"
+    (diffBadCode == 1 && (diffBadText.splitOn "=====UNSATISFIABLE=====").length == 2)
 
-  -- S7: the remaining set predicates have no cohort model.  They stay
-  -- honestly unsupported over variable sets and are never dropped.
+  -- S7: the shape-table extension rewrites the remaining set predicates over
+  -- declared set variables instead of rejecting them.
   let (_, eqCode, _) ← runModel dir "set_eq_var"
     "var set of 1..3: A :: output_var;\nvar set of 1..3: B :: output_var;\n\
      constraint set_eq(A, B);\nsolve satisfy;"
-  st ← st.check "set_eq over variable sets stays unsupported" (eqCode == 3)
+  st ← st.check "set_eq over variable sets is supported" (eqCode == 0)
+  let (_, eqBadCode, eqBadText) ← runModel dir "set_eq_empty"
+    "var set of 1..3: A :: output_var;\nconstraint set_eq(A, {});\n\
+     constraint set_in(1, A);\nsolve satisfy;"
+  st ← st.check "set_eq to the empty set excludes members"
+    (eqBadCode == 1 && (eqBadText.splitOn "=====UNSATISFIABLE=====").length == 2)
   let (_, subCode, _) ← runModel dir "set_subset_var"
     "var set of 1..3: A :: output_var;\nvar set of 1..3: B :: output_var;\n\
      constraint set_subset(A, B);\nsolve satisfy;"
-  st ← st.check "set_subset over variable sets stays unsupported" (subCode == 3)
+  st ← st.check "set_subset over variable sets is supported" (subCode == 0)
   let (_, leCode, _) ← runModel dir "set_le_var"
     "var set of 1..3: A :: output_var;\nvar set of 1..3: B :: output_var;\n\
      constraint set_le(A, B);\nsolve satisfy;"
-  st ← st.check "lexicographic set_le stays unsupported" (leCode == 3)
+  st ← st.check "lexicographic set_le is supported" (leCode == 0)
+  let (_, leBadCode, leBadText) ← runModel dir "set_le_reversed"
+    "var set of 1..3: A :: output_var;\nvar set of 1..3: B :: output_var;\n\
+     constraint set_le(A, B);\nconstraint set_eq(A, {2});\n\
+     constraint set_eq(B, {1});\nsolve satisfy;"
+  st ← st.check "lexicographic set_le rejects a reversed pair"
+    (leBadCode == 1 && (leBadText.splitOn "=====UNSATISFIABLE=====").length == 2)
   let (_, symCode, _) ← runModel dir "symdiff_var"
     "var set of 1..3: A :: output_var;\nvar set of 1..3: B :: output_var;\n\
      var set of 1..3: C :: output_var;\nconstraint set_symdiff(A, B, C);\n\
      solve satisfy;"
-  st ← st.check "unhandled set_symdiff stays unsupported" (symCode == 3)
+  st ← st.check "set_symdiff over variable sets is supported" (symCode == 0)
+  let (_, symBadCode, symBadText) ← runModel dir "symdiff_self"
+    "var set of 1..3: A :: output_var;\nvar set of 1..3: C :: output_var;\n\
+     constraint set_symdiff(A, A, C);\nconstraint set_in(1, C);\nsolve satisfy;"
+  st ← st.check "set_symdiff of a set with itself is empty"
+    (symBadCode == 1 && (symBadText.splitOn "=====UNSATISFIABLE=====").length == 2)
 
   -- S7 ground cases are decided by the certified literal fold: a true
   -- ground predicate is dropped and a false one is certified UNSAT.

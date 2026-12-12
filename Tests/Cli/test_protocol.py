@@ -153,8 +153,8 @@ class JsonlProtocol(unittest.TestCase):
 
     def test_unsupported_satisfaction_is_a_terminal_not_a_claim(self):
         result, events, folder, terminal = self.stream(
-            'var 1..2: x :: output_var;\n'
-            'constraint int_pow(x,2,x);\nsolve satisfy;\n')
+            'var 1..2: x :: output_var;\nvar set of 1..11: S;\n'
+            'constraint set_eq(S, 1..11);\nsolve satisfy;\n')
         self.assertEqual(terminal['kind'], 'unsupported')
         self.assertIsInstance(terminal.get('reason'), str)
         self.assertEqual(result.returncode, 3)
@@ -162,8 +162,8 @@ class JsonlProtocol(unittest.TestCase):
 
     def test_compile_rejection_is_a_typed_error(self):
         result, events, folder, terminal = self.stream(
-            'var 1..2: x :: output_var;\n'
-            'constraint int_pow(x,2,x);\nsolve minimize x;\n')
+            'var 1..2: x :: output_var;\nvar set of 1..11: S;\n'
+            'constraint set_eq(S, 1..11);\nsolve minimize x;\n')
         self.assertEqual(terminal['event'], 'error')
         self.assertEqual(terminal['kind'], 'compile')
         self.assertEqual(result.returncode, 3)

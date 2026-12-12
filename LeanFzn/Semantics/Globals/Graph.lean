@@ -1843,14 +1843,192 @@ theorem fzn_dwst_iff (args : List Value) :
 /-! ## Decodability gates
 
 `graphDecodes` is the Boolean decodability gate of the family: the `isSome`
-of the very decoder `graphInterp` uses, and `true` outside the family.
+of the very decoder `graphInterp` uses, together with the GC2 length and
+node-range relations the formulas need, and `true` outside the family.
+
+The documented graph wrappers assert that the parallel edge arrays have
+equal index sets and that the endpoint arrays lie in the node range
+(`subgraph`, `dreachable`, `dtree`, `dpath`, `bounded_path`, `steiner`,
+`wst`); `fzn_dag`, which has no `N`/`E` arguments, takes the node range
+from `ns`.  Those are static conditions of the call.  A call that violates
+them is malformed (exit 2), not a false formula: the decompositions read
+outside an array or silently ignore an unselected tail, so the same call
+can get different verdicts from different backends.
+
+The gate reads only array lengths and the values of `par` arguments: for
+the `_int` overloads the leading `N`/`E` scalars, for the `_enum` overloads
+the leading `from`/`to` arrays.  `graphGateParB` records the signature
+positions this needs to be `par`, mirroring `Regular.regularGateParB`, so
+`graphDecodes_agree` holds without a well-typedness hypothesis on `params`.
+
 `graphDecodes_agree` states that the gate cannot distinguish two argument
 lists which agree on the shape information that is statically known from a
 well-typed call (`ArgsAgree`): constructor tags and array lengths, plus the
-exact values of the `par` arguments.  Every decoder in this family inspects
-only constructor tags and routes array reads through `valueInts`/`valueBools`,
-so the shape part of `ArgsAgree` already suffices; no `par` hypothesis is
-needed. -/
+exact values of the `par` arguments. -/
+
+/-- Lengths of the array arguments, in order (non-array actual arguments
+    are skipped).  Array lengths are invariant under `ArgsAgree`. -/
+private def arrayLens : List Value → List Nat
+  | [] => []
+  | .array xs :: rest => xs.length :: arrayLens rest
+  | _ :: rest => arrayLens rest
+
+/-- `arrayLens` is invariant under shape agreement (`ArgsAgree`). -/
+private theorem arrayLens_eq_of_sameShapeList :
+    ∀ {vs ws : List Value}, Value.SameShapeList vs ws →
+      arrayLens vs = arrayLens ws := by
+  intro vs ws h
+  induction h with
+  | nil => rfl
+  | cons hx hxs ih =>
+    cases hx with
+    | bool => exact ih
+    | int => exact ih
+    | setOfInt => exact ih
+    | array harr =>
+      simp only [arrayLens]
+      rw [ListSameShape.length_eq harr, ih]
+
+/-- `N,E,from,to,ns,es`: `from`, `to` and `es` are `1..E`, `ns` is `1..N`
+    (the `intLen` gate). -/
+private def intLenGateB (args : List Value) : Bool :=
+  match args.take 2, arrayLens args with
+  | [.int n, .int e], [fl, tl, nsl, esl] =>
+      let k := (max n 0).toNat
+      let m := (max e 0).toNat
+      decide (fl = m ∧ tl = m ∧ nsl = k ∧ esl = m)
+  | _, _ => false
+
+/-- `N,E,from,to,ns,es` plus a weight array: `intLen` and `w` is `1..E`
+    (the weighted `bounded_path`/`steiner` wrappers). -/
+private def intLenWGateB (args : List Value) : Bool :=
+  match args.take 2, arrayLens args with
+  | [.int n, .int e], [fl, tl, wl, nsl, esl] =>
+      let k := (max n 0).toNat
+      let m := (max e 0).toNat
+      decide (fl = m ∧ tl = m ∧ wl = m ∧ nsl = k ∧ esl = m)
+  | _, _ => false
+
+/-- `N,E,from,to,...,ns,es`: `from`, `to` and `es` are `1..E`, `ns` is
+    `1..N` (`treeIntGate`/`pathIntGate`).  The relation is exact, not the
+    sum-only `#from + #to = 2E` of the interpreter's inner gate: a ragged
+    pair with the same total is malformed. -/
+private def treeIntGateArgsB (args : List Value) : Bool :=
+  match args.take 2, arrayLens args with
+  | [.int n, .int e], [fl, tl, nsl, esl] =>
+      let k := (max n 0).toNat
+      let m := (max e 0).toNat
+      decide (fl = m ∧ tl = m ∧ nsl = k ∧ esl = m)
+  | _, _ => false
+
+/-- `N,E,from,to,...,ns,es`: `treeIntGate` and `es` is `1..E`
+    (`reachableIntGate`).  Exact individual lengths, as above. -/
+private def reachableIntGateArgsB (args : List Value) : Bool :=
+  match args.take 2, arrayLens args with
+  | [.int n, .int e], [fl, tl, nsl, esl] =>
+      let k := (max n 0).toNat
+      let m := (max e 0).toNat
+      decide (fl = m ∧ tl = m ∧ nsl = k ∧ esl = m)
+  | _, _ => false
+
+/-- Do all integer entries of an endpoint array lie in `1..nsLen`? -/
+private def endpointsInB (nsLen : Nat) (xs : List Value) : Bool :=
+  match valueInts xs with
+  | some ys => ys.all (fun x => decide (1 ≤ x ∧ x ≤ (nsLen : Int)))
+  | none => false
+
+/-- `from,to,ns,es`: equal index sets and endpoints in `1..length(ns)`
+    (`enumLen`). -/
+private def enumLenGateArgsB (args : List Value) : Bool :=
+  match args.take 2, arrayLens args with
+  | [.array f, .array t], [fl, tl, nsl, esl] =>
+      decide (fl = tl ∧ fl = esl) &&
+        endpointsInB nsl f && endpointsInB nsl t
+  | _, _ => false
+
+/-- `from,to,ns,es` plus a weight array: `w` is `1..length(es)`
+    (`bounded_path_enum`). -/
+private def enumLenWGateArgsB (args : List Value) : Bool :=
+  match args.take 2, arrayLens args with
+  | [.array f, .array t], [fl, tl, wl, nsl, esl] =>
+      decide (fl = tl ∧ fl = wl ∧ fl = esl) &&
+        endpointsInB nsl f && endpointsInB nsl t
+  | _, _ => false
+
+/-- `from,to,...,ns,es`: `from`, `to` and `es` have equal lengths and
+    endpoints lie in `1..length(ns)` (`treeEnumGate`).  Exact individual
+    equalities, not the sum-only `#from + #to = 2E` of the interpreter's
+    inner gate. -/
+private def treeEnumGateArgsB (args : List Value) : Bool :=
+  match args.take 2, arrayLens args with
+  | [.array f, .array t], [fl, tl, nsl, esl] =>
+      decide (fl = tl ∧ fl = esl) &&
+        endpointsInB nsl f && endpointsInB nsl t
+  | _, _ => false
+
+/-- `N,E,from,to,w,es`: `stGate` plus `w` is `1..E` (`wst`/`dwst`). -/
+private def stGateArgsB (args : List Value) : Bool :=
+  match args.take 2, arrayLens args with
+  | [.int _n, .int e], [fl, tl, wl, esl] =>
+      let m := (max e 0).toNat
+      decide (fl = m ∧ tl = m ∧ wl = m ∧ esl = m)
+  | _, _ => false
+
+/-- The names whose graph gate inspects the first two argument values
+    (`N`/`E` in the `_int` overloads, `from`/`to` in the `_enum`
+    overloads). -/
+def graphGateNames : List String :=
+  ["fzn_subgraph", "fzn_dag", "fzn_connected", "fzn_dconnected",
+   "fzn_reachable", "fzn_dreachable", "fzn_tree", "fzn_dtree",
+   "fzn_path", "fzn_dpath", "fzn_bounded_path", "fzn_bounded_dpath",
+   "fzn_steiner", "fzn_dsteiner", "fzn_wst", "fzn_dwst"]
+
+/-- The GC2 gate of the family.  It is only consulted for names in
+    `graphGateNames`; the circuit predicates have a single array and no
+    positional relation to check. -/
+private def graphGateB (n : String) (args : List Value) : Bool :=
+  match n with
+  | "fzn_subgraph" => intLenGateB args || enumLenGateArgsB args
+  | "fzn_dag" | "fzn_connected" | "fzn_dconnected" => enumLenGateArgsB args
+  | "fzn_reachable" | "fzn_dreachable" =>
+      reachableIntGateArgsB args || treeEnumGateArgsB args
+  | "fzn_tree" | "fzn_dtree" | "fzn_path" | "fzn_dpath" =>
+      treeIntGateArgsB args || treeEnumGateArgsB args
+  | "fzn_bounded_path" | "fzn_bounded_dpath" =>
+      intLenWGateB args || enumLenWGateArgsB args
+  | "fzn_steiner" | "fzn_dsteiner" => intLenWGateB args
+  | "fzn_wst" | "fzn_dwst" => stGateArgsB args
+  | _ => true
+
+/-- The first two signature positions of every gated graph predicate must
+    be `par`: the gate reads `N`/`E` (`_int`) or `from`/`to` (`_enum`),
+    and `ArgsAgree` gives equality only at `par` positions.  Neutral
+    outside `graphGateNames`. -/
+def graphGateParB (n : String) (params : List PredParamType) : Bool :=
+  if n ∈ graphGateNames then
+    (params.take 2).all (fun pt => pt.isPar)
+  else true
+
+/-- `graphGateB` is the constant `true` outside `graphGateNames`. -/
+private theorem graphGateB_of_not_mem {n : String} (h : n ∉ graphGateNames)
+    (args : List Value) : graphGateB n args = true := by
+  simp only [graphGateNames, List.mem_cons, List.not_mem_nil, or_false,
+    not_or] at h
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13,
+    h14, h15, h16⟩ := h
+  simp [graphGateB, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12,
+    h13, h14, h15, h16]
+
+/-- `graphGateB` is invariant when the first two arguments and all array
+    lengths agree. -/
+private theorem graphGateB_agree {vs ws : List Value}
+    (h2 : vs.take 2 = ws.take 2)
+    (hl : arrayLens vs = arrayLens ws) (n : String) :
+    graphGateB n vs = graphGateB n ws := by
+  unfold graphGateB
+  split <;> simp_all [intLenGateB, intLenWGateB, treeIntGateArgsB,
+    reachableIntGateArgsB, enumLenGateArgsB, enumLenWGateArgsB,
+    treeEnumGateArgsB, stGateArgsB, h2, hl]
 
 /-- The `fzn_circuit`/`fzn_subcircuit` decoder accepts exactly the same
     argument shapes. -/
@@ -3423,9 +3601,9 @@ theorem dwstArgs_isSome_agree {params : List PredParamType}
     (dwstArgs vs).isSome = (dwstArgs ws).isSome :=
   dwstArgs_isSome_agree_sameShape (ArgsAgree.sameShape h)
 
-/-- Boolean decodability gate of the `graph` family.  Neutral (`true`)
-    outside the family. -/
-def graphDecodes (n : String) (args : List Value) : Bool :=
+/-- Structural decodability of the `graph` family: the `isSome` of the
+    very decoder `graphInterp` uses, and `true` outside the family. -/
+private def graphStructuralDecodes (n : String) (args : List Value) : Bool :=
   match n with
   | "fzn_circuit" => (oneIntArray' args).isSome
   | "fzn_subcircuit" => (oneIntArray' args).isSome
@@ -3447,11 +3625,11 @@ def graphDecodes (n : String) (args : List Value) : Bool :=
   | "fzn_dwst" => (dwstArgs args).isSome
   | _ => true
 
-/-- The decodability gate is invariant under `ArgsAgree`. -/
-theorem graphDecodes_agree {params : List PredParamType}
+/-- The structural part of the gate is invariant under `ArgsAgree`. -/
+private theorem graphStructuralDecodes_agree {params : List PredParamType}
     {vs ws : List Value} (h : ArgsAgree params vs ws) (n : String) :
-    graphDecodes n vs = graphDecodes n ws := by
-  unfold graphDecodes
+    graphStructuralDecodes n vs = graphStructuralDecodes n ws := by
+  unfold graphStructuralDecodes
   split
   · exact oneIntArray'_isSome_agree h
   · exact oneIntArray'_isSome_agree h
@@ -3472,5 +3650,31 @@ theorem graphDecodes_agree {params : List PredParamType}
   · exact wstArgs_isSome_agree h
   · exact dwstArgs_isSome_agree h
   · rfl
+
+/-- Boolean decodability gate of the `graph` family: structural decodability
+    together with the GC2 length/node-range gate, and `true` outside the
+    family. -/
+def graphDecodes (n : String) (args : List Value) : Bool :=
+  graphStructuralDecodes n args && graphGateB n args
+
+/-- The decodability gate is invariant under `ArgsAgree` when the first two
+    signature positions (the ones the GC2 gate inspects) are `par`. -/
+theorem graphDecodes_agree {params : List PredParamType}
+    {vs ws : List Value} (h : ArgsAgree params vs ws) (n : String)
+    (hgate : graphGateParB n params = true) :
+    graphDecodes n vs = graphDecodes n ws := by
+  have hl : arrayLens vs = arrayLens ws :=
+    arrayLens_eq_of_sameShapeList (ArgsAgree.sameShape h)
+  by_cases hmem : n ∈ graphGateNames
+  · have hpar : (params.take 2).all (fun pt => pt.isPar) = true := by
+      simpa [graphGateParB, hmem] using hgate
+    have h2 : vs.take 2 = ws.take 2 :=
+      ArgsAgree.take_eq_of_take_par h (fun pt hpt =>
+        List.all_eq_true.mp hpar pt hpt)
+    simp only [graphDecodes, graphStructuralDecodes_agree h n,
+      graphGateB_agree h2 hl n]
+  · have hg : graphGateB n vs = graphGateB n ws := by
+      rw [graphGateB_of_not_mem hmem vs, graphGateB_of_not_mem hmem ws]
+    simp only [graphDecodes, graphStructuralDecodes_agree h n, hg]
 
 end LeanFzn.Semantics.Globals.Graph

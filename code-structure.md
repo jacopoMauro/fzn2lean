@@ -79,6 +79,10 @@ cases. The module-boundary audit enforces lexical-spec independence transitively
 including through shared Token.
 The certificate covers the declared lexical policy; its equivalence with every
 upstream convention and T3's independent predicate semantics remain separate.
+`Parser/FloatScan` is a standalone diagnostic scanner (Lean core only, imported
+only by `Cli/Main`) that runs *after* `Parser.parseModel` fails, classifying
+floating-point markers as unsupported (exit 3) without affecting parser
+acceptance or any proof module.
 
 ## Solution syntax and emission proofs
 
@@ -108,11 +112,11 @@ making proof changes rebuild the solver's computational foundations.
 
 | Task | Start here |
 | --- | --- |
-| Parsing | `Syntax/AST` → `Parser/{Lexer,Grammar,Parser}` → `Parser/Proofs/` |
+| Parsing | `Syntax/AST` → `Parser/{Lexer,Grammar,Parser,FloatScan}` → `Parser/Proofs/` |
 | Solution acceptance | `Semantics/{Model,Evaluation}` → `Checker/Runtime/` → `Checker/Proofs/` |
 | Public solve | `Cli/Main` → `Integration/Public/Driver` → `Public/Solve` or `Public/{Optimize,Seed}` |
-| Core runtime | `Engine/Types` → `Dom`, `Lit`, `Trail` → `Prop`, `Clauses`, `Queue/Run` → `Analyze`, `Reduce`, `Search` |
-| Source correspondence | `Compiler/{Domain,Extract,Compile,Normalize,Fragment,LiteralFold,SetIn,SetShape,SetExpand,Bounds}` → `Compiler/Proofs/{Exact,Normalize,Fragment,LiteralFold,SetIn,SetShape,SetShapeWF,SetExpand,Bounds,Objective}` |
+| Core runtime | `Engine/Types` → `Dom`, `Lit`, `Trail` → `Prop`, `Props/ExtremeBounds`, `Clauses`, `Queue/Run` → `Proofs/ExplainMono`, `Analyze`, `Reduce`, `Search` |
+| Source correspondence | `Compiler/{Domain,Extract,Compile,Fixed,Normalize,Fragment,LiteralFold,SetIn,SetShape,SetExpand,Bounds}` → `Compiler/Proofs/{Exact,Fixed,SetCongr,Normalize,Fragment,LiteralFold,SetIn,SetShape,SetShapeExt,SetShapeWF,SetExpand,Bounds,Objective}` |
 | TSP rank evidence | `Compiler/RankCircuit` → `Engine/Proofs/RankCircuit` → `Tests/Compiler/RankCircuitTest` |
 | Generic optimization | `Integration/Optimization/Basic` → `Optimization/Partial` → `Public/Optimize` |
 
@@ -120,15 +124,22 @@ Paths are relative to `LeanFzn/` and omit `.lean`.
 
 ## Compiler pipeline
 
-`compileModelFull m` runs five certified stages in order. `normalizeFull`
-performs parameter/fragment expansion, the literal folds and constant-set
-restriction (`Compiler/{Fragment,LiteralFold,SetIn,Normalize}`).
-`shapeExpandModel` (in `Compiler/SetShape.lean`) rewrites the finite set
+`compileModelExternal m` gates and erases allowed bodiless external predicate
+declarations (currently `fzn_all_different_int`, preserving `sigEnv fullSig`)
+and delegates to `compileModelFull`, which runs five certified stages in order.
+`normalizeFull` performs array inlining, fixed-variable propagation
+(`Compiler/Fixed.lean`, proved in `Compiler/Proofs/{Fixed,SetCongr}`),
+parameter/fragment expansion, the literal folds and constant-set
+restriction (`Compiler/{Fixed,Fragment,LiteralFold,SetIn,Normalize}`).
+`shapeExpandModel` (in `Compiler/SetShape.lean`, extended proofs in
+`Compiler/Proofs/SetShapeExt.lean`) rewrites the finite set
 shapes `set_in_reif(x,S,b)` and `set_in(x,S)` with a variable integer
 element, `set_card(S,k)` for a declared set `S`, `set_union` over
 declared/literal finite sets, `set_intersect` over declared/literal finite
-sets, and `array_var_set_element(i,[S…],T)` over an
-explicit set array into fresh scalar auxiliaries: membership and equality
+sets, `array_var_set_element(i,[S…],T)` over an
+explicit set array, and small-domain table/clause encodings (up to 2048 rows)
+for constant-argument builtins and the remaining Boolean/arithmetic/set
+relations into fresh scalar auxiliaries: membership and equality
 bits, Boolean conjunctions, `bool2int` aliases, linked by `bool_clause` rows,
 one `bool_or` (union) or `bool_and` (intersection) row per universe value, or
 one `array_var_bool_element` row per
@@ -152,10 +163,10 @@ or linear-row certificate; a variable without a derivation returns `none`, and
 the front door reports the honest unsupported error. Only checked entries are
 used, and the recognizer's arithmetic is never trusted. `compileModel` finally
 builds the finite-domain problem. `compileModelOpt` reaches the same path
-through `compileModelFull (satisfyPart m)`, so the objective variable needs no
+through `compileModelExternal (satisfyPart m)`, so the objective variable needs no
 special bound case. The two-direction equivalence and well-formedness
 preservation of the whole pipeline are in
-`Compiler/Proofs/{Normalize,SetShape,SetShapeWF,SetExpand,Bounds}`.
+`Compiler/Proofs/{Fixed,SetCongr,Normalize,SetShape,SetShapeExt,SetShapeWF,SetExpand,Bounds,Exact}`.
 
 The TSP rank checker is deliberately outside `compileModelFull`.
 `Compiler/RankCircuit.lean` recognizes the Gecode `circuit` decomposition and
@@ -172,7 +183,7 @@ Integration/
   Config/         Types, Validate, Parse, Annotations
   Emit/           Basic, Model
   Optimization/   Basic, Partial
-  Public/         Solve, Optimize, Seed, Driver, Preprocess, Lns, PhaseStats
+  Public/         Gate, GateProof, Solve, Optimize, Seed, Driver, Preprocess, Lns, PhaseStats, Upstream
 ```
 
 Declarations for the new public solver live in `LeanFzn.Core`. Shared generic
@@ -182,6 +193,7 @@ namespaces; the retired solver and its exclusive historical proofs are removed.
 
 | Module | Contract |
 | --- | --- |
+| `Public/Gate`, `Public/GateProof` | `GatedModel` admission boundary: every public verdict enters through `gate` (`audits/check_gate_usage.py` rejects any unapproved raw-`Model` verdict path). |
 | `Public/Solve` | `solveCompiled` maps Core `gaveUp` to `SearchResult.unknown`. `solveModel` compiles and transfers SAT/UNSAT to source stores. The stats twin performs the same single Core run. |
 | `Public/Optimize` | Raw Core SAT/UNSAT is sound; give-up becomes an incomplete round. Linear optimization reuses generic branch-and-bound and exact streaming proofs. |
 | `Public/Preprocess` | Applies the policy from `Compiler/Preprocess` before Core search and transports results through the proved acceptance equivalence. |
@@ -189,8 +201,8 @@ namespaces; the retired solver and its exclusive historical proofs are removed.
 | `Public/Seed` | Carries the certified clause database across stronger bounds using Engine.Incremental. Its invariant and streaming correspondence cover incomplete runs; no legacy fallback or unconditional completion theorem is used. |
 | `Public/Driver` | Validates Core-only options, prints valid incumbents immediately, uses exit 4 for unknown/incomplete, and emits terminal markers only on certified completion. For `--threads=N` it runs independent certified workers over the four measured strategies, sharing only the parsed model and a mutex-guarded incumbent/proof state; an optimization proof is reported only when its optimum equals the best checked printed incumbent, while a satisfaction run reports the first completed verdict after checking a SAT witness. |
 | `Report/Basic`, `Report/Runtime`, `Report/Proofs` | `Basic` constructs the pure single-worker satisfaction plan, solution payload conditions, and optimization terminal decision. `Runtime` and `Public/Driver` consume these decisions. `Proofs` depends on the pure solver results and proves plan truth, the stats-aware loop trace, and the full seeded stream correspondence. |
-| `Public/PhaseStats` | Adds stderr observations to compile and search stages. The gated satisfaction route carries an erased proof relating the returned value to the unphased solver, with its existing array-rejection message preserved. |
-| `Public/PhaseStats` | Dev-only `--phase-stats` observation layer: it re-runs the same compiler composition and the same `initState`/`coreSolveFrom` calls as the certified entries, separated by stderr timestamps and `/proc/self/status` reads. It changes no verdict, solution or counter and is not on the ordinary path. |
+| `Public/PhaseStats` | Dev-only `--phase-stats` observation layer: adds stderr timestamps and `/proc/self/status` RSS/HWM lines around the same compiler composition and `initState`/`coreSolveFrom` calls without changing verdicts, solutions, or counters; both gated satisfaction and phased optimization carry erased proofs (`phasedOptimization_result_eq`) relating their results to the unphased certified entries. |
+| `Public/Upstream` | Connects `gatedSolveModel_*` and `gatedOptimizeCore_*` to the AST-only `UpstreamSatisfies`/`UpstreamIsSolution` semantics for well-formed models in the 38-name `upstreamNames` fragment. |
 | `Config/Parse` | `parseCoreSolveFlags` validates Core options and rejects the retired kernel engine. Compatibility parsing helpers remain for a separate shared-code cleanup. |
 | `Emit/Model`, `Emit/TokenRoundTrip`, `Emit/RoundTrip` | Source-store rendering (`emitCertifiedSolution` for all declarations, `outputVariables`/`emitSelectedSolution` for `output_var`/`output_array` projection) with proved round-trip and projection theorems (`emitSelectedSolution_projection`, `emitSelectedSolution_filter_projection`) and no backend dependency. |
 
@@ -250,10 +262,10 @@ proofs exclusive to the retired solver were removed with that implementation.
 | `Bits` | Word-level set-bit scans, their native twins and equality proofs; depends only on Lean core and supports the engine domain/literal representations. |
 | `Types`, `Dom`, `Proofs/Dom` | State, literals, `DomC` operations and their domain laws |
 | `Lit`, `Trail`, `Clauses` | Denotation, entailment/resolution, assignments, restoration and watched clauses |
-| `Prop`, `Props/` | Generic and specialized certified propagators. `Props/BoolExt` carries two support plans for Boolean rows: duplicate-free rows keep the original plan, and rows with a repeated operand slot enumerate only distinct slots, expand the value vector positionally to evaluate the relation and prune each distinct slot once; `boolSupportDupPropWith` and its choice wrappers are proved sound. |
+| `Prop`, `Props/` | Generic and specialized certified propagators. `Props/BoolExt` carries two support plans for Boolean rows: duplicate-free rows keep the original plan, and rows with a repeated operand slot enumerate only distinct slots, expand the value vector positionally to evaluate the relation and prune each distinct slot once; `boolSupportDupPropWith` and its choice wrappers are proved sound. `Props/ExtremeBounds` derives redundant `LinImplied` linear bounds (`o ≤ r` / `r ≤ o`) for n-ary `maxGen`/`minGen` constraints paired with exact `propCheckV2With` checking. |
 | `Queue/{Types,Worklist,Apply,Run}` | Invariant specifications, event registration, pending prunings and fixpoint execution |
 | `Proofs/Queue/{History,Invariants,Bookkeeping,Soundness}` | Preservation and propagation soundness |
-| `Analyze`, `Reduce`, `Search` | Conflict analysis, clause reduction, variable/value policies, restarts and search; `Proofs/Queue/Root` supplies the root-entailment certificate used to erase level-zero literals from learned clauses, and learned clauses retain packed-literal intern hints (`CItem.pidx`) that `LitTable.internPacks` revalidates before reuse |
+| `Proofs/ExplainMono`, `Analyze`, `Reduce`, `Search` | Conflict analysis, clause reduction, variable/value policies, restarts and search; `Proofs/ExplainMono` proves monotonicity of `DomC.falsifiesLit` for the guarded binary-search explanation scan in `Analyze`; `Proofs/Queue/Root` supplies the root-entailment certificate used to erase level-zero literals from learned clauses, and learned clauses retain packed-literal intern hints (`CItem.pidx`) that `LitTable.internPacks` revalidates before reuse |
 | `Incremental` | Certified database transport and seeded Core search across objective bounds |
 
 Order propagators have `Bounds`, `Compare`, `Bridge`, `ReifiedReasons` and
@@ -291,7 +303,7 @@ positives on documentation.
 
 The Lake `Tests` library contains the maintained tests. Small exhaustive
 oracles remain in compiler tests; the Python coverage fuzzer compares the public
-CLI against independent Gecode when installed. The retired Core/Legacy
+CLI against the pinned independent Gecode oracle (`audits/install_oracles.sh`). The retired Core/Legacy
 comparison and Legacy harness battery/fuzz are no longer acceptance gates.
 Details and commands are in [Tests/README.md](Tests/README.md).
 
@@ -304,7 +316,7 @@ regresses nested-comment import scanning, strings, missing modules and cycles.
 
 The full gate builds current libraries and registered executables, runs native
 and Python regressions, audits theorem axioms and imports, and runs the public
-quick suite, witness oracles and optional Gecode coverage fuzz. Historical gate
+quick suite, witness oracles and mandatory Gecode coverage fuzz. Historical gate
 and benchmark records describe their source snapshots; they do not establish
 current decision coverage. Record new measurements with their own source
 snapshot and budget.

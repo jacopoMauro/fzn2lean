@@ -1323,8 +1323,41 @@ theorem intArrSet_isSome_agree {params : List PredParamType}
     | array _ => rfl
   · cases hx <;> cases hy <;> cases hz <;> rfl
 
-/-- Boolean decodability gate of the `counting` family.  Neutral (`true`)
-    outside the family. -/
+/-- Lengths of the array arguments, in order (non-array actual arguments
+    are skipped).  Array lengths are the only argument-shape information a
+    static gate may inspect, and they are invariant under `ArgsAgree`. -/
+private def arrayLens : List Value → List Nat
+  | [] => []
+  | .array xs :: rest => xs.length :: arrayLens rest
+  | _ :: rest => arrayLens rest
+
+/-- `arrayLens` is invariant under shape agreement (`ArgsAgree`). -/
+private theorem arrayLens_eq_of_sameShapeList :
+    ∀ {vs ws : List Value}, Value.SameShapeList vs ws →
+      arrayLens vs = arrayLens ws := by
+  intro vs ws h
+  induction h with
+  | nil => rfl
+  | cons hx hxs ih =>
+    cases hx with
+    | bool => exact ih
+    | int => exact ih
+    | setOfInt => exact ih
+    | array harr =>
+      simp only [arrayLens]
+      rw [ListSameShape.length_eq harr, ih]
+
+/-- Boolean decodability gate of the `counting` family.  It conjoins the
+    family decoders with the GC2 length relations the formulas need:
+
+    - `fzn_distribute`: `count.length ≤ cover.length` (the loop runs over
+      `index_set(count)` and reads `cover[i]`);
+    - `fzn_global_cardinality` / `_closed`: `cover.length ≤ counts.length`
+      (the loop runs over `index_set(cover)` and reads `counts[i]`);
+    - `fzn_global_cardinality_low_up` / `_closed`: `cover`, `lower_bound`
+      and `upper_bound` have equal lengths.
+
+    Neutral (`true`) outside the family. -/
 def countingDecodes (n : String) (args : List Value) : Bool :=
   match n with
   | "fzn_nvalue" => (intAndArr args).isSome
@@ -1344,11 +1377,26 @@ def countingDecodes (n : String) (args : List Value) : Bool :=
   | "fzn_count_lt_par" => (arrIntInt args).isSome
   | "fzn_count_neq" => (arrIntInt args).isSome
   | "fzn_count_neq_par" => (arrIntInt args).isSome
-  | "fzn_distribute" => (threeIntArrs args).isSome
-  | "fzn_global_cardinality" => (threeIntArrs args).isSome
-  | "fzn_global_cardinality_closed" => (threeIntArrs args).isSome
-  | "fzn_global_cardinality_low_up" => (fourIntArrs args).isSome
-  | "fzn_global_cardinality_low_up_closed" => (fourIntArrs args).isSome
+  | "fzn_distribute" => (threeIntArrs args).isSome &&
+      (match arrayLens args with
+       | [cl, covl, _] => decide (cl ≤ covl)
+       | _ => false)
+  | "fzn_global_cardinality" => (threeIntArrs args).isSome &&
+      (match arrayLens args with
+       | [_, covl, cl] => decide (covl ≤ cl)
+       | _ => false)
+  | "fzn_global_cardinality_closed" => (threeIntArrs args).isSome &&
+      (match arrayLens args with
+       | [_, covl, cl] => decide (covl ≤ cl)
+       | _ => false)
+  | "fzn_global_cardinality_low_up" => (fourIntArrs args).isSome &&
+      (match arrayLens args with
+       | [_, covl, ll, ul] => decide (covl = ll ∧ covl = ul)
+       | _ => false)
+  | "fzn_global_cardinality_low_up_closed" => (fourIntArrs args).isSome &&
+      (match arrayLens args with
+       | [_, covl, ll, ul] => decide (covl = ll ∧ covl = ul)
+       | _ => false)
   | "fzn_count_eq_set" => (setCountArgs args).isSome
   | "fzn_count_eq_set_par" => (setCountArgs args).isSome
   | "fzn_count_geq_set" => (setCountArgs args).isSome
@@ -1365,6 +1413,8 @@ def countingDecodes (n : String) (args : List Value) : Bool :=
 theorem countingDecodes_agree {params : List PredParamType}
     {vs ws : List Value} (h : ArgsAgree params vs ws) (n : String) :
     countingDecodes n vs = countingDecodes n ws := by
+  have hlens : arrayLens vs = arrayLens ws :=
+    arrayLens_eq_of_sameShapeList (ArgsAgree.sameShape h)
   unfold countingDecodes
   split
   · exact intAndArr_isSome_agree h
@@ -1384,11 +1434,11 @@ theorem countingDecodes_agree {params : List PredParamType}
   · exact arrIntInt_isSome_agree h
   · exact arrIntInt_isSome_agree h
   · exact arrIntInt_isSome_agree h
-  · exact threeIntArrs_isSome_agree h
-  · exact threeIntArrs_isSome_agree h
-  · exact threeIntArrs_isSome_agree h
-  · exact fourIntArrs_isSome_agree h
-  · exact fourIntArrs_isSome_agree h
+  · simp only [threeIntArrs_isSome_agree h, hlens]
+  · simp only [threeIntArrs_isSome_agree h, hlens]
+  · simp only [threeIntArrs_isSome_agree h, hlens]
+  · simp only [fourIntArrs_isSome_agree h, hlens]
+  · simp only [fourIntArrs_isSome_agree h, hlens]
   · exact setCountArgs_isSome_agree h
   · exact setCountArgs_isSome_agree h
   · exact setCountArgs_isSome_agree h

@@ -106,14 +106,6 @@ def setInAccepts (conds : List SetInRestriction) (v : Int) : Bool :=
 def setInSubject (c : ConstraintItem) : Option String :=
   (setInShape c).map (fun p => p.1.name)
 
-/-- The constraint is a constant-set membership that the domain
-    restriction subsumes: plain finite scalar subject and a constant
-    set argument. -/
-def setInRestricts (m : Model) (c : ConstraintItem) : Bool :=
-  match setInSubject c with
-  | some x => plainFiniteIntVar m x && (setInCondOf x c).isSome
-  | none => false
-
 /-- The declared type restricted by the constant-set membership
     conditions on its name.  Types outside the finite integer fragment
     are left untouched. -/
@@ -128,10 +120,54 @@ def restrictVarType (m : Model) (name : String) : BasicVarType → BasicVarType
       | conds => .intSet (xs.filter (setInAccepts conds))
   | ty => ty
 
+/-- Does a declared type contain at least one value?  Only the finite
+    integer types can be empty. -/
+def finiteTypeNonempty : BasicVarType → Bool
+  | .intRange lo hi => decide (lo ≤ hi)
+  | .intSet xs => decide (xs ≠ [])
+  | _ => true
+
+/-- Does the restricted declared type still contain a value?  A
+    restriction that would empty the domain is not applied: the
+    membership constraints stay in the model, where the certified table
+    encoder turns them into the corresponding (unsatisfiable) rows. -/
+def restrictionPossible (m : Model) (name : String) (ty : BasicVarType) : Bool :=
+  finiteTypeNonempty (restrictVarType m name ty)
+
+/-- The per-declaration test used by `restrictionBad`. -/
+def restrictionBadTest (m : Model) (x : String) : VarDeclItem → Bool
+  | .basic ty n _ none =>
+      n.name == x && isFiniteIntType ty &&
+        !finiteTypeNonempty (restrictVarType m x ty)
+  | _ => false
+
+/-- Does some plain finite declaration of `x` have a restriction that
+    would be empty? -/
+def restrictionBad (m : Model) (x : String) : Bool :=
+  m.variables.any (restrictionBadTest m x)
+
+/-- Every plain finite declaration of `x` keeps a nonempty restricted
+    domain.  Variables without a finite declaration are irrelevant. -/
+def restrictAllPossible (m : Model) (x : String) : Bool :=
+  !restrictionBad m x
+
+/-- The constraint is a constant-set membership that the domain
+    restriction subsumes: plain finite scalar subject, a constant set
+    argument, and a restriction that keeps the domain nonempty. -/
+def setInRestricts (m : Model) (c : ConstraintItem) : Bool :=
+  match setInSubject c with
+  | some x =>
+      plainFiniteIntVar m x && (setInCondOf x c).isSome && restrictAllPossible m x
+  | none => false
+
 /-- The declaration with its finite int domain restricted by the
-    constant-set membership conditions on its name. -/
+    constant-set membership conditions on its name, unless that would
+    empty the domain. -/
 def restrictVarDecl (m : Model) : VarDeclItem → VarDeclItem
-  | .basic ty n anns none => .basic (restrictVarType m n.name ty) n anns none
+  | .basic ty n anns none =>
+      if restrictionPossible m n.name ty then
+        .basic (restrictVarType m n.name ty) n anns none
+      else .basic ty n anns none
   | d => d
 
 /-- **The constant-set domain restriction**: intersect every plain
@@ -191,20 +227,47 @@ def restrictVarTypeOf : List SetInRestriction → BasicVarType → BasicVarType
   | _, ty => ty
 
 /-- The declaration with its domain restricted by a precomputed
-    condition list, gated by the subject-name hash set. -/
+    condition list, gated by the subject-name hash set and by the
+    nonemptiness of the resulting domain. -/
 def restrictVarDeclOf (rs : List (String × SetInRestriction))
     (subjects : Std.HashSet String) : VarDeclItem → VarDeclItem
   | .basic ty n anns none =>
-      if subjects.contains n.name then
+      if subjects.contains n.name &&
+          finiteTypeNonempty (restrictVarTypeOf (setInCondsOf rs n.name) ty) then
         .basic (restrictVarTypeOf (setInCondsOf rs n.name) ty) n anns none
       else .basic ty n anns none
   | d => d
 
-/-- The drop test with a precomputed finite-variable name set. -/
-def setInRestrictsOf (finites : Std.HashSet String)
+/-- The per-declaration test used by `restrictionBadNames`. -/
+def restrictionBadTestOf (rs : List (String × SetInRestriction))
+    (x : String) : VarDeclItem → Bool
+  | .basic ty n _ none =>
+      n.name == x && isFiniteIntType ty &&
+        !finiteTypeNonempty (restrictVarTypeOf (setInCondsOf rs n.name) ty)
+  | _ => false
+
+/-- One fold step of `restrictionBadNames`. -/
+def restrictionBadStep (rs : List (String × SetInRestriction))
+    (s : Std.HashSet String) : VarDeclItem → Std.HashSet String
+  | .basic ty n _ none =>
+      if isFiniteIntType ty &&
+          !finiteTypeNonempty (restrictVarTypeOf (setInCondsOf rs n.name) ty) then
+        s.insert n.name
+      else s
+  | _ => s
+
+/-- The names of variables that have a plain finite declaration whose
+    restriction would be empty. -/
+def restrictionBadNames (rs : List (String × SetInRestriction)) (m : Model) :
+    Std.HashSet String :=
+  m.variables.foldl (restrictionBadStep rs) ∅
+
+/-- The drop test with precomputed finite-variable and bad-restriction
+    name sets. -/
+def setInRestrictsOf (finites bad : Std.HashSet String)
     (c : ConstraintItem) : Bool :=
   match setInSubject c with
-  | some x => finites.contains x && (setInCondOf x c).isSome
+  | some x => finites.contains x && !bad.contains x && (setInCondOf x c).isSome
   | none => false
 
 end LeanFzn.Compiler

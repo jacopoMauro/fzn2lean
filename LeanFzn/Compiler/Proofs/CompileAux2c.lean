@@ -296,7 +296,11 @@ theorem compileConstraint_int_times3_inv {env : Store} {names : List String}
       -- set_in: name mismatch
       ⟨-, -, -, hname, -, -, -⟩ |
       -- set_in_reif: name mismatch
-      ⟨-, -, -, -, -, hname, -, -, -, -⟩
+      ⟨-, -, -, -, -, hname, -, -, -, -⟩ |
+      -- fzn_all_different_int: name mismatch
+      ⟨-, -, hname, -, -, -⟩ |
+      -- array_var_bool_element at a literal index: name mismatch
+      ⟨-, -, -, hname, -, -⟩
     all_goals
       first
         | (simp only [Ident.mk] at hname; exact absurd hname (by decide))
@@ -497,7 +501,11 @@ theorem compileConstraint_int_ne2_inv {env : Store} {names : List String}
       -- set_in: name mismatch
       ⟨-, -, -, hname, -, -, -⟩ |
       -- set_in_reif: name mismatch
-      ⟨-, -, -, -, -, hname, -, -, -, -⟩
+      ⟨-, -, -, -, -, hname, -, -, -, -⟩ |
+      -- fzn_all_different_int: name mismatch
+      ⟨-, -, hname, -, -, -⟩ |
+      -- array_var_bool_element at a literal index: name mismatch
+      ⟨-, -, -, hname, -, -⟩
     · exact absurd hname (by simp)
     · exact absurd hname (by simp)
     · exact absurd hname (by simp)
@@ -514,6 +522,8 @@ theorem compileConstraint_int_ne2_inv {env : Store} {names : List String}
       · rw [← hxi]
       · rw [← hyi]
       · exact hcdc.symm.trans h'
+    · exact absurd hname (by simp)
+    · exact absurd hname (by simp)
     · exact absurd hname (by simp)
     · exact absurd hname (by simp)
     · exact absurd hname (by simp)

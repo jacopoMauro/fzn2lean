@@ -355,6 +355,75 @@ theorem ArgsAgree.eq_of_all_par {params : List PredParamType} {vs ws : List Valu
               rw [hvw]
               rw [ih h1 (fun q hq => hpar q (by simp [hq]))]
 
+/-- Agreement on an all-`par` prefix forces that prefix of the two argument
+    lists to be equal. -/
+theorem ArgsAgree.take_eq_of_take_par {params : List PredParamType}
+    {vs ws : List Value} (h : ArgsAgree params vs ws) :
+    ∀ {k : Nat}, (∀ pt ∈ params.take k, pt.isPar = true) →
+      vs.take k = ws.take k
+  | 0, _ => rfl
+  | k + 1, hpar => by
+      cases params with
+      | nil =>
+          cases vs with
+          | nil =>
+              cases ws with
+              | nil => rfl
+              | cons _ _ => cases h
+          | cons _ _ => cases h
+      | cons pt pts =>
+          cases vs with
+          | nil => cases h
+          | cons v vs' =>
+              cases ws with
+              | nil => cases h
+              | cons w ws' =>
+                  obtain ⟨h0, h1⟩ := h
+                  have hp : pt.isPar = true := hpar pt (by simp)
+                  have hvw : v = w := by
+                    simpa [Value.Agree, hp] using h0
+                  have htail : vs'.take k = ws'.take k :=
+                    ArgsAgree.take_eq_of_take_par h1 (fun q hq =>
+                      hpar q (by simp [hq]))
+                  simp [hvw, htail]
+
+/-- Agreement at a single `par` signature position forces the two argument
+    values at that position to be equal. -/
+theorem ArgsAgree.getElem?_eq_of_getElem?_par :
+    ∀ (i : Nat) {params : List PredParamType} {vs ws : List Value}
+      {pt : PredParamType}, ArgsAgree params vs ws →
+      params[i]? = some pt → pt.isPar = true → vs[i]? = ws[i]?
+  | 0, params, vs, ws, pt, h, hp, hpt => by
+      cases params with
+      | nil => simp at hp
+      | cons p ps =>
+          cases vs with
+          | nil => cases h
+          | cons v vs' =>
+              cases ws with
+              | nil => cases h
+              | cons w ws' =>
+                  obtain ⟨h0, _⟩ := h
+                  have hpp : p = pt := by simpa using hp
+                  subst hpp
+                  have hvw : v = w := by
+                    simpa [Value.Agree, hpt] using h0
+                  simp [hvw]
+  | i + 1, params, vs, ws, pt, h, hp, hpt => by
+      cases params with
+      | nil => simp at hp
+      | cons p ps =>
+          cases vs with
+          | nil => cases h
+          | cons v vs' =>
+              cases ws with
+              | nil => cases h
+              | cons w ws' =>
+                  obtain ⟨_, h1⟩ := h
+                  simpa using
+                    ArgsAgree.getElem?_eq_of_getElem?_par i h1
+                      (by simpa using hp) hpt
+
 /-- With every parameter after the first one `par`, agreement of the
     argument lists forces their tails to be equal: only the (possibly
     variable) first argument may differ in value. -/

@@ -64,8 +64,9 @@ class Admission(unittest.TestCase):
             ('fzn_cumulative([0],[1],[1],0)', 1),
             ('fzn_cumulative([0],[-1],[1],1)', 3),
             ('fzn_cumulative([0],[1],[-1],1)', 3),
-            ('fzn_cumulative([0],[],[],1)', 3),
-            ('fzn_cumulative([],[0],[],1)', 3),
+            # A shape mismatch is now GC2 (exit 2), not admission (3).
+            ('fzn_cumulative([0],[],[],1)', 2),
+            ('fzn_cumulative([],[0],[],1)', 2),
         ]:
             with self.subTest(call=call): self.check_case(call, rc, solve=rc)
 
@@ -137,9 +138,11 @@ class Admission(unittest.TestCase):
             ('fzn_global_cardinality_low_up_closed([],[1],[1],[1])', 3),
             ('fzn_global_cardinality_low_up_closed([],[1],[-1],[-1])', 3),
             ('fzn_global_cardinality_low_up_closed([1],[1,1],[1,1],[1,1])', 1),
-            ('fzn_global_cardinality_low_up_closed([1],[1],[1,1],[1,1])', 3),
-            ('fzn_global_cardinality_low_up_closed([1],[1],[0],[1,-1])', 3),
-            ('fzn_global_cardinality_low_up_closed([1],[1,2],[0],[1,1])', 3),
+            # Unequal bound lengths are a GC2 gate failure (exit 2); the
+            # admission clause keeps only the empty-cover value contract.
+            ('fzn_global_cardinality_low_up_closed([1],[1],[1,1],[1,1])', 2),
+            ('fzn_global_cardinality_low_up_closed([1],[1],[0],[1,-1])', 2),
+            ('fzn_global_cardinality_low_up_closed([1],[1,2],[0],[1,1])', 2),
         ]:
             with self.subTest(call=call): self.check_case(call, rc, solve=rc)
 

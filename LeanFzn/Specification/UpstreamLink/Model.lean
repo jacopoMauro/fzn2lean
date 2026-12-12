@@ -341,18 +341,30 @@ def UpstreamFragment (m : Model) : Prop :=
     c.name.name ∈ upstreamNames ∧
     ∀ params ∈ m.sigEnv fullSig c.name, params ∈ fullSig c.name
 
+/-- A model whose signature environment is the external one and whose
+    constraints all have names in `upstreamNames` satisfies
+    `UpstreamFragment`. -/
+theorem upstreamFragment_of_sigEnv {m : Model}
+    (hsig : m.sigEnv fullSig = fullSig)
+    (hn : ∀ c ∈ m.constraints, c.name.name ∈ upstreamNames) :
+    UpstreamFragment m := by
+  intro c hc
+  refine ⟨hn c hc, ?_⟩
+  intro params hmem
+  rwa [hsig] at hmem
+
 /-- A model without local predicate declarations whose constraints all have names
     in `upstreamNames` satisfies `UpstreamFragment`. -/
 theorem upstreamFragment_of_predicates_nil {m : Model}
     (hp : m.predicates = [])
     (hn : ∀ c ∈ m.constraints, c.name.name ∈ upstreamNames) :
     UpstreamFragment m := by
-  intro c hc
-  refine ⟨hn c hc, ?_⟩
-  intro params hmem
-  have hd : m.declaredSigs c.name = [] := by
+  refine upstreamFragment_of_sigEnv ?_ hn
+  funext x
+  unfold Model.sigEnv
+  have hd : m.declaredSigs x = [] := by
     simp [Model.declaredSigs, hp, lookupIdent]
-  simpa [Model.sigEnv, hd] using hmem
+  rw [hd]
 
 /-- Constructor-level base-type typing for `Value`. -/
 def valueHasBaseType (t : BaseType) : Value → Prop

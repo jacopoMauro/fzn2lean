@@ -926,6 +926,17 @@ theorem trimReasons_reasonClause?_of_trail (st : EngineState p T)
           omega
         simp [Array.getElem?_extract, hnot, hnone]
 
+/-- The deferred form of `trimReasonsStats` preserves every explanation that
+a trail entry can still name: either it shrank the store exactly as
+`trimReasons` would, or it left it untouched. -/
+theorem trimReasonsStats_reasonClause?_of_trail (st : EngineState p T)
+    (h : TrailInv st) (i : Nat) (e : Entry) (he : st.trail[i]? = some e) :
+    reasonClause? st.trimReasonsStats e.reason = reasonClause? st e.reason := by
+  unfold EngineState.trimReasonsStats
+  split
+  · rfl
+  · exact trimReasons_reasonClause?_of_trail st h i e he
+
 /-! ## The clause-database invariant -/
 
 /-- Number of deleted slots. -/

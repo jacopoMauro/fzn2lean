@@ -22,6 +22,7 @@ obligations are exported as theorems too: `explainLit_spec`,
 import LeanFzn.Engine.Lit
 import LeanFzn.Engine.Trail
 import LeanFzn.Engine.Queue
+import LeanFzn.Engine.Proofs.ExplainMono
 import Std.Data.HashMap.Lemmas
 import Std.Data.HashSet
 import Std.Data.HashSet.Lemmas
@@ -216,15 +217,300 @@ def findExplainIdx (st : EngineState p T) (s : Slot) (l : Literal) :
           | none => findExplainIdx st s l fuel (i + 1)
       | none => none
 
+/-- The scan of `findExplainIdx` with the state projections hoisted out of
+the loop: `a` is the slot's change list, `tr` the trail, and `live` the
+current slot domain.  This is the same scan as `findExplainIdx` (and hence
+the same earliest explanation), but it does not re-read `st.changeList` and
+`st.trail` twice per iteration. -/
+def findExplainIdxCached (a : Array Nat) (tr : Array Entry) (live : DomC)
+    (l : Literal) : Nat → Nat → Option CItem
+  | 0, _ => none
+  | fuel + 1, i =>
+      match a[i]? with
+      | some pos =>
+          match tr[pos]? with
+          | some e =>
+              let post :=
+                match a[i + 1]? with
+                | some next => (tr.getD next default).prev
+                | none => live
+              if post.falsifiesLit l then
+                some { lit := l, pos := pos, level := e.level, cidx := i }
+              else findExplainIdxCached a tr live l fuel (i + 1)
+          | none => findExplainIdxCached a tr live l fuel (i + 1)
+      | none => none
+
+/-- `findExplainIdxCached` is exactly `findExplainIdx` when its three
+parameters are the corresponding state projections. -/
+theorem findExplainIdxCached_eq (st : EngineState p T) (s : Slot) (l : Literal) :
+    ∀ (fuel i : Nat),
+      findExplainIdxCached (st.changeList s) st.trail
+        (st.doms.getD s DomC.empty) l fuel i =
+      findExplainIdx st s l fuel i := by
+  intro fuel
+  induction fuel with
+  | zero => intro i; rfl
+  | succ f ih =>
+      intro i
+      unfold findExplainIdxCached findExplainIdx postDomAt
+      split <;> simp_all
+
+/-- The same equality with the live domain written in `getElem?` form, which
+is the shape produced by unfolding `Array.getD` in `explainLitFast`. -/
+theorem findExplainIdxCached_eq_getElem? (st : EngineState p T) (s : Slot)
+    (l : Literal) :
+    ∀ (fuel i : Nat),
+      findExplainIdxCached (st.changeList s) st.trail
+        ((st.doms[s]?).getD DomC.empty) l fuel i =
+      findExplainIdx st s l fuel i := by
+  intro fuel i
+  rw [← Array.getD_eq_getElem?_getD]
+  exact findExplainIdxCached_eq st s l fuel i
+
+/-- The replay post-domain of change `i`, read from the cached projections.
+    Definitionally the same as `postDomAt` on the corresponding state. -/
+def postDomCached (a : Array Nat) (tr : Array Entry) (live : DomC) (i : Nat) : DomC :=
+  match a[i + 1]? with
+  | some next => (tr.getD next default).prev
+  | none => live
+
+/-- Falsity of a literal on the cached post-domain, the monotone predicate
+    searched by `findExplainIdxBinCached`. -/
+def falsifiesPost (a : Array Nat) (tr : Array Entry) (live : DomC) (l : Literal)
+    (i : Nat) : Bool :=
+  (postDomCached a tr live i).falsifiesLit l
+
+/-- Binary search for the earliest falsifying change index, using the same
+    cached projections as `findExplainIdxCached`. -/
+def findExplainIdxBinCached (a : Array Nat) (tr : Array Entry) (live : DomC)
+    (l : Literal) : Nat → Nat → Option Nat → Nat → Option Nat :=
+  bsearchIdxFrom (falsifiesPost a tr live l)
+
+/-- `postDomCached` agrees with `postDomAt` on the corresponding state. -/
+theorem postDomCached_eq (st : EngineState p T) (s : Slot) (i : Nat) :
+    postDomCached (st.changeList s) st.trail (st.doms.getD s DomC.empty) i =
+      postDomAt st s i := rfl
+
+/-- The cached scan returns the explanation item at a falsifying index. -/
+theorem findExplainIdxCached_hit {a : Array Nat} {tr : Array Entry} {live : DomC}
+    {l : Literal} {b p : Nat} {e : Entry}
+    (hb : b < a.size) (ha : a[b]? = some p) (he : tr[p]? = some e)
+    (hP : (postDomCached a tr live b).falsifiesLit l = true) :
+    findExplainIdxCached a tr live l (a.size - b) b =
+      some { lit := l, pos := p, level := e.level, cidx := b } := by
+  obtain ⟨f, hf⟩ : ∃ f, a.size - b = f + 1 := ⟨a.size - b - 1, by omega⟩
+  rw [hf]
+  unfold findExplainIdxCached
+  rw [ha]
+  dsimp only
+  rw [he]
+  dsimp only
+  have hpost : (match a[b + 1]? with
+      | some next => (tr.getD next default).prev
+      | none => live) = postDomCached a tr live b := rfl
+  rw [hpost]
+  simp only [hP, ite_true]
+
+/-- If every index before `b` is non-falsifying, the cached scan starting at
+    `lo` jumps straight to `b`. -/
+theorem findExplainIdxCached_skip {a : Array Nat} {tr : Array Entry} {live : DomC}
+    {l : Literal} {lo b : Nat}
+    (hlob : lo ≤ b) (hb : b ≤ a.size)
+    (hfalse : ∀ i, lo ≤ i → i < b →
+      (postDomCached a tr live i).falsifiesLit l = false)
+    (hget : ∀ i, i < a.size → ∃ p e, a[i]? = some p ∧ tr[p]? = some e) :
+    ∀ fuel, fuel = a.size - lo →
+      findExplainIdxCached a tr live l fuel lo =
+        findExplainIdxCached a tr live l (a.size - b) b := by
+  have key : ∀ d lo, b - lo = d → lo ≤ b →
+      (∀ i, lo ≤ i → i < b →
+        (postDomCached a tr live i).falsifiesLit l = false) →
+      ∀ fuel, fuel = a.size - lo →
+        findExplainIdxCached a tr live l fuel lo =
+          findExplainIdxCached a tr live l (a.size - b) b := by
+    intro d
+    induction d with
+    | zero =>
+        intro lo hd hlob hfalse fuel hfuel
+        have hlb : lo = b := by omega
+        subst hlb
+        rw [hfuel]
+    | succ d ih =>
+        intro lo hd hlob hfalse fuel hfuel
+        have hlt : lo < b := by omega
+        have hlo_size : lo < a.size := by omega
+        obtain ⟨p, e, ha, he⟩ := hget lo hlo_size
+        obtain ⟨f, hf⟩ : ∃ f, fuel = f + 1 :=
+          ⟨fuel - 1, by omega⟩
+        rw [hf]
+        conv => lhs; unfold findExplainIdxCached
+        rw [ha]
+        dsimp only
+        rw [he]
+        dsimp only
+        have hpost : (match a[lo + 1]? with
+            | some next => (tr.getD next default).prev
+            | none => live) = postDomCached a tr live lo := rfl
+        rw [hpost]
+        have hfl : (postDomCached a tr live lo).falsifiesLit l = false :=
+          hfalse lo (Nat.le_refl lo) hlt
+        rw [if_neg (by rw [hfl]; exact Bool.false_ne_true)]
+        exact ih (lo + 1) (by omega) (by omega)
+          (fun i hi hib => hfalse i (by omega) hib) f (by omega)
+  exact key (b - lo) lo rfl hlob hfalse
+
+/-- Specification of the cached scan's returned item: it comes from a real
+    change-list index that stores the item's trail position. -/
+theorem findExplainIdxCached_spec {a : Array Nat} {tr : Array Entry} {live : DomC}
+    {l : Literal} {fuel i : Nat} {it : CItem}
+    (h : findExplainIdxCached a tr live l fuel i = some it) :
+    it.lit = l ∧ i ≤ it.cidx ∧ it.cidx < a.size ∧
+    a[it.cidx]? = some it.pos ∧
+    (∃ e, tr[it.pos]? = some e ∧ it.level = e.level) ∧ it.pidx = none := by
+  induction fuel generalizing i with
+  | zero => simp [findExplainIdxCached] at h
+  | succ f ih =>
+      cases ha : a[i]? with
+      | none =>
+          unfold findExplainIdxCached at h
+          rw [ha] at h
+          simp at h
+      | some p =>
+          cases he : tr[p]? with
+          | none =>
+              unfold findExplainIdxCached at h
+              rw [ha] at h
+              dsimp only at h
+              rw [he] at h
+              dsimp only at h
+              obtain ⟨hlit, hic, hlt, hget, he', hp⟩ := ih h
+              exact ⟨hlit, by omega, hlt, hget, he', hp⟩
+          | some e =>
+              unfold findExplainIdxCached at h
+              rw [ha] at h
+              dsimp only at h
+              rw [he] at h
+              dsimp only at h
+              have hpost : (match a[i + 1]? with
+                  | some next => (tr.getD next default).prev
+                  | none => live) = postDomCached a tr live i := rfl
+              rw [hpost] at h
+              by_cases hP : (postDomCached a tr live i).falsifiesLit l = true
+              · simp only [hP, ite_true, Option.some.injEq] at h
+                subst h
+                dsimp only
+                exact ⟨rfl, Nat.le_refl _,
+                  (Array.getElem?_eq_some_iff.mp ha).1,
+                  ha, ⟨e, he, rfl⟩, rfl⟩
+              · have hPf : (postDomCached a tr live i).falsifiesLit l = false := by
+                  rw [Bool.eq_false_iff]
+                  exact hP
+                simp only [hPf, Bool.false_eq_true, ite_false] at h
+                obtain ⟨hlit, hic, hlt, hget, he', hp⟩ := ih h
+                exact ⟨hlit, by omega, hlt, hget, he', hp⟩
+
+/-- On a nonempty live domain, if the binary search finds an index, that
+index is an actual change-list entry and the cached linear scan returns
+exactly the explanation item built from it. -/
+theorem findExplainIdxBinCached_some {init : Array DomC} {st : EngineState p T}
+    {s : Slot} {l : Literal}
+    (hhist : SlotHistory init st) (hTI : TrailInv st)
+    (hWF : (init.getD s DomC.empty).WF)
+    (hne : (st.doms.getD s DomC.empty).lo?.isSome = true)
+    {b : Nat}
+    (hres : findExplainIdxBinCached (st.changeList s) st.trail
+        (st.doms.getD s DomC.empty) l 0 (st.changeList s).size none
+        (st.changeList s).size = some b) :
+    b < (st.changeList s).size ∧
+    ∃ p e, (st.changeList s)[b]? = some p ∧ st.trail[p]? = some e ∧
+      findExplainIdxCached (st.changeList s) st.trail
+        (st.doms.getD s DomC.empty) l (st.changeList s).size 0 =
+        some { lit := l, pos := p, level := e.level, cidx := b } := by
+  have hget : ∀ i, i < (st.changeList s).size →
+      ∃ p e, (st.changeList s)[i]? = some p ∧ st.trail[p]? = some e := by
+    intro i hi
+    have hmem : (st.changeList s)[i] ∈ st.changeList s := Array.getElem_mem hi
+    obtain ⟨-, e, he, -⟩ := (hTI.changeIndex_mem s ((st.changeList s)[i])).1 hmem
+    exact ⟨(st.changeList s)[i], e, Array.getElem?_eq_getElem hi, he⟩
+  have hliveWF : (st.doms.getD s DomC.empty).WF := by
+    rw [hhist.doms_eq s]
+    exact domAfter_WF hWF
+  have hneDom : ∃ v, (domAfter init st s (st.changeList s).size).mem v = true := by
+    cases hlo : (st.doms.getD s DomC.empty).lo? with
+    | none => rw [hlo] at hne; simp at hne
+    | some lo =>
+        have hmi := DomC.lo?_memIntView _ hliveWF hlo
+        obtain ⟨u, hu, -⟩ := (DomC.memIntView_eq_true_iff _ lo).mp hmi
+        rw [hhist.doms_eq s] at hu
+        exact ⟨u, hu⟩
+  have hmono : ∀ i j, i ≤ j → j < (st.changeList s).size →
+      falsifiesPost (st.changeList s) st.trail (st.doms.getD s DomC.empty) l i = true →
+      falsifiesPost (st.changeList s) st.trail (st.doms.getD s DomC.empty) l j = true := by
+    intro i j hij hj hPi
+    have hi : i < (st.changeList s).size := by omega
+    have hPi' : (domAfter init st s (i + 1)).falsifiesLit l = true := by
+      rw [← postDomAt_spec hhist hi]
+      rw [← postDomCached_eq st s i]
+      exact hPi
+    have hPj' := domAfter_falsifiesLit_mono (init := init) (st := st) (s := s)
+      (l := l) hWF (i := i + 1) (j := j + 1)
+      (N := (st.changeList s).size) (by omega) (by omega) (by omega) hneDom hPi'
+    show (postDomCached (st.changeList s) st.trail
+      (st.doms.getD s DomC.empty) j).falsifiesLit l = true
+    rw [postDomCached_eq st s j, postDomAt_spec hhist hj]
+    exact hPj'
+  have hspec := bsearchIdxFrom_spec
+    (falsifiesPost (st.changeList s) st.trail (st.doms.getD s DomC.empty) l)
+    (st.changeList s).size hmono (st.changeList s).size 0 (st.changeList s).size none
+    (by omega) (by omega) (by omega) (by intro i hi; omega)
+    (by intro _; rfl) (by intro b hb; cases hb)
+  have hres' : bsearchIdxFrom
+      (falsifiesPost (st.changeList s) st.trail (st.doms.getD s DomC.empty) l)
+      0 (st.changeList s).size none (st.changeList s).size = some b := by
+    unfold findExplainIdxBinCached at hres
+    exact hres
+  rw [hres'] at hspec
+  have hPb : falsifiesPost (st.changeList s) st.trail
+        (st.doms.getD s DomC.empty) l b = true ∧
+      b < (st.changeList s).size ∧
+      ∀ i, i < b → falsifiesPost (st.changeList s) st.trail
+        (st.doms.getD s DomC.empty) l i = false := by
+    simpa using hspec
+  obtain ⟨hPb, hbN, hfirst⟩ := hPb
+  have hskip := findExplainIdxCached_skip (a := st.changeList s) (tr := st.trail)
+    (live := st.doms.getD s DomC.empty) (l := l) (lo := 0) (b := b)
+    (by omega) (by omega) (fun i _ hi => hfirst i hi) hget
+    (st.changeList s).size (by omega)
+  obtain ⟨p, e, hap, hep⟩ := hget b hbN
+  have hhit := findExplainIdxCached_hit (a := st.changeList s) (tr := st.trail)
+    (live := st.doms.getD s DomC.empty) (l := l) (b := b) (p := p) (e := e)
+    hbN hap hep hPb
+  exact ⟨hbN, p, e, hap, hep, by rw [hskip, hhit]⟩
+
 /-- Allocation-free explanation search used by the analysis hot path.
-    The returned item is re-checked by `itemOKB` before use. -/
+    The returned item is re-checked by `itemOKB` before use.  When the live
+    domain is nonempty (the executable invariant), the earliest falsifying
+    change is located by binary search; the linear scan is kept as a fallback
+    for degenerate domains. -/
 def explainLitFast (init : Array DomC) (st : EngineState p T) (l : Literal) :
     Option CItem :=
-  if (init.getD (atomSlot l.atom) DomC.empty).evalLit l == some false then
+  if (init.getD (atomSlot l.atom) DomC.empty).falsifiesLit l then
     some { lit := l, pos := st.trail.size, level := 0, cidx := 0 }
   else
-    let a := st.changeList (atomSlot l.atom)
-    findExplainIdx st (atomSlot l.atom) l a.size 0
+    let s := atomSlot l.atom
+    let a := st.changeList s
+    let live := st.doms.getD s DomC.empty
+    if live.lo?.isSome then
+      match findExplainIdxBinCached a st.trail live l 0 a.size none a.size with
+      | some i =>
+          match a[i]? with
+          | some pos =>
+              match st.trail[pos]? with
+              | some e => some { lit := l, pos := pos, level := e.level, cidx := i }
+              | none => findExplainIdxCached a st.trail live l a.size 0
+          | none => findExplainIdxCached a st.trail live l a.size 0
+      | none => findExplainIdxCached a st.trail live l a.size 0
+    else findExplainIdxCached a st.trail live l a.size 0
 
 theorem findExplainIdx_lit {st : EngineState p T} {s : Slot} {l : Literal}
     {fuel i : Nat} {it : CItem}
@@ -243,6 +529,31 @@ theorem findExplainIdx_lit {st : EngineState p T} {s : Slot} {l : Literal}
         · exact ih h
       · simp at h
 
+theorem findExplainIdxCached_lit {a : Array Nat} {tr : Array Entry} {live : DomC}
+    {l : Literal} {fuel i : Nat} {it : CItem}
+    (h : findExplainIdxCached a tr live l fuel i = some it) : it.lit = l := by
+  induction fuel generalizing i with
+  | zero => simp [findExplainIdxCached] at h
+  | succ f ih =>
+      unfold findExplainIdxCached at h
+      split at h
+      · split at h
+        · split at h
+          · dsimp only at h
+            split at h
+            · simp only [Option.some.injEq] at h
+              cases h
+              rfl
+            · exact ih h
+          · dsimp only at h
+            split at h
+            · simp only [Option.some.injEq] at h
+              cases h
+              rfl
+            · exact ih h
+        · exact ih h
+      · simp at h
+
 theorem explainLitFast_lit {init : Array DomC} {st : EngineState p T}
     {l : Literal} {it : CItem} (h : explainLitFast init st l = some it) :
     it.lit = l := by
@@ -251,7 +562,18 @@ theorem explainLitFast_lit {init : Array DomC} {st : EngineState p T}
   · simp only [Option.some.injEq] at h
     subst h
     rfl
-  · exact findExplainIdx_lit h
+  · dsimp only at h
+    split at h
+    · split at h
+      · split at h
+        · split at h
+          · simp only [Option.some.injEq] at h
+            subst h
+            rfl
+          · exact findExplainIdxCached_lit h
+        · exact findExplainIdxCached_lit h
+      · exact findExplainIdxCached_lit h
+    · exact findExplainIdxCached_lit h
 theorem findExplainIdx_eq_findExplainList_aux {init : Array DomC} {st : EngineState p T}
     (hhist : SlotHistory init st) (hTI : TrailInv st) (s : Slot) (l : Literal) :
     ∀ (fuel i : Nat), i + fuel = (st.changeList s).size →
@@ -328,20 +650,54 @@ theorem findExplainIdx_eq_findExplainList {init : Array DomC} {st : EngineState 
 falsifying change), so the two explanations returned on any reachable state
 are identical. -/
 theorem explainLitFast_eq_explainLit {init : Array DomC} {st : EngineState p T}
-    (hhist : SlotHistory init st) (hTI : TrailInv st) (l : Literal) :
+    (hhist : SlotHistory init st) (hTI : TrailInv st)
+    (hWF : ∀ s, (init.getD s DomC.empty).WF) (l : Literal) :
     explainLitFast init st l = explainLit init st l := by
   unfold explainLitFast explainLit
   simp only [Array.getD_eq_getElem?_getD]
-  by_cases h : (init[atomSlot l.atom]?.getD DomC.empty).evalLit l = some false
-  · have hb : ((init[atomSlot l.atom]?.getD DomC.empty).evalLit l ==
-        some false) = true := by simp [h]
-    simp [hb]
-  · have hb : ((init[atomSlot l.atom]?.getD DomC.empty).evalLit l ==
+  by_cases h : (init[atomSlot l.atom]?.getD DomC.empty).falsifiesLit l = true
+  · have he := (DomC.falsifiesLit_eq _ _).mp h
+    have hb : ((init[atomSlot l.atom]?.getD DomC.empty).evalLit l ==
+        some false) = true := by simp [he]
+    simp [h, hb]
+  · have hf : (init[atomSlot l.atom]?.getD DomC.empty).falsifiesLit l = false := by
+      rw [Bool.eq_false_iff]
+      exact h
+    have hne : (init[atomSlot l.atom]?.getD DomC.empty).evalLit l ≠ some false := by
+      intro he
+      exact h ((DomC.falsifiesLit_eq _ _).mpr he)
+    have hb : ((init[atomSlot l.atom]?.getD DomC.empty).evalLit l ==
         some false) = false := by
       rw [Bool.eq_false_iff]
       intro ht
-      exact h (beq_iff_eq.mp ht)
-    simp [hb, findExplainIdx_eq_findExplainList hhist hTI (atomSlot l.atom) l]
+      exact hne (beq_iff_eq.mp ht)
+    simp only [hf, hb, Bool.false_eq_true, ite_false]
+    rw [← findExplainIdx_eq_findExplainList hhist hTI (atomSlot l.atom) l]
+    rw [← findExplainIdxCached_eq_getElem? st (atomSlot l.atom) l
+      (st.changeList (atomSlot l.atom)).size 0]
+    by_cases hlive : ((st.doms[atomSlot l.atom]?).getD DomC.empty).lo?.isSome = true
+    · rw [if_pos hlive]
+      have hliveG : (st.doms.getD (atomSlot l.atom) DomC.empty).lo?.isSome = true := by
+        simpa only [Array.getD_eq_getElem?_getD] using hlive
+      cases hbin : findExplainIdxBinCached (st.changeList (atomSlot l.atom)) st.trail
+          ((st.doms[atomSlot l.atom]?).getD DomC.empty) l 0
+          (st.changeList (atomSlot l.atom)).size none
+          (st.changeList (atomSlot l.atom)).size with
+      | none => rfl
+      | some b =>
+          obtain ⟨hbN, p, e, hap, hep, hc⟩ :=
+            findExplainIdxBinCached_some (init := init) (st := st)
+              (s := atomSlot l.atom) (l := l) hhist hTI
+              (hWF (atomSlot l.atom)) hliveG
+              (b := b) (by simpa only [Array.getD_eq_getElem?_getD] using hbin)
+          have hc' : findExplainIdxCached (st.changeList (atomSlot l.atom)) st.trail
+              ((st.doms[atomSlot l.atom]?).getD DomC.empty) l
+              (st.changeList (atomSlot l.atom)).size 0 =
+              some { lit := l, pos := p, level := e.level, cidx := b } := by
+            simpa only [Array.getD_eq_getElem?_getD] using hc
+          simp only [hap, hep]
+          rw [hc']
+    · rw [if_neg hlive]
 
 
 
@@ -714,11 +1070,53 @@ theorem initSlotRangeB_spec {p : CompiledProblem DomConstraint} {s : Nat}
 
 /-- The literal is false on the current live domains. -/
 def domFalseB (st : EngineState p T) (l : Literal) : Bool :=
-  (st.doms.getD (atomSlot l.atom) DomC.empty).evalLit l == some false
+  (st.doms.getD (atomSlot l.atom) DomC.empty).falsifiesLit l
 
 theorem domFalseB_spec {st : EngineState p T} {l : Literal} (h : domFalseB st l = true) :
     (st.doms.getD (atomSlot l.atom) DomC.empty).evalLit l = some false :=
-  beq_iff_eq.mp h
+  (DomC.falsifiesLit_eq _ _).mp h
+
+/-- The post-domain at a listed change is the entry's own undo image with its
+literal applied.  This is the `itemCheckB` form of
+`postDomAt_entry_spec`: it needs only `SlotHistory`, not `TrailInv`, because
+the entry witnessing the change is supplied directly. -/
+theorem postDomAt_eq_applyLit_of_entry {init : Array DomC} {st : EngineState p T}
+    (hhist : SlotHistory init st) {s : Slot} {k pos : Nat} {e : Entry}
+    (hk : k < (st.changeList s).size)
+    (hcl : (st.changeList s).getD k 0 = pos)
+    (he : st.trail[pos]? = some e) :
+    postDomAt st s k = e.prev.applyLit e.lit.lit := by
+  have hprevCur : e.prev = domAfter init st s k := by
+    have hp := hhist.prev_eq s k hk
+    dsimp only at hp
+    have hgd : st.trail.getD ((st.changeList s).getD k 0) default = e := by
+      rw [hcl, Array.getD_eq_getElem?_getD, he]
+      rfl
+    rwa [hgd] at hp
+  have hstep : domAfter init st s (k + 1) =
+      (domAfter init st s k).applyLit e.lit.lit := by
+    rw [domAfter_succ init st s k hk]
+    unfold domStep
+    rw [hcl, he]
+  unfold postDomAt
+  dsimp only
+  by_cases hnext : k + 1 < (st.changeList s).size
+  · have hget : (st.changeList s)[k + 1]? =
+        some ((st.changeList s).getD (k + 1) 0) := by
+      rw [Array.getD_eq_getElem?_getD, Array.getElem?_eq_getElem hnext]
+      rfl
+    rw [hget]
+    dsimp only
+    have hp := hhist.prev_eq s (k + 1) hnext
+    dsimp only at hp
+    rw [hp, hstep, ← hprevCur]
+  · have hnone : (st.changeList s)[k + 1]? = none := by
+      rw [Array.getElem?_eq_none_iff]
+      omega
+    rw [hnone]
+    dsimp only
+    have hsize : k + 1 = (st.changeList s).size := by omega
+    rw [hhist.doms_eq s, ← hsize, hstep, ← hprevCur]
 
 /-- Decidable version of `ItemExplained`. -/
 def itemCheckB (p : CompiledProblem DomConstraint) (init : Array DomC)
@@ -731,7 +1129,7 @@ def itemCheckB (p : CompiledProblem DomConstraint) (init : Array DomC)
    | some e =>
        (e.level == it.level) && (e.slot == s) &&
        ((st.changeList s)[it.cidx]? == some it.pos) &&
-       ((e.prev.applyLit e.lit.lit).evalLit it.lit == some false)
+       (postDomAt st s it.cidx).falsifiesLit it.lit
    | none => false)
 
 /-- On a state with a consistent slot history, `itemCheckB` certifies
@@ -766,7 +1164,7 @@ theorem itemCheckB_spec {p : CompiledProblem DomConstraint} {init : Array DomC}
         rw [htr] at hbody
         have hbody' : e.level = it.level ∧ e.slot = atomSlot it.lit.atom ∧
             (st.changeList (atomSlot it.lit.atom))[it.cidx]? = some it.pos ∧
-            (e.prev.applyLit e.lit.lit).evalLit it.lit = some false := by
+            (postDomAt st (atomSlot it.lit.atom) it.cidx).falsifiesLit it.lit := by
           simpa [Bool.and_eq_true, beq_iff_eq, and_assoc] using hbody
         have hcget := hbody'.2.2.1
         have hk : it.cidx < (st.changeList (atomSlot it.lit.atom)).size :=
@@ -780,8 +1178,10 @@ theorem itemCheckB_spec {p : CompiledProblem DomConstraint} {init : Array DomC}
         have hprev : e.prev = domAfter init st (atomSlot it.lit.atom) it.cidx := by
           have hpv := hhist.prev_eq (atomSlot it.lit.atom) it.cidx hk
           simpa only [hgd, htgd] using hpv
+        have hpost := postDomAt_eq_applyLit_of_entry hhist hk hgd htr
+        rw [hpost] at hbody'
         exact ⟨e, rfl, hbody'.1, hbody'.2.1, hcget, hprev,
-          hbody'.2.2.2⟩
+          (DomC.falsifiesLit_eq _ _).mp hbody'.2.2.2⟩
 
 /-- A structural kind test for trail atoms on a slot: on a Boolean initial
 domain every literal is meaningful (Booleans have an integer view); on an
@@ -3392,30 +3792,30 @@ come from the same slot (`minWitnessB_slot_eq`), so scanning that bucket is
 equivalent to scanning the full kept list.  The twin is registered with
 `@[csimp]`; every proof keeps using `minGoL`. -/
 
-/-- Kept items together with a per-slot index of those same items. -/
+/-- Kept items (stored in reverse) together with a per-slot index of those
+same items, also in reverse kept order. -/
 structure MinState where
-  items : List CItem
+  itemsRev : List CItem
   bySlot : Std.HashMap Nat (List CItem)
 
-/-- Append `it` to its slot's bucket, preserving kept order. -/
+/-- Prepend `it` to its slot's bucket. -/
 def minStatePush (m : Std.HashMap Nat (List CItem)) (it : CItem) :
     Std.HashMap Nat (List CItem) :=
-  m.insert (atomSlot it.lit.atom)
-    (m.getD (atomSlot it.lit.atom) [] ++ [it])
+  m.insert (atomSlot it.lit.atom) (it :: m.getD (atomSlot it.lit.atom) [])
 
-/-- Index an existing kept list. -/
+/-- Index an existing kept list, storing it reversed. -/
 def MinState.ofList (acc : List CItem) : MinState :=
-  { items := acc, bySlot := acc.foldl minStatePush ∅ }
+  { itemsRev := acc.reverse, bySlot := acc.foldl minStatePush ∅ }
 
-/-- Every bucket is exactly the kept list filtered to that slot. -/
+/-- Every bucket is exactly the reversed kept list filtered to that slot. -/
 def MinState.Inv (a : MinState) : Prop :=
   ∀ s, a.bySlot.getD s [] =
-    a.items.filter (fun q => (atomSlot q.lit.atom == s))
+    a.itemsRev.filter (fun q => (atomSlot q.lit.atom == s))
 
 theorem minStatePush_getD (m : Std.HashMap Nat (List CItem)) (it : CItem) (s : Nat) :
     (minStatePush m it).getD s [] =
       if atomSlot it.lit.atom == s then
-        m.getD (atomSlot it.lit.atom) [] ++ [it]
+        it :: m.getD (atomSlot it.lit.atom) []
       else m.getD s [] := by
   unfold minStatePush
   exact Std.HashMap.getD_insert
@@ -3425,23 +3825,23 @@ theorem minState_fold_getD (l : List CItem) (m : Std.HashMap Nat (List CItem))
     (h : ∀ s, m.getD s [] = d.filter (fun q => (atomSlot q.lit.atom == s)))
     (s : Nat) :
     (l.foldl minStatePush m).getD s [] =
-      (d ++ l).filter (fun q => (atomSlot q.lit.atom == s)) := by
+      (l.reverse ++ d).filter (fun q => (atomSlot q.lit.atom == s)) := by
   induction l generalizing d m with
   | nil => simpa using h s
   | cons it rest ih =>
       have hstep : ∀ t, (minStatePush m it).getD t [] =
-          (d ++ [it]).filter (fun q => (atomSlot q.lit.atom == t)) := by
+          (it :: d).filter (fun q => (atomSlot q.lit.atom == t)) := by
         intro t
         rw [minStatePush_getD]
         by_cases ht : t = atomSlot it.lit.atom
         · subst t
-          simp [h (atomSlot it.lit.atom), List.filter_append]
+          simp [h (atomSlot it.lit.atom)]
         · have hbeq : (atomSlot it.lit.atom == t) = false := by
             rw [beq_eq_false_iff_ne]
             exact fun hs => ht hs.symm
-          simp [hbeq, h t, List.filter_append]
-      rw [← List.singleton_append, ← List.append_assoc]
-      exact ih (d := d ++ [it]) (m := minStatePush m it) hstep
+          simp [hbeq, h t]
+      have hrest := ih (d := it :: d) (m := minStatePush m it) hstep
+      simpa [List.reverse_cons, List.append_assoc] using hrest
 
 theorem MinState.inv_ofList (acc : List CItem) : (MinState.ofList acc).Inv := by
   intro s
@@ -3451,30 +3851,35 @@ theorem MinState.inv_ofList (acc : List CItem) : (MinState.ofList acc).Inv := by
     intro t
     rw [Std.HashMap.getD_empty]
     rfl
-  simpa using minState_fold_getD acc ∅ [] h0 s
+  have h := minState_fold_getD acc ∅ [] h0 s
+  simpa using h
 
 /-- One greedy step over the indexed state. -/
 def minStepA (init : Array DomC) (a : MinState) (it : CItem) : MinState :=
   let s := atomSlot it.lit.atom
   if (a.bySlot.getD s []).any (fun q => minWitnessB init q it) then a
   else
-    { items := a.items ++ [it]
+    { itemsRev := it :: a.itemsRev
       bySlot := minStatePush a.bySlot it }
 
 theorem minStepA_guard (init : Array DomC) (a : MinState) (h : a.Inv)
     (it : CItem) :
     (a.bySlot.getD (atomSlot it.lit.atom) []).any
         (fun q => minWitnessB init q it) =
-      a.items.any (fun q =>
+      a.itemsRev.any (fun q =>
         (atomSlot q.lit.atom == atomSlot it.lit.atom) && minWitnessB init q it) := by
   rw [h (atomSlot it.lit.atom), List.any_filter]
 
-theorem minStepA_items (init : Array DomC) (a : MinState) (h : a.Inv) (it : CItem) :
-    (minStepA init a it).items = minStepL init a.items it := by
+theorem minStepA_itemsRev (init : Array DomC) (a : MinState) (h : a.Inv)
+    (it : CItem) (acc : List CItem) (hacc : a.itemsRev = acc.reverse) :
+    (minStepA init a it).itemsRev = (minStepL init acc it).reverse := by
   have hg := minStepA_guard init a h it
   simp only [minStepA, minStepL]
-  rw [hg]
-  split <;> rfl
+  rw [hg, hacc]
+  simp only [List.any_reverse]
+  split
+  · exact hacc
+  · simp
 
 theorem minStepA_inv (init : Array DomC) (a : MinState) (h : a.Inv) (it : CItem) :
     (minStepA init a it).Inv := by
@@ -3486,46 +3891,47 @@ theorem minStepA_inv (init : Array DomC) (a : MinState) (h : a.Inv) (it : CItem)
     · subst t
       rw [minStatePush_getD]
       simp only [beq_self_eq_true, ite_true]
-      rw [h (atomSlot it.lit.atom), List.filter_append]
+      rw [h (atomSlot it.lit.atom)]
       simp
     · have hbeq : (atomSlot it.lit.atom == t) = false := by
         rw [beq_eq_false_iff_ne]
         exact fun hs => ht hs.symm
       rw [minStatePush_getD]
       simp only [hbeq]
-      rw [h t, List.filter_append]
+      rw [h t]
       simp [hbeq]
 
-/-- Greedy minimization over the indexed state. -/
+/-- Greedy minimization over the indexed state, returning the kept items in
+reverse order. -/
 def minGoA (init : Array DomC) (a : MinState) : List CItem → List CItem
-  | [] => a.items
+  | [] => a.itemsRev
   | it :: rest => minGoA init (minStepA init a it) rest
 
 theorem minGoA_eq_minGoL (init : Array DomC) (rest : List CItem) :
-    ∀ (a : MinState) (acc : List CItem), a.items = acc → a.Inv →
-      minGoA init a rest = minGoL init acc rest := by
+    ∀ (a : MinState) (acc : List CItem), a.itemsRev = acc.reverse → a.Inv →
+      minGoA init a rest = (minGoL init acc rest).reverse := by
   induction rest with
   | nil =>
       intro a acc hitems _
       simp [minGoA, minGoL, hitems]
   | cons it rest ih =>
       intro a acc hitems hinv
-      have hstep := minStepA_items init a hinv it
+      have hstep := minStepA_itemsRev init a hinv it acc hitems
       have hinv' := minStepA_inv init a hinv it
       show minGoA init (minStepA init a it) rest =
-        minGoL init (minStepL init acc it) rest
-      exact ih (minStepA init a it) (minStepL init acc it)
-        (by rw [hstep, hitems]) hinv'
+        (minGoL init (minStepL init acc it) rest).reverse
+      exact ih (minStepA init a it) (minStepL init acc it) hstep hinv'
 
 /-- The map-backed minimizer returns exactly `minGoL`'s list. -/
 def minGoFast (init : Array DomC) (acc rest : List CItem) : List CItem :=
-  minGoA init (MinState.ofList acc) rest
+  (minGoA init (MinState.ofList acc) rest).reverse
 
 /-- Compiled code uses the map-backed minimizer; proofs keep `minGoL`. -/
 @[csimp] theorem minGoL_eq_minGoFast : @minGoL = @minGoFast := by
   funext init acc rest
-  exact (minGoA_eq_minGoL init rest (MinState.ofList acc) acc rfl
-    (MinState.inv_ofList acc)).symm
+  have h := minGoA_eq_minGoL init rest (MinState.ofList acc) acc rfl
+    (MinState.inv_ofList acc)
+  simp [minGoFast, h]
 
 /-- Item order for minimization: the asserting item first, when present. -/
 def minimizeOrder (items : Array CItem) (assertIdx : Option Nat) : List CItem :=

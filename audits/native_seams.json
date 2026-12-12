@@ -245,6 +245,17 @@
   },
   {
    "kind": "csimp",
+   "ref": "LeanFzn.Solver.Propagation.litEqB",
+   "impl": "LeanFzn.Engine.litEqFast",
+   "file": "LeanFzn/Engine/Lit.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.litEqB_eq_litEqFast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
    "ref": "LeanFzn.Engine.lowestBit",
    "impl": "LeanFzn.Engine.lowestBitFast",
    "file": "LeanFzn/Engine/Bits.lean",
@@ -263,6 +274,17 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.minGoL_eq_minGoFast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.dropChangeFrom",
+   "impl": "LeanFzn.Engine.dropChangeFromFast",
+   "file": "LeanFzn/Engine/Trail.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.dropChangeFrom_eq_fast",
    "implAlt": null
   },
   {

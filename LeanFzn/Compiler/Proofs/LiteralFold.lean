@@ -319,8 +319,7 @@ theorem wf_groundFold {m : Model} (hwf : WellFormed fullSig m)
             simp [falseConstraint, falseConstraint_sig]
           · simp [falseConstraint, Expr.eval, BasicExpr.eval,
               BasicLiteral.denote]
-          · exact fullDecodes_true_of_not_mem_globals
-              int_lin_le_not_globals _ _
+          · exact fullDecodes_linear_of_len_eq int_lin_le_not_globals _ _ rfl
       · rename_i hmem
         simp only [List.mem_singleton] at hfold
         subst c'
@@ -1082,6 +1081,28 @@ theorem setCard_wf {m : Model} (hpred : m.predicates = [])
     obtain ⟨params, hpsig, hpca⟩ := hwf.constraintsChecked ⟨cn, cargs, canns⟩ hc
     exact ⟨params, hpsig, hpca⟩
 
+/-- A literal-reification rewrite either produces a non-linear predicate or
+    drops the `true` literal of an `int_lin_*_reif` call, keeping the paired
+    arrays in place. -/
+theorem reifScalar_linear {c d : ConstraintItem} (h : reifScalar c = some d) :
+    d.name.name ∉ linearPairNames ∨
+      (c.name.name ∈ linearPairNames ∧ d.name.name ∈ linearPairNames ∧
+        c.args = d.args ++ [.basic (.lit (.bool true))]) := by
+  obtain ⟨cn, cargs, canns⟩ := c
+  unfold reifScalar at h
+  split at h
+  all_goals first
+    | (cases h; done)
+    | skip
+  all_goals
+    rename_i heqn heqa
+    rw [← Option.some.inj h]
+    dsimp only at heqn heqa ⊢
+  all_goals first
+    | (left; split <;> decide)
+    | (left; decide)
+    | (right; subst heqa; exact ⟨by rw [heqn]; decide, by decide, rfl⟩)
+
 /-- The literal-result rewrite preserves static checking: the rewritten
     constraint is well-formed whenever the source one is. -/
 theorem reifScalar_wf {m : Model} (hpred : m.predicates = [])
@@ -1365,7 +1386,26 @@ theorem wf_reifFold {m : Model} (hwf : WellFormed fullSig m)
           | cases hsome
       refine ⟨params, ?_, vs, hpca, hev, ?_⟩
       · rw [hsig]; exact hpsig
-      · exact fullDecodes_true_of_not_mem_globals hng _ _
+      · rcases reifScalar_linear hsome with hnl | ⟨hcl, hdl, hargs⟩
+        · exact fullDecodes_true_of_not_mem_globals hng hnl _ _
+        · -- `int_lin_*_reif(as, xs, k, true)` became `int_lin_*(as, xs, k)`:
+          -- the source call's gate already compared the same arrays.
+          obtain ⟨_, _, vs0, _, hev0, hdec0⟩ := hwf.constraintsDecode c hc
+          have hcng : c.name.name ∉ globalsNames := by
+            simp only [linearPairNames, List.mem_cons, List.not_mem_nil,
+              or_false] at hcl
+            rcases hcl with h | h | h | h | h | h | h | h <;> rw [h] <;> decide
+          rw [hargs, List.mapM_append] at hev0
+          have hev' : d.args.mapM (Expr.eval m.shapeStore) = some vs := hev
+          rw [hev'] at hev0
+          simp only [List.mapM_cons, List.mapM_nil, Expr.eval, BasicExpr.eval,
+            BasicLiteral.denote, Option.bind_eq_bind, Option.bind_some,
+            Option.pure_def] at hev0
+          cases hev0
+          rw [fullDecodes_eq_linear_of_not_mem_globals hcng,
+            linearDecodes_drop_last hcl hdl vs (by intro ys h; cases h)] at hdec0
+          rw [fullDecodes_eq_linear_of_not_mem_globals hng]
+          exact hdec0
     · rename_i hnone
       rw [List.mem_singleton] at hfold
       subst c'
@@ -1407,7 +1447,8 @@ theorem wf_setCard {m : Model} (hwf : WellFormed fullSig m)
       obtain ⟨vs, hev⟩ := exists_mapM_eval_of_forall2
         (m := foldSetCardModel m) hnd hpca
       exact ⟨params, hpsig, vs, hpca, hev,
-        fullDecodes_true_of_not_mem_globals int_eq_not_globals _ _⟩
+        fullDecodes_true_of_not_mem_globals int_eq_not_globals
+          (by decide) _ _⟩
     · simp only [List.cons.injEq, and_true] at hsingle
       subst c'
       obtain ⟨params, hsig, vs, hF, hev, hdec⟩ := hwf.constraintsDecode c hc

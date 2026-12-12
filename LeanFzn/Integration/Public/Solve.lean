@@ -51,7 +51,7 @@ second solve.  A give-up carries its diagnostic cause in the public reason
 string; the cause never changes the verdict. -/
 def solveModelWithStats (m : Model) (o : SearchConfig := {}) (fuel : Nat := coreFuel) :
     Result × EngineStats :=
-  match compileModelFull m with
+  match compileModelExternal m with
   | .error e => (.unsupported e, {})
   | .ok p =>
       if gateOkFast (propagationProblem p) then
@@ -93,7 +93,7 @@ theorem solveModel_sat_correct {m : Model} {o : SearchConfig} {fuel : Nat} {stor
     Satisfies fullSig fullInterp m store := by
   unfold solveModel at h
   unfold solveModelWithStats at h
-  cases hc : compileModelFull m with
+  cases hc : compileModelExternal m with
   | error e => simp [hc] at h
   | ok p =>
       simp only [hc] at h
@@ -105,7 +105,7 @@ theorem solveModel_sat_correct {m : Model} {o : SearchConfig} {fuel : Nat} {stor
               simp [hs] at h
               cases h
               obtain ⟨hm, ha⟩ := coreSolveFullPre_sat hs
-              exact ⟨hwf, (compileFull_exact hc hwf hm ha).1⟩
+              exact ⟨hwf, (compileModelExternal_exact hc hwf hm ha).1⟩
           | unsat => simp [hs] at h
           | gaveUp => simp [hs] at h
       · cases h
@@ -115,7 +115,7 @@ theorem solveModel_unsat_correct {m : Model} {o : SearchConfig} {fuel : Nat}
     ¬ ∃ store, Satisfies fullSig fullInterp m store ∧ LeanFzn.Semantics.ParamHonest m store := by
   unfold solveModel at h
   unfold solveModelWithStats at h
-  cases hc : compileModelFull m with
+  cases hc : compileModelExternal m with
   | error e => simp [hc] at h
   | ok p =>
       simp only [hc] at h
@@ -126,7 +126,7 @@ theorem solveModel_unsat_correct {m : Model} {o : SearchConfig} {fuel : Nat}
           | sat a => simp [hs] at h
           | unsat =>
               rintro ⟨store, hsat, hp⟩
-              obtain ⟨a, hm, ha⟩ := compileFull_covers hc hwf hsat.2 hp
+              obtain ⟨a, hm, ha⟩ := compileModelExternal_covers hc hwf hsat.2 hp
               have hn := coreSolveFullPre_unsat (p := p) (o := o) (prev := none)
                 (fuel := fuel) (st := st) (by rw [hs]) a hm
               rw [ha] at hn

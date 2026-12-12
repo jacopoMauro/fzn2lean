@@ -7,6 +7,7 @@ local file server or a pre-populated download directory.
 """
 from __future__ import annotations
 
+import json
 import os
 import runpy
 import shutil
@@ -273,6 +274,36 @@ class FuzzRequiresOracle(unittest.TestCase):
                 env=env, text=True, capture_output=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("SKIP:", result.stdout)
+
+    def test_extra_model_only_replay_reports_missing_generator_families(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            binary = write_exec(folder / "leanfzn", """\
+import sys
+if sys.argv[1] == "solve":
+    print("x = 1;\\n----------")
+""")
+            write_exec(folder / "fzn-gecode", 'print("x = 1;\\n----------\\n==========")\n')
+            model = folder / "replay.fzn"
+            model.write_text("var 1..1: x :: output_var;\nsolve satisfy;\n")
+            out = folder / "out"
+            result = subprocess.run(
+                ["python3", "-B", str(ROOT / "audits/coverage_fuzz.py"),
+                 "--require-oracle", "--seeds", "0", "--no-reduce",
+                 "--extra-model", str(model), "--binary", str(binary),
+                 "--out", str(out)],
+                env=clean_env(PATH=f"{folder}{os.pathsep}{os.environ['PATH']}"),
+                text=True, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            counts = json.loads((out / "report.json").read_text())["counts"]
+            self.assertEqual(counts["agree"], 1)
+            self.assertEqual(list(counts["by_family"]), ["extra"])
+            self.assertFalse(counts["families_all_present"])
+            missing = [name for name, _ in FUZZ["GROUPS"]]
+            self.assertEqual(counts["missing_families"], missing)
+            summary = (out / "summary.txt").read_text().splitlines()
+            self.assertIn("FUZZ FAMILIES extra=1/1", summary)
+            self.assertIn(f"FUZZ FAMILIES-MISSING {','.join(missing)}", summary)
 
     def test_family_accounting_covers_every_generator(self):
         names = FUZZ["family_names"] if "family_names" in FUZZ else None

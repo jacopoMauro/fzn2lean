@@ -255,8 +255,8 @@ def realChecks (st : St) : IO St := do
               (u.pin :: c.ranks.tail) u.pred u.y
             st ← st.check s!"{path}: rejects dropped rank row"
               (refused (dropExact p target))
-            st ← st.check s!"{path}: rejects altered rank row"
-              (refused (retargetPred p target ((u.pred + 1) % c.n)))
+            st ← st.check s!"{path}: rejects duplicate-predecessor rank row"
+              (refused (retargetPred p target c.units[(i + 1) % c.n]!.pred))
   pure st
 
 def run : IO UInt32 := do

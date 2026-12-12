@@ -81,7 +81,7 @@ theorem expandPlan_keep {taken : List String} :
             rename_i v v2 hpin hpin2
             cases hrec2 : expandPlan taken
                 (auxs ++ [(auxName taken auxs.length, [v]),
-                   ((auxName taken auxs.length).push '$', [v2])]) rest with
+                   (auxName taken (auxs.length + 1), [v2])]) rest with
             | mk auxs2 cs2 =>
                 simp only [hrec2] at h
                 obtain ⟨h1, h2⟩ : auxs2 = auxs' ∧ _ = cs' := by
@@ -89,7 +89,7 @@ theorem expandPlan_keep {taken : List String} :
                 subst h1 h2
                 exact List.mem_append.mpr (Or.inr
                   (ih (auxs ++ [(auxName taken auxs.length, [v]),
-                     ((auxName taken auxs.length).push '$', [v2])]) auxs2 cs2
+                     (auxName taken (auxs.length + 1), [v2])]) auxs2 cs2
                     hrec2 c htl hshape))
           · -- ONE aux slot
             -- the arm's binders: the VALUE first (the match binder),
