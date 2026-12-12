@@ -1271,6 +1271,14 @@ theorem initState_propsSound {p : CompiledProblem DomConstraint} {T : LitTable}
 def annotPrioArray (p : CompiledProblem DomConstraint) : Array Nat :=
   (annotPrio p.source p.names).toArray
 
+/-- The slot priority vector `selectSlot` reads: the annotation priorities
+under `--var=annot`, and otherwise the `definedTier` (`0` for `defines_var`
+targets, `1` elsewhere), so defined variables are decided last. -/
+def configPrio (p : CompiledProblem DomConstraint) (o : SearchConfig) :
+    Array Nat :=
+  if o.var == .annot then annotPrioArray p
+  else (definedTier p.source p.names).toArray
+
 /-! ## Conflict activity (N12)
 
 `activity` is a pure policy score: it is read by `selectSlot` under
@@ -1357,7 +1365,9 @@ theorem bumpWeightLits_histInv {init : Array DomC} {st : EngineState p T}
   HistInv.congr h rfl rfl (fun _ => rfl) rfl rfl rfl rfl
 
 /-- Select the next unfixed slot.  `minc` is the default; `annot` uses the
-priority vector and falls back to `minc` inside a band; `act` and `domwdeg`
+priority vector and falls back to `minc` inside a band.  The other strategies
+first prefer the higher `prio` tier (`configPrio`: slots that are not
+`defines_var` targets), then apply their own rule: `act` and `domwdeg`
 take the highest activity and break ties by `minc` (smallest domain, then
 lowest index); `wdeg` minimises `size / (weight + 1)`, tie-breaking by
 smallest domain and then lowest index.  The scan only ever considers
@@ -1374,7 +1384,9 @@ def selectSlot (p : CompiledProblem DomConstraint) (st : EngineState p T)
           match best with
           | none => true
           | some _ =>
-              if o.var == .act || o.var == .domwdeg then
+              let pi := prio.getD i 0
+              if o.var != .annot && pi != bestPrio then decide (pi > bestPrio)
+              else if o.var == .act || o.var == .domwdeg then
                 let ai := activityGet st i
                 if ai != bestAct then decide (ai > bestAct)
                 else decide (sz < bestSize)
@@ -2595,7 +2607,7 @@ def coreSolveFullWithBundled (p : CompiledProblem DomConstraint)
   | some es =>
       let st0 := es.st
       let stSeed := seedPhases st0 prev
-      let prio := annotPrioArray p
+      let prio := configPrio p o
       let orders := configOrders p o
       coreSolveFrom p {} o stSeed
         ((seedPhases_rootInv es.root prev).init_congr (seedPhases_doms st0 prev))

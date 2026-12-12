@@ -8,7 +8,7 @@ Usage:
 Rules
 -----
 1. Every tracked file under `audits/`, `Tests/` and `specification/` (the
-   vendored `specification/minizinc-2.10.1/` review pages excluded) must be
+   vendored `specification/minizinc-2.11.0/` review pages excluded) must be
    referenced by something maintained in the repository: a script, a Lake
    target, a Lean `import`, CI, a Python/Lean test, or a maintained Markdown
    document.  A reference is the file's repository-relative path or, for
@@ -38,7 +38,7 @@ SCANNED_TREES = ("audits", "Tests", "specification")
 # <path>: <one-line justification>.  A file never references itself by name: a
 # document that only cites its own path (a README pointing at itself) does not
 # justify its existence.
-EXCLUDED_PREFIXES = ("specification/minizinc-2.10.1/",)
+EXCLUDED_PREFIXES = ("specification/minizinc-2.11.0/",)
 EXCLUDED_ROOTS = ("tmp/",)
 FORBIDDEN_TRACKED_NAMES = ("prompt.md", "plan.md")
 

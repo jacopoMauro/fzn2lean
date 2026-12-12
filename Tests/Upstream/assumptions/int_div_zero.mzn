@@ -1,6 +1,6 @@
 % G2 — the divisor-zero boundary.
 %
-% MiniZinc 2.10.1 handbook: `int_div(x,y,z)` constrains `x / y = z` with
+% MiniZinc 2.11.0 handbook: `int_div(x,y,z)` constrains `x / y = z` with
 % truncation and says nothing about `y = 0`; the driver rejects it at
 % evaluation time with "division by zero".  The Lean interpretation
 % (`stdInterp "int_div"`, "int_mod") guards the equation by `b != 0`, so the

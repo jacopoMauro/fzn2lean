@@ -22,7 +22,7 @@ failing() { fail=1; summary "$*: FAIL"; }
 # --------------------------------------------------- 0. independent oracles
 # The oracle section below is evidence only if the oracles actually run, so a
 # missing oracle is a failed gate, not a skip.  The oracles are the pinned
-# MiniZinc 2.10.1 bundle in tmp/oracles/ (audits/install_oracles.sh) or an
+# MiniZinc 2.11.0 bundle in tmp/oracles/ (audits/install_oracles.sh) or an
 # equivalent install the caller put on PATH.  LEANFZN_ALLOW_NO_ORACLE=1
 # records INCOMPLETE and continues; the exit status is still non-zero because
 # the gate's completion condition was not met.

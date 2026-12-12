@@ -8,7 +8,7 @@
 #   --- end ---           record terminator
 #
 # Every record below was produced by `make_expected.py` against
-# MiniZinc 2.10.1 (build 33348285743) and is replayed by run.sh;
+# MiniZinc 2.11.0 (build 44217507450) and is replayed by run.sh;
 # the values are what MiniZinc *evaluated*, not a property assertion.
 
 === int_div.mzn ===

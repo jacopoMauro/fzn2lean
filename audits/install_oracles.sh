@@ -6,12 +6,12 @@
 #   bash audits/install_oracles.sh --check    # verify an existing install only
 #   bash audits/install_oracles.sh --print-env
 #
-# Installs the official MiniZinc 2.10.1 command-line bundle (the release tag
-# matching libminizinc commit c3448c48e7f05f13805616cfd1b9e94972eef58c) with
+# Installs the official MiniZinc 2.11.0 command-line bundle (the release tag
+# matching libminizinc commit aac81d56847356090a4d915576e8719d196a1395) with
 # its bundled Gecode FlatZinc interpreter into a gitignored prefix:
 #
 #   tmp/oracles/minizinc/bin/minizinc      (MiniZinc to FlatZinc converter)
-#   tmp/oracles/minizinc/bin/fzn-gecode    (Gecode 6.4.0 FlatZinc interpreter)
+#   tmp/oracles/minizinc/bin/fzn-gecode    (Gecode 6.6.0 FlatZinc interpreter)
 #   tmp/oracles/minizinc/lib/              (bundled Qt + GL runtime)
 #   tmp/oracles/minizinc/share/minizinc/   (std library and solver registrations)
 #
@@ -46,13 +46,13 @@ esac
 DOWNLOAD_DIR="$PREFIX/downloads"
 MZN_DIR="$PREFIX/minizinc"
 
-MZN_VERSION="2.10.1"
+MZN_VERSION="2.11.0"
 MZN_ASSET="MiniZincIDE-${MZN_VERSION}-x86_64-linux-gnu.tgz"
 MZN_URL="https://github.com/MiniZinc/MiniZincIDE/releases/download/${MZN_VERSION}/${MZN_ASSET}"
 MZN_TOP="MiniZincIDE-${MZN_VERSION}-x86_64-linux-gnu"
-MZN_SHA256="b63dd88491d47b05d0eb0ff4aa1112d1e6f77292c023800b20b98851458ce01c"
+MZN_SHA256="91d8d806ed632e5ff6d911c2773cdc3fce9549f0147b39477524c11b22e858fe"
 
-GECODE_STRING="Gecode 6.4.0"
+GECODE_STRING="Gecode 6.6.0"
 
 # Ubuntu 24.04 (noble) libglvnd binary packages on the main amd64 pool.  The
 # bundle's Qt/GL binaries need libEGL.so.1, libGL.so.1, libGLX.so.0 and
@@ -130,7 +130,7 @@ verify() {  # verify the current install; die on any problem
     *) die "minizinc --version is not $MZN_VERSION: $version" ;;
   esac
   # fzn-gecode has no --version flag (it exits 1); its banner on `-help`
-  # prints " - Version: 6.4.0" under "Gecode FlatZinc interpreter".
+  # prints " - Version: 6.6.0" under "Gecode FlatZinc interpreter".
   local gecode
   gecode="$(oracle_env; fzn-gecode -help 2>&1 || true)"
   case "$gecode" in
@@ -140,8 +140,8 @@ verify() {  # verify the current install; die on any problem
   local solvers
   solvers="$(oracle_env; minizinc --solvers 2>&1)"
   case "$solvers" in
-    *"Gecode 6.4.0"*) ;;
-    *) die "minizinc does not register the bundled Gecode 6.4.0 solver" ;;
+    *"$GECODE_STRING"*) ;;
+    *) die "minizinc does not register the bundled $GECODE_STRING solver" ;;
   esac
   # A trivial solve must produce a solution block, not just a banner.
   # fzn-gecode mmaps its input, so it gets a regular file (not stdin).

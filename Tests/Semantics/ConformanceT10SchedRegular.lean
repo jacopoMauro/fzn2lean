@@ -154,7 +154,7 @@ context, which MiniZinc turns into `false` (no matching write).  The
 outer loop is vacuous for `I = []`.  The only unconditional read is
 `O[i]` at `i ∈ index_set(I)`, so `I.length ≤ O.length` is the only
 length gate.  Upstream `Pi` is `reverse([P[j] == i | j in index_set(V)])
-++ [true]`, and `specification/minizinc-2.10.1/lib-globals-math.html`
+++ [true]`, and `specification/minizinc-2.11.0/lib-globals-math.html`
 §arg_max states "When breaking ties the least index is returned": the
 least `Pi` index is the **largest** `j ∈ index_set(V)`, i.e. the last
 write wins.  The Lean `filter … |>.reverse.head?` returns exactly that

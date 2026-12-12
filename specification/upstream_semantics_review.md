@@ -9,7 +9,7 @@ by a human reviewer.**
 ## What the library claims, and what it does not
 
 - `Upstream/Upstream.lean` defines `UpstreamHolds`, an independent reading of
-  the compiled FlatZinc families taken from the pinned MiniZinc 2.10.1
+  the compiled FlatZinc families taken from the pinned MiniZinc 2.11.0
   documentation and the `share/minizinc/std/*.mzn` decompositions. It imports
   `LeanFzn.Syntax.AST` only; `audits/check_module_boundaries.py` enforces
   that (the rule has been verified to reject a `Semantics` import).
@@ -25,7 +25,7 @@ by a human reviewer.**
 For every family in `upstreamNames`:
 
 1. The citation in the definition's docstring resolves to the pinned source
-   (`upstream_commit` of `specification/minizinc-2.10.1/semantic_conformance.json`)
+   (`upstream_commit` of `specification/minizinc-2.11.0/semantic_conformance.json`)
    and would be readable by a reviewer who knows only FlatZinc.
 2. The decoded-shape hypothesis (`IsInts`/`IsBools`/`IsConstSet`) is exactly
    the typing the FlatZinc signature guarantees — no stronger premise, no

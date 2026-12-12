@@ -1,6 +1,6 @@
 % G4 — integer power `pow` at corner exponents.
 %
-% MiniZinc 2.10.1 handbook, "Integer FlatZinc builtins": "int_pow(x,y,z)
+% MiniZinc 2.11.0 handbook, "Integer FlatZinc builtins": "int_pow(x,y,z)
 % Constrains z = x^y, z is constrained to 1 div pow(x, abs(y)) when y < 0."
 % The Lean interpretation `intPow` in `LeanFzn/Semantics/StdLib.lean` is
 % `if y < 0 then Int.tdiv 1 (x ^ (-y).toNat) else x ^ y.toNat`, and

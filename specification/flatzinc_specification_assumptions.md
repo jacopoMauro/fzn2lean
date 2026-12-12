@@ -5,9 +5,9 @@ changes accepted inputs, satisfying assignments, or the checker's treatment of
 a candidate solution. It distinguishes ambiguities in FlatZinc from choices
 in the checker interface, which FlatZinc does not specify.
 
-The reference is MiniZinc 2.10.1 at immutable commit
-`c3448c48e7f05f13805616cfd1b9e94972eef58c`; see
-[minizinc-2.10.1/README.md](minizinc-2.10.1/README.md). The entries below
+The reference is MiniZinc 2.11.0 at immutable commit
+`aac81d56847356090a4d915576e8719d196a1395`; see
+[minizinc-2.11.0/README.md](minizinc-2.11.0/README.md). The entries below
 concern the integer/Boolean/set fragment. Float-specific decisions are recorded
 in [flatzinc_float_specification.md](flatzinc_float_specification.md).
 
@@ -22,7 +22,7 @@ techniques, supported-name inventories, version pinning, and implementation
 bugs are not assumptions. Predicate definitions and their source citations
 belong in `LeanFzn/Semantics/StdLib.lean` and the `LeanFzn/Semantics/Globals/*` modules;
 the inventory belongs in
-[minizinc-2.10.1/predicates_and_globals_report.md](minizinc-2.10.1/predicates_and_globals_report.md).
+[minizinc-2.11.0/predicates_and_globals_report.md](minizinc-2.11.0/predicates_and_globals_report.md).
 Agreement between a Boolean checker and its project-defined proposition does
 not, by itself, establish agreement with the upstream specification.
 
@@ -370,7 +370,7 @@ value.
 The entries below record the G-series decisions cited by
 `LeanFzn/Semantics/StdLib.lean`: how the evaluator settles operator
 corner cases the handbook leaves open. Each was checked against
-MiniZinc 2.10.1 by a committed ground model under
+MiniZinc 2.11.0 by a committed ground model under
 `Tests/Upstream/assumptions/` (see that directory's README).
 
 ## G2. Truncated `int_div`/`int_mod` and the zero divisor
@@ -378,7 +378,7 @@ MiniZinc 2.10.1 by a committed ground model under
 **Unresolved question.** The handbook states `int_div(x,y,z)` constrains
 `x / y = z` "where z is rounded to the value closest to zero (i.e.,
 truncated)" and `int_mod(x,y,z)` constrains `x % y = z`
-(`minizinc-2.10.1/lib-flatzinc-int.html`), but it fixes neither the sign of a
+(`minizinc-2.11.0/lib-flatzinc-int.html`), but it fixes neither the sign of a
 negative remainder beyond truncation nor how either predicate behaves with
 `y = 0` — division by zero is an evaluation error in MiniZinc, not a
 satisfying assignment.
@@ -393,7 +393,7 @@ under the checker (fail closed) instead of an undefined value.
 
 **Chosen-policy example and rationale.** The ground model
 `Tests/Upstream/assumptions/int_div.mzn` has MiniZinc evaluate all four sign
-combinations (and `1 div 2`, `-1 div 2`); MiniZinc 2.10.1 prints
+combinations (and `1 div 2`, `-1 div 2`); MiniZinc 2.11.0 prints
 
 ```
 -7 div 2 = -3
@@ -441,7 +441,7 @@ executable twins (`stdInterpB`, `FznSolution.lean`'s `interpB`); the
 
 **Unresolved question.** The handbook's sentence for `int_pow(x,y,z)` is
 "Constrains z = x^y, z is constrained to 1 div pow(x, abs(y)) when y < 0"
-(`minizinc-2.10.1/lib-flatzinc-int.html`). It does not say whether `0 ^ 0` is
+(`minizinc-2.11.0/lib-flatzinc-int.html`). It does not say whether `0 ^ 0` is
 defined, and it leaves the value of `x ^ negative` to a truncated division
 whose divisor `pow(x, abs y)` is `0` when `x = 0`, an undefined expression.
 
@@ -457,7 +457,7 @@ values were checked with `pow`, which is what the FlatZinc `int_pow` constraint
 implements.
 
 **Chosen-policy example and rationale.** `Tests/Upstream/assumptions/int_pow.mzn`
-evaluates all twenty corner cases; MiniZinc 2.10.1 prints, among them,
+evaluates all twenty corner cases; MiniZinc 2.11.0 prints, among them,
 
 ```
 (0) ^ (0) = 1
@@ -501,7 +501,7 @@ argument. Upstream tests: `Tests/Upstream/assumptions/int_pow.mzn` and
 
 **Unresolved question.** The handbook defines `set_le(s,t)` and `set_lt(s,t)`
 as "lexicographic order of the sorted lists of elements"
-(`minizinc-2.10.1/lib-flatzinc-set.html`) but a FlatZinc set value can be
+(`minizinc-2.11.0/lib-flatzinc-set.html`) but a FlatZinc set value can be
 written as an enumeration whose order and repetition are not canonical, and
 as a reversed interval, so "the sorted list of elements" needs a definite
 normal form before it can order a pair.
@@ -518,7 +518,7 @@ the same comparison.
 
 **Chosen-policy example and rationale.**
 `Tests/Upstream/assumptions/set_le_lt.mzn` prints, per pair, `(s ≤ t, s < t)`;
-MiniZinc 2.10.1 prints
+MiniZinc 2.11.0 prints
 
 ```
 {1,3} <= {1,4} : true true
@@ -557,7 +557,7 @@ Upstream tests: `Tests/Upstream/assumptions/set_le_lt.mzn` and
 
 ## G6. `*_nonshifted` element variants coincide with the plain forms on `1..n` arrays
 
-**Unresolved question.** MiniZinc 2.10.1 defines the `_nonshifted` element
+**Unresolved question.** MiniZinc 2.11.0 defines the `_nonshifted` element
 constraints by *shifting* the index:
 `array_var_int_element_nonshifted(idx, xs, y)` is
 `array_var_int_element(idx - (min(index_set(xs)) - 1), array1d(xs), y)` (and
@@ -574,7 +574,7 @@ selects nothing and the predicate is false, exactly as for the plain form.
 
 **Chosen-policy example and rationale.** `Tests/Upstream/assumptions/element_nonshifted.mzn`
 asks MiniZinc's own redefinition to evaluate the nonshifted variant on the
-`1..n` array `[10, 20, 30]` at index `2`; MiniZinc 2.10.1 prints `20`, the
+`1..n` array `[10, 20, 30]` at index `2`; MiniZinc 2.11.0 prints `20`, the
 same value the plain `array_var_int_element(2, [10,20,30], 20)` gives and the
 value `valuesGet1` computes. On a `1..n` array the two forms are therefore
 interchangeable, which lets the interpreter give them one case.
@@ -603,7 +603,7 @@ agreement theorems. Upstream tests:
 ## G7. Linear builtins with paired arrays of different lengths are not well-formed
 
 **Unresolved question.** The handbook gives `int_lin_le(as, xs, y)` as
-"Constrains Σ as[i]*xs[i] ≤ y" (`minizinc-2.10.1/lib-flatzinc-int.html`), and
+"Constrains Σ as[i]*xs[i] ≤ y" (`minizinc-2.11.0/lib-flatzinc-int.html`), and
 likewise for `int_lin_eq`, `int_lin_ne`, their `_reif` forms and
 `bool_lin_eq`/`bool_lin_le` (`lib-flatzinc-bool.html`). The sum pairs `as[i]`
 with `xs[i]`, so it is only defined when the two arrays share an index set,
@@ -619,7 +619,7 @@ instead of judging a candidate solution. The interpreters keep their
 fail-closed reading (the sum is undefined, so the predicate is false), but
 that branch is unreachable for a well-formed model.
 
-**Chosen-policy example and rationale.** MiniZinc 2.10.1 gives no answer for
+**Chosen-policy example and rationale.** MiniZinc 2.11.0 gives no answer for
 these calls. `int_lin_le([3, -2], [], -1)` crashes the compiler with a
 segmentation fault, and `int_lin_le([0], [-2, -3], -1)` stops with
 "integer division by zero" (reproductions in
@@ -871,7 +871,7 @@ element or the minimum of an empty array and become false.
 ### C6. Restricted-row audit: two lifts and eleven retained premises
 
 Task C6 audited the thirteen restricted rows in
-`specification/minizinc-2.10.1/semantic_conformance.json` (review date
+`specification/minizinc-2.11.0/semantic_conformance.json` (review date
 6 December 2026). Two rows became `reviewed` because their only shape premise
 had already moved into a proved decoder gate and their remaining value premise
 is a proved admission gate:
@@ -927,7 +927,7 @@ premises are either refused outright (`excluded`) or checked by
 ## Solution assignment syntax and checker interface
 
 The solution language for the supported non-float fragment follows the pinned
-MiniZinc 2.10.1 handbook §4.3.3.1. Its independent, value-sensitive definition is
+MiniZinc 2.11.0 handbook §4.3.3.1. Its independent, value-sensitive definition is
 `SolutionGrammar` in `LeanFzn/Checker/SolutionGrammar.lean`; `ValidSolution`
 means that some sequence of entries has a derivation in that grammar. Neither
 predicate invokes the solution parser. As with `ValidFlatZinc`, lexical

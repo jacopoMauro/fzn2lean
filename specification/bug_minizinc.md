@@ -19,10 +19,20 @@ the GC2 decodability gates landed in C1 (`countingDecodes`, `packSchedDecodes`).
 
 ## Environment
 
-- MiniZinc 2.10.1, build 33348285743 (`tmp/oracles/minizinc/bin/minizinc`)
+The bugs below were found and reproduced with:
+
+- MiniZinc 2.10.1, build 33348285743
 - Gecode 6.4.0 (`fzn-gecode`), Chuffed 0.14.0 and OR-Tools CP-SAT 9.15, all
   as shipped in the same bundle
 - Linux x86_64
+
+The pinned oracle is now MiniZinc 2.11.0 with Gecode 6.6.0
+(`tmp/oracles/minizinc/`, see
+[minizinc-2.11.0/README.md](minizinc-2.11.0/README.md)). The standard-library
+decompositions these bugs involve are unchanged in 2.11.0, and the recorded
+finding witnesses still reproduce (`differential.py --check-witnesses`, 12
+December 2026). Bugs 1–17 have not yet been re-reproduced one by one against
+2.11.0 and its solver libraries.
 
 The bundle's `lib/` must be on `LD_LIBRARY_PATH` for `minizinc` only (exporting
 it globally breaks coreutils on this host):

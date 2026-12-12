@@ -4,20 +4,20 @@ Current state of the LeanFzn assurance story on `main`. It states what is
 certified, what each certificate's boundary is, what evidence exists and what
 remains open. It is rewritten at every landing; history is in git.
 
-Last updated: 12 December 2026. C0–C11 are on `main` up to `0b3e246`. The
-2–8 December follow-up work (G7/GC2 shape gates and the C6 restricted-row
-audit, fixed-variable propagation, certified finite-domain table encoding,
-n-ary max/min bounds, opt-in `fzn_all_different_int`, P0/P3 engine hot-path
-optimizations, and v1.0 R1–R3 CLI/wrapper/differential work) lands in the
-commit that carries this update (`v1.0 follow-up: shape gates, new encodings, CLI and differential work`).
-It is checked locally (below) but not yet validated for its committed revision.
+Last updated: 12 December 2026. C0–C11 and the 2–8 December follow-up work
+are on `main` (`f122223`, `v1.0 follow-up: shape gates, new encodings, CLI
+and differential work`), checked locally but not yet validated for that
+revision. The reference specification and oracle move from MiniZinc 2.10.1 /
+Gecode 6.4.0 to **MiniZinc 2.11.0 / Gecode 6.6.0** in the commit that carries
+this update (`Port the pinned specification and oracle to MiniZinc 2.11.0`);
+see `specification/minizinc-2.11.0/README.md` for the upgrade audit.
 Upstream review checklist rows remain unticked pending human review.
 
 ## What is certified
 
 All statements are relative to the project's formal semantics
 (`LeanFzn/Semantics`); upstream correspondence is tracked separately in
-`specification/minizinc-2.10.1/predicates_and_globals_report.md`.
+`specification/minizinc-2.11.0/predicates_and_globals_report.md`.
 
 | Layer | Certificate | Boundary |
 | --- | --- | --- |
@@ -113,6 +113,30 @@ run was not saved. No Lean source has changed since the run.
 `audits/run_release_gates.sh` has not been run on this work, and `run_gates.sh`
 has not been run from a clean checkout of the committed revision.
 
+### Oracle port to MiniZinc 2.11.0 / Gecode 6.6.0 (12 December 2026), logs `tmp/gates/mzn211-20261212/`
+
+Run on the working tree on top of `f122223` with the 2.11.0 oracle installed
+by `audits/install_oracles.sh`. Rows marked (†) were re-run after the
+defined-variables-last search change, on a `lake build leanfzn` (536 jobs)
+of the final tree.
+
+| Check | Result |
+| --- | --- |
+| Oracle install and `--check` | MiniZinc 2.11.0 (build 44217507450), Gecode 6.6.0, bundle SHA-256 verified |
+| Semantic inventory (`--require-clean --upstream-root` on the 2.11.0 source) | pass: 218 names, 281 rows; all 149 upstream evidence hashes match 2.11.0 |
+| Upstream citations + self-test | 39 citations verified against the 2.11.0 `std`; self-test 4/4 |
+| Repository-minimal, boundaries, gate usage, native seams | pass (184 support files; 305 modules; 14 entries) |
+| G-series assumption replay | 9/9 recorded values identical under 2.11.0 (`expected.txt` regenerated, only the version line changed) |
+| Differential self-test, `--check-witnesses` | pass; 10/10 recorded finding witnesses reproduce on Gecode 6.6.0 |
+| Differential quick suite | 988 agree, 0 disagree, 13 findings, 2 `upstream_shape`, 204 `lean_malformed`, 2 empty-edge, 0 uncovered (same as on 2.10.1); the checker side does not depend on the search change |
+| `--const-args --quick` | 212/212 agree |
+| `--solver-verdict --quick --instances 4` (†) | 1331 agree, 0 disagree, 0 oracle errors, 0 uncovered; 1036 solver agreements, 1049 witnesses checked, 304 `unsupported`, 0 contradictions (after the `int_pow` retry fix; before it, 9 `int_pow` oracle errors) |
+| Coverage fuzz vs Gecode 6.6.0 (200 seeds) (†) | 842 models, 842 agree, 0 unsupported, 0 hard failures |
+| Python suites | `Tests/Audits` 251 (1 skipped), `Tests/Architecture` 19; all 8 CLI suites (76 tests, with the new `test_defined_variables_are_decided_last`) (†) |
+| Engine test programs (†) | `tests_engine_dynamic`, `tests_engine_search` pass |
+| Quick suite (†) | 11/11 complete |
+| MiniZinc wrapper (`minizinc-wrapper/test.sh`) (†) | all checks pass, including `golomb -t 3000`, which failed before the search change |
+
 ### Static re-check: `fd83d6c` plus this documentation update (29 November)
 
 Repository-minimal, module boundaries, gate usage, semantic inventory
@@ -120,8 +144,9 @@ Repository-minimal, module boundaries, gate usage, semantic inventory
 `lake build LeanFzn Tests leanfzn` of `fd83d6c` passed (739 jobs). The axiom
 audit, native seams, differential, fuzz and release gates were not re-run.
 
-The independent oracles are the pinned MiniZinc 2.10.1 bundle with Gecode
-6.4.0 (`audits/install_oracles.sh`). A missing oracle fails the gate; it is
+The independent oracles are the pinned MiniZinc 2.11.0 bundle with Gecode
+6.6.0 (`audits/install_oracles.sh`); the tables above that name 2.10.1 or
+Gecode 6.4.0 ran on the previous pin. A missing oracle fails the gate; it is
 never a silent pass.
 
 ## Pending verification
@@ -153,6 +178,7 @@ change is **not** validated, and the tables above do not cover it.
 | `e364671` (`C11: prove output_var/output_array selection and add --all-vars (W8)`) | `Emit/Model.lean` (`outputVariables`, `emitSelectedSolution` sharing `isOutputDecl` with `Report/Basic.lean`), `Emit/TokenRoundTrip.lean`, `Emit/RoundTrip.lean` (`emitSelectedSolution_projection`, `emitSelectedSolution_filter_projection`), `Report/{Basic,Runtime,Proofs}.lean` (`renderSolutionTextFor`, `selected_entries_bind_of_gate`, `modelInfo_outputs_mem_iff`), `Cli/Main.lean` (`--all-vars` keeps full checker input while default text projects `output_var`/`output_array` and JSONL keeps full `entries`), wrapper `BOOL_OPTIONS` & README, solve-to-check harnesses (`--all-vars`), `audits/certified_axioms.lean`, `README.md`, `code-structure.md`, `STATUS.md` | V1 full gates and release gates (batch B4); locally: incremental `Emit`/`Report`/`leanfzn`/compiler-test builds (562 jobs), 4 updated Lean compiler test executables, `#print axioms` on all 21 new declarations, `Tests/Cli` (63 tests), `Tests/Audits` (234 tests, 1 skipped), `Tests/Architecture` (19 tests), `--solver-verdict` spot-check (`int_lin_le_reif`, `--instances 4`: 3 solver agreements, 3 witness checks, 0 contradictions/errors), and all 6 static audits passed |
 | `C8/C9 fix: reject contradictory solver output and exit-0 empty stdout` | `Tests/Upstream/Predicates/differential.py` (`run_leanfzn_solve` rejects mixed witness/`=====UNSATISFIABLE=====` or stray lines on exit 0/1 and proof markers on exit 3/4), `audits/strategy_matrix.py` (`outcome_of` maps zero-witness exit `0` to `'error'` instead of `'none'`), `audits/corpus_audit.py` (fails on contradictory UNSAT/witness output, exit-3 witnesses, or exit `0` with zero witnesses), and regression tests in `Tests/Audits/{test_differential_policy.py,test_strategy_outcomes.py}` | V1, V2, and V3 on the verification machine; locally: `--self-test` (74 cases), `Tests/Audits`, `Tests/Architecture`, `--solver-verdict` spot-check (`int_lin_le_reif`, `--instances 4`), and all 6 static audits |
 | `v1.0 follow-up: shape gates, new encodings, CLI and differential work` (2–8 December 2026: `C1`/`C3`/`C6`, `P0`/`P2`/`P3`, `R1`–`R3`) | G7/GC2 decodability gates in `Semantics/Globals*` and `C6` lift of `fzn_cumulative`/`fzn_global_cardinality_low_up_closed` (11 remaining restricted rows, `test_restricted_rows.py`, `bug_minizinc.md`); `Compiler/Fixed.lean` + `Proofs/{Fixed,SetCongr}.lean`; certified finite-domain table encoding (`SetShape.lean`, `Proofs/SetShapeExt.lean`, 2048-row limit); `compileModelExternal` + opt-in `mznlib-optional/fzn_all_different_int.mzn`; n-ary `maxGen`/`minGen` exact checking + `Engine/Props/ExtremeBounds.lean`; `Engine/Proofs/ExplainMono.lean` binary-search explanation + `litEqFast`/`dropChangeFromFast` `@[csimp]` seams + lazy `trimReasonsStats`; `--stats` SIGTERM/SIGINT handler (`test_signal_stats.py`); R1 wrapper `-a`/`-n` note, R2 `Parser/FloatScan.lean` (`test_float_message.py`), R3a `--const-args` gate (`differential.py`, `run_gates.sh`) | V1 (clean-checkout `audits/run_gates.sh` and `audits/run_release_gates.sh`), V2 and V3 on the committed revision; checked locally on 8 and 12 December, see the two tables above |
+| `Port the pinned specification and oracle to MiniZinc 2.11.0` | `specification/minizinc-2.10.1/` renamed to `minizinc-2.11.0/` with 2.11.0 handbook pages, grammar provenance, `fzn-spec.md` patches and upgrade audit; `semantic_conformance.json` repointed (commit, `fzn-spec.rst` hash, reviewed-file hashes); `audits/install_oracles.sh`, wrapper `install.sh`/`Dockerfile` pinned to the 2.11.0 bundle and Gecode 6.6.0; version references in comments, docs and tests; `differential.py` `int_pow` retry drops `nosets.mzn`; assumption `expected.txt` regenerated; search policy: `defines_var` targets decided last outside `--var=annot` (`definedTier`, `configPrio`, `selectSlot`; no theorem changed), regression `test_defined_variables_are_decided_last` | V1, V2, V3 (corpus outcomes under the new search policy) and the release gate on the new oracle; locally: see the oracle-port table above |
 
 On the verification machine, from a clean checkout of the revision:
 
@@ -311,6 +337,12 @@ documented decomposition and reported as a skip.
 - **W8** (`output_var`/`output_array` selection in the proved emitter): proved, pending verification. Default text output uses `emitSelectedSolution` (shared `isOutputDecl`/`outputVariables` with `modelInfo.outputs`), backed by `emitSelectedSolution_projection` and `emitSelectedSolution_filter_projection`; `--all-vars` and `--report=jsonl-v1` preserve full checker input (`emitCertifiedSolution`).
 - **Fragment coverage**: solver compilation supports fewer shapes than the
   solution checker.
+- **Defined variables decided last** (landed with the 2.11.0 port): MiniZinc
+  2.11.0 introduces negated copies and negated differences as `defines_var`
+  targets; deciding them first from their low end made golomb unsolvable
+  within 40 s. `selectSlot` now prefers non-defined slots outside
+  `--var=annot` (`definedTier`). Its effect on the challenge corpus and on
+  the release cohort has not been measured (P2, on the verification machine).
 - **Performance** (deferred to a dedicated machine): the recorded checker
   before/after timing in `audits/checker_performance.md` supports no claim and
   has not been re-measured. The 29 November build also reported that PGO

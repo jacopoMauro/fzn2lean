@@ -73,8 +73,8 @@ records the before/after checker timing for the seam change and the fixture
 The reviewed source-contract inventory covers every active `stdSig` and
 `globalsSig` name, the published builtins/functions (including explicit
 exclusions), and declaration/model rules. Read
-[the review](../specification/minizinc-2.10.1/predicates_and_globals_report.md)
-and [machine-readable evidence](../specification/minizinc-2.10.1/semantic_conformance.json).
+[the review](../specification/minizinc-2.11.0/predicates_and_globals_report.md)
+and [machine-readable evidence](../specification/minizinc-2.11.0/semantic_conformance.json).
 
 ```bash
 python3 -B audits/check_semantic_inventory.py

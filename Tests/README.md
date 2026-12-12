@@ -69,7 +69,7 @@ python3 -B Tests/Cli/test_check_separators.py
 python3 -B Tests/Cli/test_float_message.py
 python3 -B Tests/Cli/test_gate.py
 python3 -B Tests/Audits/test_release_gates.py
-python3 -B Tests/Audits/test_semantic_inventory.py
+python3 -B -m unittest Tests/Audits/test_semantic_inventory.py
 # `Tests/` is not a package: discover from the repository root, without -t.
 python3 -B -m unittest discover -s Tests/Architecture
 python3 -B -m unittest discover -s Tests/Audits
@@ -130,7 +130,7 @@ pinned native predicate contracts, including negative/zero durations,
 asymmetric machine bounds and original machine-index offsets, all-false
 conditional partiality, knapsack nonnegativity and duplicate set enumerations. Build it with
 `lake build +Tests.Semantics.Conformance`. The inventory validator's failure
-paths run with `python3 -B Tests/Audits/test_semantic_inventory.py`, and the
+paths run with `python3 -B -m unittest Tests/Audits/test_semantic_inventory.py`, and the
 whole tree is checked by `python3 -B audits/check_repo_minimal.py`: every
 landed support file must be used by a script, a Lake target, a test or a
 maintained document.
@@ -143,7 +143,7 @@ directories and do not require a machine-specific `/tmp/opencode` directory.
 ## Upstream reference semantics
 
 `LeanFzn/Specification/Upstream/` holds the independent reading of the compiled
-FlatZinc families taken from the pinned MiniZinc 2.10.1 documentation and its
+FlatZinc families taken from the pinned MiniZinc 2.11.0 documentation and its
 decompositions.  The library imports the AST only (enforced by
 `audits/check_module_boundaries.py`); the human-review checklist for every
 family, and what is explicitly *not* claimed yet, is

@@ -53,6 +53,22 @@ class CoreOnlyCLI(unittest.TestCase):
                 self.assertIn('complete=1', result.stderr)
                 self.assertIn('gaveUp=0', result.stderr)
 
+    def test_defined_variables_are_decided_last(self):
+        # MiniZinc 2.11.0 introduces negated copies (`y = -x`).  Outside
+        # `--var=annot` a `defines_var` target is decided only after every
+        # other slot, so `x` is tried from its low end even though `y` is
+        # declared first.  Deciding `y` first from its low end gives `x = 5`.
+        source = ('var -5..0: y :: is_defined_var;\n'
+                  'var 0..5: x :: output_var;\n'
+                  'constraint int_lin_eq([-1,-1],[x,y],0) :: defines_var(y);\n'
+                  'solve satisfy;\n')
+        for flags in [(), ('--var=minc',), ('--var=act',), ('--var=domwdeg',),
+                      ('--var=wdeg',), ('--val=min',), ('--val=incumbent',)]:
+            with self.subTest(flags=flags):
+                result = self.solve(source, '--all-vars', *flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_assignment(result, 'x', 0)
+
     def test_core_variable_strategies_are_accepted(self):
         for strategy in ['minc', 'annot', 'act', 'domwdeg', 'wdeg']:
             with self.subTest(strategy=strategy):

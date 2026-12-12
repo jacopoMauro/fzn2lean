@@ -174,5 +174,39 @@ def annotOrders (m : Model) (names : List String) : List AnnValOrder :=
         | some s =>
             if acc.getD s .none == .none then acc.set s grp.order else acc
 
+/-! ## §3 Defined variables are decided last
+
+FlatZinc marks a variable that a constraint functionally determines with
+`defines_var` on that constraint.  Deciding such a variable is rarely useful:
+once the variables it depends on are fixed, propagation fixes it.  MiniZinc
+2.11.0 makes this matter.  It normalises linear expressions and introduces
+defined variables such as negated copies (`y = -x`) and negated differences
+(`d = x_i - x_j`).  If the search decides those first, from the low end of
+their domain, it effectively tries the *largest* values of the original
+variables first; on `minizinc-wrapper/examples/golomb.mzn` the default
+search then finds no solution within 40 s (30 ms on the 2.10.1 FlatZinc).
+
+`definedTier` gives every slot that some constraint names in `defines_var`
+tier 0 and every other slot tier 1.  Outside `--var=annot`, `selectSlot`
+compares this tier before its usual criterion, so defined variables are
+decided only when no other unfixed slot remains.  The tier is search policy
+only: no proof inspects it, and `selectSlot` still returns an unfixed slot
+whenever one exists. -/
+
+/-- The variable named by a `defines_var(y)` annotation. -/
+def definesVarName? : Annotation → Option String
+  | .call f [.ident y] => if f.name == "defines_var" then some y.name else none
+  | _ => none
+
+/-- The per-slot decision tier of §3: `0` for a `defines_var` target, `1`
+    otherwise. -/
+def definedTier (m : Model) (names : List String) : List Nat :=
+  let defined : Std.HashSet String :=
+    m.constraints.foldl (init := {}) fun acc c =>
+      c.anns.foldl (init := acc) fun acc ann =>
+        match definesVarName? ann with
+        | some y => acc.insert y
+        | none => acc
+  names.map fun n => if defined.contains n then 0 else 1
 
 end LeanFzn.Integration

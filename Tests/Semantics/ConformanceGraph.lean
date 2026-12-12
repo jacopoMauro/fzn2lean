@@ -1,6 +1,6 @@
 /-
 Purpose: ABI-level regression witnesses for the graph/circuit globals rewritten
-  in T8 from the pinned MiniZinc 2.10.1 `fzn_*` decompositions.
+  in T8 from the pinned MiniZinc 2.11.0 `fzn_*` decompositions.
 Dependencies: `LeanFzn.Semantics.Globals.Graph` (via `Globals`).
 Why: The expected Boolean results are read off the pinned decompositions and
   the wrapper assertions they call internally, independently of the

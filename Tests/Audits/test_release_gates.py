@@ -242,7 +242,7 @@ class ReleaseGates(unittest.TestCase):
             (dest / "pgo/default.profdata").write_text("PROFILE\n",
                                                        encoding="utf-8")
             (dest / "minizinc-wrapper/Dockerfile").write_text(
-                "ARG MZN_VERSION=2.10.1\nARG MZN_SHA256=abc123\n",
+                "ARG MZN_VERSION=2.11.0\nARG MZN_SHA256=abc123\n",
                 encoding="utf-8")
             (dest / "LeanFzn/Fake.lean").write_text("-- fake\n",
                                                     encoding="utf-8")

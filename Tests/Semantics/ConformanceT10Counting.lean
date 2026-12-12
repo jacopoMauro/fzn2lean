@@ -7,7 +7,7 @@ Dependencies: `LeanFzn.Semantics.Globals` (which re-exports `StdLib` and
   `Globals.Counting`).
 Why: The expected Boolean results are read off the pinned upstream text
   (`fzn_distribute.mzn`, `fzn_global_cardinality*.mzn`, and the MiniZinc
-  2.10.1 FlatZinc handbook entries for the linear builtins), independently of
+  2.11.0 FlatZinc handbook entries for the linear builtins), independently of
   the `Prop`/Boolean agreement proofs.  The `_rejected` cases for the reified
   linear relations and for `gcc_low_up` used to be accepted by the silent
   `getElem!` default / the `r = false` branch of a missing dot product; they

@@ -124,11 +124,11 @@ class GateOracleMandatory(unittest.TestCase):
         root = self.gate_copy()
         prefix = root / "tmp/oracles/minizinc"
         write_exec(prefix / "bin/minizinc",
-                   "print('MiniZinc to FlatZinc converter, version 2.10.1, "
+                   "print('MiniZinc to FlatZinc converter, version 2.11.0, "
                    "build 1')\n")
         write_exec(prefix / "bin/fzn-gecode",
                    "import sys\nprint('Gecode FlatZinc interpreter')\n"
-                   "print(' - Version: 6.4.0')\n")
+                   "print(' - Version: 6.6.0')\n")
         log = self.folder / "logs"
         env = clean_env(PATH=f"{self.toolbin}{os.pathsep}{os.environ['PATH']}")
         # The gate stops at the oracle PASS only if no further gate runs; the
@@ -138,13 +138,13 @@ class GateOracleMandatory(unittest.TestCase):
             ["bash", str(root / "audits/run_gates.sh"), str(log)],
             env=env, text=True, capture_output=True, timeout=120)
         oracle_log = (log / "oracles.log").read_text()
-        self.assertIn("version 2.10.1", oracle_log)
-        self.assertIn(" - Version: 6.4.0", oracle_log)
+        self.assertIn("version 2.11.0", oracle_log)
+        self.assertIn(" - Version: 6.6.0", oracle_log)
         self.assertIn("sha256", oracle_log)
         self.assertRegex(oracle_log, r"[0-9a-f]{64}")
         self.assertIn("GATE oracles: PASS", result.stdout)
-        self.assertIn("minizinc 2.10.1", result.stdout)
-        self.assertIn("gecode 6.4.0", result.stdout)
+        self.assertIn("minizinc 2.11.0", result.stdout)
+        self.assertIn("gecode 6.6.0", result.stdout)
 
     def test_release_gate_requires_oracles(self):
         """Source-level contract of the release gate's oracle block."""
@@ -185,7 +185,7 @@ class InstallerFailClosed(unittest.TestCase):
                    "build 1')\n")
         write_exec(prefix / "minizinc/bin/fzn-gecode",
                    "print('Gecode FlatZinc interpreter')\n"
-                   "print(' - Version: 6.4.0')\n")
+                   "print(' - Version: 6.6.0')\n")
         (prefix / "minizinc/share/minizinc/std").mkdir(parents=True)
         result = self.run_installer(prefix, "--check")
         self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -199,13 +199,13 @@ class InstallerFailClosed(unittest.TestCase):
         write_exec(prefix / "minizinc/bin/minizinc", '''\
 import sys
 if '--solvers' in sys.argv:
-    print('  Gecode 6.4.0 (org.gecode.gecode, default solver)')
+    print('  Gecode 6.6.0 (org.gecode.gecode, default solver)')
 else:
-    print('MiniZinc to FlatZinc converter, version 2.10.1, build 1')
+    print('MiniZinc to FlatZinc converter, version 2.11.0, build 1')
 ''')
         write_exec(prefix / "minizinc/bin/fzn-gecode",
                    "print('Gecode FlatZinc interpreter')\n"
-                   "print(' - Version: 6.4.0')\n"
+                   "print(' - Version: 6.6.0')\n"
                    "raise SystemExit(1)\n")
         (prefix / "minizinc/share/minizinc/std").mkdir(parents=True)
         result = self.run_installer(prefix, "--check")

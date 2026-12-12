@@ -33,7 +33,7 @@
   "lean": "array lengths must agree and durations/resources be nonnegative, then the checkpoint capacity test; an *empty* task set with a negative capacity is rejected",
   "minizinc": "with an empty `Tasks` set MiniZinc requires only `card(index_set(start)) = 0 \\/ capacity >= 0` and ignores the array-length and nonnegativity contract, so a ground model with mismatched or negative arrays is satisfiable",
   "why": [
-   "Pinned upstream `fzn_cumulative.mzn` (MiniZinc 2.10.1) has no length or",
+   "Pinned upstream `fzn_cumulative.mzn` (MiniZinc 2.11.0) has no length or",
    "sign contract: it reads `ub(duration[i])` only for `i in index_set(start)`",
    "and treats a task as selected when `ub(resource[i]) > 0 /\\ ub(duration[i]) > 0`.",
    "LeanFzn's `cumulativeProp` (Globals/PackSched.lean) additionally requires",
@@ -65,7 +65,7 @@
   "lean": "the duration, resource and machine arrays must be at least as long as start, and each task's normalized machine number must lie in 1..len(bound); a task whose resource exceeds its machine bound is rejected",
   "minizinc": "the pinned decomposition only posts the per-machine cumulative condition, so a ground instance whose arrays disagree with the machine bounds can still be satisfiable",
   "why": [
-   "`fzn_cumulatives.mzn` (MiniZinc 2.10.1) decomposes into one `fzn_cumulative`",
+   "`fzn_cumulatives.mzn` (MiniZinc 2.11.0) decomposes into one `fzn_cumulative`",
    "per machine and does not restate LeanFzn's admitted shape contract",
    "(`cumulativesShapeB`: the duration, resource and machine arrays at least",
    "as long as `start`, and `duration[i] > 0 -> 0 <=",
@@ -90,7 +90,7 @@
   "lean": "`sum(i in 1..n)(coeff[i] * card(values[i] \\ {i})) = c` in the array-length and set-bounds contract",
   "minizinc": "the documented decomposition reads `weights[j]` only for `j in index_set(values)`, so a longer `weights` is unread; a `set` that is not the `1..n` encoding is decided by the pinned solver's own rewrite, not this formula (see `why`)",
   "why": [
-   "`fzn_sum_set.mzn` (MiniZinc 2.10.1) is `total == sum (j in",
+   "`fzn_sum_set.mzn` (MiniZinc 2.11.0) is `total == sum (j in",
    "index_set(values)) ((values[j] in selected) * weights[j])`.  LeanFzn's",
    "`sumSetProp` walks the same positions and requires `values.length <= weights.length`.",
    "A longer `weights` is unread upstream, so that guard alone is not a finding; the",

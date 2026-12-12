@@ -1,6 +1,6 @@
 % G2 — truncated integer modulo `mod` (the companion of `int_div`).
 %
-% MiniZinc 2.10.1 handbook, "Integer FlatZinc builtins": "int_mod(x,y,z)
+% MiniZinc 2.11.0 handbook, "Integer FlatZinc builtins": "int_mod(x,y,z)
 % Constrains x % y = z".  The same handbook page defines `int_div` as
 % truncation, and MiniZinc's `mod` satisfies `x mod y = x - (x div y) * y`,
 % so the result takes the sign of the dividend.  The Lean interpretation

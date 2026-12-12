@@ -100,7 +100,7 @@ theorem sum_pred_does_not_double_count_an_index :
 -- S[0+w] outside its declared index set, which is undefined and makes
 -- the constraint false; w > n gives an empty generator (true).
 -- An empty xs makes `min(index_set(xs))` undefined, so the constraint is
--- false for every width (MiniZinc 2.10.1 with Gecode `-G std` and with
+-- false for every width (MiniZinc 2.11.0 with Gecode `-G std` and with
 -- Chuffed: "minimum of empty set is undefined", UNSATISFIABLE).
 
 theorem sliding_sum_zero_width_positive_low_rejected :
@@ -778,7 +778,7 @@ end Tests.Semantics.ConformanceT14
 
 /-
 Purpose: ABI-level regression witnesses for the graph/circuit globals rewritten
-  in T8 from the pinned MiniZinc 2.10.1 `fzn_*` decompositions.
+  in T8 from the pinned MiniZinc 2.11.0 `fzn_*` decompositions.
 Dependencies: `LeanFzn.Semantics.Globals.Graph` (via `Globals`).
 Why: The expected Boolean results are read off the pinned decompositions and
   the wrapper assertions they call internally, independently of the
@@ -1614,7 +1614,7 @@ Dependencies: `LeanFzn.Semantics.Globals` (which re-exports `StdLib` and
   `Globals.Counting`).
 Why: The expected Boolean results are read off the pinned upstream text
   (`fzn_distribute.mzn`, `fzn_global_cardinality*.mzn`, and the MiniZinc
-  2.10.1 FlatZinc handbook entries for the linear builtins), independently of
+  2.11.0 FlatZinc handbook entries for the linear builtins), independently of
   the `Prop`/Boolean agreement proofs.  The `_rejected` cases for the reified
   linear relations and for `gcc_low_up` used to be accepted by the silent
   `getElem!` default / the `r = false` branch of a missing dot product; they
@@ -2632,7 +2632,7 @@ theorem t10_packsched_if_then_else_bool_first_true_short_x_accepts :
       [vbools [true, true], vbools [false], vb false] = true := by decide
 
 /-- The selected index 2 is outside `x`.  For a bool element MiniZinc
-    2.10.1 turns the out-of-bounds access into `false` at the
+    2.11.0 turns the out-of-bounds access into `false` at the
     subexpression level, so the raw body becomes `y = false`: this call is
     accepted, unlike the `int`/`set` rows where the undefined equality is
     false. -/
@@ -3046,7 +3046,7 @@ context, which MiniZinc turns into `false` (no matching write).  The
 outer loop is vacuous for `I = []`.  The only unconditional read is
 `O[i]` at `i ∈ index_set(I)`, so `I.length ≤ O.length` is the only
 length gate.  Upstream `Pi` is `reverse([P[j] == i | j in index_set(V)])
-++ [true]`, and `specification/minizinc-2.10.1/lib-globals-math.html`
+++ [true]`, and `specification/minizinc-2.11.0/lib-globals-math.html`
 §arg_max states "When breaking ties the least index is returned": the
 least `Pi` index is the **largest** `j ∈ index_set(V)`, i.e. the last
 write wins.  The Lean `filter … |>.reverse.head?` returns exactly that

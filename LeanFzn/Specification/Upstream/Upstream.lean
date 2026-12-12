@@ -2,7 +2,7 @@
 # The upstream reference semantics for the solver-compiled fragment
 
 Purpose: `UpstreamHolds` — the truth of a compiled FlatZinc constraint under
-  the MiniZinc 2.10.1 documentation and the pinned stdlib decompositions,
+  the MiniZinc 2.11.0 documentation and the pinned stdlib decompositions,
   defined without sharing code with the project's `fullInterp`.
 Imports: `LeanFzn.Syntax.AST` only (plus the Lean core library).  This module
   belongs to the boundary-restricted library `LeanFzn/Specification/Upstream/`
@@ -84,10 +84,10 @@ def IsConstSet : Val → SetLiteral → Prop
 
 /-! ## Integer families
 
-`specification/minizinc-2.10.1/lib-flatzinc-int.html` and
-`share/minizinc/std/flatzinc_builtins.mzn` from the pinned MiniZinc 2.10.1
+`specification/minizinc-2.11.0/lib-flatzinc-int.html` and
+`share/minizinc/std/flatzinc_builtins.mzn` from the pinned MiniZinc 2.11.0
 tree (`upstream_commit` in
-`specification/minizinc-2.10.1/semantic_conformance.json`).  Line references
+`specification/minizinc-2.11.0/semantic_conformance.json`).  Line references
 are to `flatzinc_builtins.mzn` unless another file is named.  The decompositions
 themselves are installed by `audits/install_oracles.sh` under
 `tmp/oracles/minizinc/share/minizinc/std/`. -/
@@ -308,7 +308,7 @@ theorem ArrayBoolElementAt.iff_getElem? (i : Int) (xs : List Bool) (y : Bool) :
 
 /-! ## Reified families
 
-`specification/minizinc-2.10.1/lib-flatzinc-reification.html`; every
+`specification/minizinc-2.11.0/lib-flatzinc-reification.html`; every
 declaration is "Constrains \a b ↔ P" for the plain predicate `P`.  The chapter
 says the `false` direction is checked outward and the `true` direction is used
 to propagate, and that together they give the equivalence, so the reference
@@ -335,7 +335,7 @@ def IntLtReif (x y : Int) (b : Bool) : Prop := ReifiesB (x < y) b
 /-! A reified linear call whose two arrays differ in length is *malformed*, so
 neither value of `b` satisfies it (without the length condition, `b = false`
 would, because the relation itself is false there).  The declarations give
-`as` and `xs` as arrays over one index set, and the pinned Gecode 6.4.0
+`as` and `xs` as arrays over one index set, and the pinned Gecode 6.6.0
 FlatZinc backend rejects a mismatched call with an error.  MiniZinc's own MIP
 decomposition (`linear/redefs_lin_reifs.mzn`) sums over `index_set(xs)` and so
 reads such a call differently; that library is not the reference here. -/

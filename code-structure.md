@@ -335,7 +335,7 @@ manifests, regression fixtures and audit programs remain in the repository.
 ## Upstream reference and link libraries
 
 `LeanFzn/Specification/Upstream/` is the independent reading of the compiled
-FlatZinc families from the pinned MiniZinc 2.10.1 library: it imports the
+FlatZinc families from the pinned MiniZinc 2.11.0 library: it imports the
 AST only, and `audits/check_module_boundaries.py` rejects any import of the
 implementation layers. `UpstreamHolds` (`Upstream.lean`) is its constraint
 dispatch, and `Upstream/Model.lean` adds the AST-only model semantics
@@ -372,7 +372,7 @@ in `audits/certified_axioms.lean`.
 ## Semantic conformance review
 
 The source-contract inventory is
-`specification/minizinc-2.10.1/semantic_conformance.json`; its readable review is
+`specification/minizinc-2.11.0/semantic_conformance.json`; its readable review is
 in `predicates_and_globals_report.md` in the same directory. It distinguishes
 upstream predicates, project extensions, unsupported inputs and unresolved
 conformance findings. Boolean/Prop agreement does not establish equivalence

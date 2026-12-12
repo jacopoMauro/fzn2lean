@@ -432,7 +432,7 @@ theorem t10_packsched_if_then_else_bool_first_true_short_x_accepts :
       [vbools [true, true], vbools [false], vb false] = true := by decide
 
 /-- The selected index 2 is outside `x`.  For a bool element MiniZinc
-    2.10.1 turns the out-of-bounds access into `false` at the
+    2.11.0 turns the out-of-bounds access into `false` at the
     subexpression level, so the raw body becomes `y = false`: this call is
     accepted, unlike the `int`/`set` rows where the undefined equality is
     false. -/

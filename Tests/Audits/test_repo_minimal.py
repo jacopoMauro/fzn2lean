@@ -76,7 +76,7 @@ class RepoMinimal(unittest.TestCase):
     def test_vendored_and_root_files_are_out_of_scope(self):
         result = self.run_audit(self.repo({
             'LeanFzn/Main.lean': 'def main : IO Unit := pure ()\n',
-            'specification/minizinc-2.10.1/lib.html': '<html></html>\n',
+            'specification/minizinc-2.11.0/lib.html': '<html></html>\n',
         }))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

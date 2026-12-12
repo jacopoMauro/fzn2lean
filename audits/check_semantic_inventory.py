@@ -15,7 +15,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-INVENTORY = ROOT / 'specification/minizinc-2.10.1/semantic_conformance.json'
+INVENTORY = ROOT / 'specification/minizinc-2.11.0/semantic_conformance.json'
 
 
 def digest(path):
@@ -114,7 +114,7 @@ def active_signatures(root=ROOT):
 
 def published_builtins(root=ROOT):
     names = set()
-    for path in (root / 'specification/minizinc-2.10.1').glob('lib-flatzinc-*.html'):
+    for path in (root / 'specification/minizinc-2.11.0').glob('lib-flatzinc-*.html'):
         names.update(re.findall(r'<h2>(\w+)<', path.read_text()))
     return names
 
@@ -127,7 +127,7 @@ def excluded_globals(root=ROOT):
 
 def check(data, root=ROOT, upstream_root=None, require_clean=False):
     errors = []
-    if data.get('upstream_commit') != 'c3448c48e7f05f13805616cfd1b9e94972eef58c':
+    if data.get('upstream_commit') != 'aac81d56847356090a4d915576e8719d196a1395':
         errors.append('unexpected upstream commit; upgrade requires a new review')
     entries = data['predicates']
     names = [r['name'] for r in entries]

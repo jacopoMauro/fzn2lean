@@ -1,7 +1,7 @@
 # Per-predicate differential testing (W5)
 
 `Tests/Upstream/Predicates/differential.py` asks, for as many admitted
-`fullCheckableNames` predicates as the pinned MiniZinc 2.10.1 standard library
+`fullCheckableNames` predicates as the pinned MiniZinc 2.11.0 standard library
 can post, whether LeanFzn's `fullInterpB` and the upstream *decomposition* agree
 on the same ground arguments.
 

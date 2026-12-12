@@ -1,6 +1,6 @@
 # Upstream assumption checks (G2, G4, G5, G6)
 
-Ground MiniZinc models that make **MiniZinc 2.10.1 evaluate**, not merely
+Ground MiniZinc models that make **MiniZinc 2.11.0 evaluate**, not merely
 assert, the operators and predicates whose non-literal reading is recorded as
 a G-series assumption in `specification/flatzinc_specification_assumptions.md`
 and implemented in `LeanFzn/Semantics/StdLib.lean`.

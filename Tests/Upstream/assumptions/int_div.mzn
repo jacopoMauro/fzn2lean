@@ -1,6 +1,6 @@
 % G2 — truncated integer division `div`.
 %
-% MiniZinc 2.10.1 handbook, "Integer FlatZinc builtins": "int_div(x,y,z)
+% MiniZinc 2.11.0 handbook, "Integer FlatZinc builtins": "int_div(x,y,z)
 % Constrains x / y = z, where z is rounded to the value closest to zero
 % (i.e., truncated)."  The Lean interpretation `intDiv` in
 % `LeanFzn/Semantics/StdLib.lean` (`stdInterp "int_div"`) is `c = Int.tdiv a b`

@@ -61,7 +61,7 @@ class ClassError(Exception):
 #
 # Each rewrite maps an instance inside a recorded class onto one inside
 # LeanFzn's admitted contract, using a fact about where upstream reads the
-# arrays (`PackSched.lean`, `Sched2.lean`, `SetMath.lean`, MiniZinc 2.10.1's
+# arrays (`PackSched.lean`, `Sched2.lean`, `SetMath.lean`, MiniZinc 2.11.0's
 # `share/minizinc/std`):
 #
 # * `trailing` -- upstream reads `duration[i]` / `resource[i]` / `machine[i]`

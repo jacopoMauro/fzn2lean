@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate `expected.txt` from the pinned MiniZinc 2.10.1 oracle.
+"""Regenerate `expected.txt` from the pinned MiniZinc 2.11.0 oracle.
 
 This script is a *recorder*, not a judge: it runs every model exactly as
 `run.sh` does and writes what the oracle printed.  The comparison that gives
@@ -71,7 +71,7 @@ def main():
         "#   --- end ---           record terminator",
         "#",
         "# Every record below was produced by `make_expected.py` against",
-        "# MiniZinc 2.10.1 (build 33348285743) and is replayed by run.sh;",
+        "# MiniZinc 2.11.0 (build 44217507450) and is replayed by run.sh;",
         "# the values are what MiniZinc *evaluated*, not a property assertion.",
         "",
     ]

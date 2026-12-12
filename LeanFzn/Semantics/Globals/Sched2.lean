@@ -12,7 +12,7 @@ open LeanFzn.Semantics
 
 Mathematical interpretations (`sched2Interp`) and executable Boolean
 twins (`sched2InterpB`) for the remaining encodable predicates of the
-pinned MiniZinc 2.10.1 tree, per the decompositions recorded in
+pinned MiniZinc 2.11.0 tree, per the decompositions recorded in
 `specification/flatzinc_specification_assumptions.md`, G26, G30–G32:
 
 * `fzn_cumulatives(start, duration, resource, machine, bound,
@@ -585,7 +585,7 @@ theorem writesSeqShapeB_iff (i p v o : List Int) :
     Upstream `fzn_writes_seq.mzn` lines 11–14 set
     `Vi = reverse(V) ++ [I[i]]` and
     `Pi = reverse([P[j] == i | j in index_set(V)]) ++ [true]`, then take
-    `Vi[arg_max(Pi)]`.  `specification/minizinc-2.10.1/
+    `Vi[arg_max(Pi)]`.  `specification/minizinc-2.11.0/
     lib-globals-math.html` §arg_max: "When breaking ties the least index
     is returned", so the least `Pi` index is the **largest** `j` in
     `index_set(V)`, i.e. the last write; when no `P[j] == i`, the final

@@ -360,7 +360,7 @@ def coreSolveSeedTail (p : CompiledProblem DomConstraint) (o : SearchConfig)
     (hroot : RootInv p s.T st.doms st)
     (hprops : PropsSound p s.T st.props) :
     CoreResult × EngineStats × CoreSeed p :=
-  let prio := annotPrioArray p
+  let prio := configPrio p o
   let orders := configOrders p o
   match st.db.emptyConflict? with
   | some _ =>

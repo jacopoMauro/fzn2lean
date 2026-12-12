@@ -13,7 +13,7 @@ open LeanFzn.Semantics
 
 Mathematical interpretations (`setMathInterp`) and executable Boolean
 twins (`setMathInterpB`) for the set-related and mathematical families
-of global constraints of the pinned MiniZinc 2.10.1 FlatZinc tree:
+of global constraints of the pinned MiniZinc 2.11.0 FlatZinc tree:
 
 set family — `fzn_disjoint`, `fzn_set_member`, `fzn_partition_set`,
 `fzn_at_most1`, `fzn_array_set_union`, `fzn_array_set_intersect`;
@@ -26,7 +26,7 @@ proving that the Boolean twin is `true` exactly when the mathematical
 interpretation holds, following the `lexSortInterp` pattern of
 `LexSort.lean` and the `allDiffInterp` pattern of `AllDiffCounting.lean`.
 
-Semantics per the MiniZinc 2.10.1 handbook, Sections 4.2.2.7
+Semantics per the MiniZinc 2.11.0 handbook, Sections 4.2.2.7
 ("Set-related constraints"), 4.2.2.5 ("Counting constraints":
 `at_most1`, `sliding_among`) and 4.2.2.8 ("Mathematical constraints"),
 and per the pinned `share/minizinc/std/fzn_*.mzn` decompositions:
@@ -851,7 +851,7 @@ theorem arraySetIntersectB_iff (x : List IntSetValue) (z : IntSetValue) :
     (FlatZinc arrays are 1-based). `none` means the decomposition is
     undefined, so the constraint is false:
     - `n = 0`: `min` of the empty index set is undefined, whatever `w`
-      (MiniZinc 2.10.1: "minimum of empty set is undefined"; the model is
+      (MiniZinc 2.11.0: "minimum of empty set is undefined"; the model is
       unsatisfiable);
     - `w < 0`: the first generator value is `0`, and reading `S[0+w]`
       with `0+w < 0` leaves the declared index set of `S`.

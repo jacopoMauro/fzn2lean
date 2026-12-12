@@ -299,7 +299,7 @@ def coreSolveFullWithPhasedChecked (ps : PhaseCtx) (tag : String)
         split <;> simp_all [coreSolveFullWithBundled]⟩
   | some st0 =>
       let stSeed := seedPhases st0 prev
-      let prio := annotPrioArray q
+      let prio := configPrio q o
       let orders := configOrders q o
       ps.report s!"{tag}initState" t0
       let t1 ← IO.monoMsNow
@@ -545,7 +545,7 @@ def coreSolveFullWithPreparedPhasedChecked (ps : PhaseCtx) (tag : String)
         rw [← initStatePrepared_eq hconv]
         exact hinit
       let stSeed := seedPhases st0 prev
-      let prio := annotPrioArray q
+      let prio := configPrio q o
       let orders := configOrders q o
       ps.report s!"{tag}initState" t0
       let t1 ← IO.monoMsNow

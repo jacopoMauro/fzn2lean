@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay `expected.txt` against the pinned MiniZinc 2.10.1 oracle.
+"""Replay `expected.txt` against the pinned MiniZinc 2.11.0 oracle.
 
 This is the Python twin of `run.sh`: it runs every recorded model, compares
 the *evaluated* output with `expected.txt`, and thereby checks the G-series
@@ -25,7 +25,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 MANIFEST = HERE / "expected.txt"
-VERSION_MARKER = "version 2.10.1"
+VERSION_MARKER = "version 2.11.0"
 
 ENGINE = shutil.which("minizinc")
 
@@ -88,7 +88,7 @@ class UpstreamAssumptions(unittest.TestCase):
                              stderr=subprocess.PIPE, env=oracle_env(),
                              check=True).stdout.decode()
         self.assertIn(VERSION_MARKER, out.splitlines()[0],
-                      f"expected the pinned MiniZinc 2.10.1, got: {out!r}")
+                      f"expected the pinned MiniZinc 2.11.0, got: {out!r}")
 
     def test_every_model(self):
         for model, rec in sorted(self.records.items()):
@@ -102,7 +102,7 @@ class UpstreamAssumptions(unittest.TestCase):
                 got = normalise(p.stdout.decode())
                 self.assertEqual(got, rec["want"],
                                  f"{model}: evaluated output differs from the "
-                                 f"recorded MiniZinc 2.10.1 value")
+                                 f"recorded MiniZinc 2.11.0 value")
                 err = p.stderr.decode()
                 if rec["want-stderr"] == "none":
                     self.assertEqual(err, "", f"{model}: unexpected stderr")

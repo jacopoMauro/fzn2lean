@@ -1,16 +1,27 @@
 name: gates
 
-# Runs the public acceptance gate with the pinned independent oracles.
-# No secrets or remote services are used; the only network access is fetching
-# elan (the Lean toolchain named by lean-toolchain) and the pinned MiniZinc
-# bundle with its pinned Ubuntu runtime packages, both verified by SHA-256 in
-# audits/install_oracles.sh.
+# Minimal CI gate by default on push / pull_request to keep GitHub Actions
+# minutes low: caches elan and .lake/build, runs all fast static/policy/unit
+# audits first, builds the certified LeanFzn libraries + leanfzn binary (skipping
+# the 40 standalone Lean test executables and the 400 MB MiniZinc oracle bundle),
+# runs the kernel-checked axiom and native-seam audits, and runs all CLI,
+# G-series, and quick-suite solver regressions.
+#
+# To run the complete oracle-backed acceptance gate (audits/run_gates.sh with
+# pinned MiniZinc 2.11.0 / Gecode 6.6.0 and all 40 test executables), trigger
+# this workflow manually with `full_gate: true`.
 
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      full_gate:
+        description: "Run the full oracle-backed audits/run_gates.sh suite"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -20,15 +31,114 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  gates:
+  minimal-gate:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.full_gate }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      # Pinned by lean-toolchain; elan installs exactly that release.
-      ELAN_TOOLCHAIN_FILE: lean-toolchain
+    timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Python & static audits (fail fast)
+        run: |
+          python3 --version
+          python3 -c 'import sys; assert sys.version_info >= (3, 10)'
+          python3 -B audits/check_repo_minimal.py
+          python3 -B audits/check_semantic_inventory.py --require-clean
+          python3 -B audits/check_module_boundaries.py
+          python3 -B audits/check_gate_usage.py
+          python3 -B -m unittest discover -s Tests/Architecture
+          python3 -B -m unittest \
+            Tests/Audits/test_semantic_inventory.py \
+            Tests/Audits/test_repo_minimal.py \
+            Tests/Audits/test_validation_scripts.py \
+            Tests/Audits/test_wrapper_protocol.py
+          python3 -B Tests/Upstream/Predicates/differential.py --self-test
+
+      - name: Cache Lean toolchain (elan)
+        id: cache-elan
+        uses: actions/cache@v6
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}
+
+      - name: Install Lean (elan, pinned toolchain)
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+              -o /tmp/elan-init.sh
+            sh /tmp/elan-init.sh -y --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat lean-toolchain)"
+          "$HOME/.elan/bin/lean" --version
+
+      - name: Cache .lake/build
+        uses: actions/cache@v6
+        with:
+          path: .lake/build
+          key: lake-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lakefile.toml', 'LeanFzn/**/*.lean', 'LeanFzn.lean', 'Main.lean') }}
+          restore-keys: |
+            lake-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lakefile.toml') }}-
+
+      - name: Build certified libraries and leanfzn
+        run: |
+          lake build LeanFzn LeanFzn.Integration LeanFzn.Solver.Reference LeanFzn.Specification.UpstreamLink leanfzn
+
+      - name: Axiom and native-seam audits
+        run: |
+          bash audits/run_axiom_audit.sh
+          bash audits/check_native_seams.sh
+
+      - name: CLI, G-series, and quick solver regressions
+        run: |
+          mkdir -p "tmp/gates/ci-${{ github.run_id }}"
+          for t in \
+            Tests/Cli/test_admission.py \
+            Tests/Cli/test_restricted_rows.py \
+            Tests/Cli/test_solve.py \
+            Tests/Cli/test_protocol.py \
+            Tests/Cli/test_signal_stats.py \
+            Tests/Cli/test_check_separators.py \
+            Tests/Cli/test_float_message.py \
+            Tests/Cli/test_gate.py; do
+            echo "=== $t ==="
+            python3 -B "$t"
+          done
+          python3 -B Tests/Upstream/assumptions/lean_side.py
+          python3 -B audits/benchmark_performance.py --tier quick --suite-budget 60 \
+            --output "tmp/gates/ci-${{ github.run_id }}/quick"
+          python3 - "tmp/gates/ci-${{ github.run_id }}/quick/results.json" <<'PY'
+          import json, sys
+          r = json.load(open(sys.argv[1]))['summary']
+          ok = (r['cases_run'] > 0 and r['skipped'] == 0
+                and r['complete'] + r['allowed_incomplete'] == r['cases_run']
+                and r['contract_agreement'] == r['cases_run']
+                and r['witnesses_accepted'] == r['witness_checks'])
+          print(f"quick-suite: cases={r['cases_run']} complete={r['complete']} "
+                f"contract_agree={r['contract_agreement']} "
+                f"witnesses={r['witnesses_accepted']}/{r['witness_checks']}")
+          sys.exit(0 if ok else 1)
+          PY
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: minimal-gate-logs
+          path: tmp/gates/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  full-gate:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_gate }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
@@ -37,39 +147,51 @@ jobs:
           python3 --version
           python3 -c 'import sys; assert sys.version_info >= (3, 10)'
 
+      - name: Cache Lean toolchain (elan)
+        uses: actions/cache@v6
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}
+
       - name: Install Lean (elan, pinned toolchain)
         run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
-            -o /tmp/elan-init.sh
-          sh /tmp/elan-init.sh -y --default-toolchain none
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+              -o /tmp/elan-init.sh
+            sh /tmp/elan-init.sh -y --default-toolchain none
+          fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-          # Install exactly the toolchain committed in lean-toolchain.
           "$HOME/.elan/bin/elan" toolchain install "$(cat lean-toolchain)"
           "$HOME/.elan/bin/lean" --version
+
+      - name: Cache .lake/build
+        uses: actions/cache@v6
+        with:
+          path: .lake/build
+          key: lake-full-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lakefile.toml', 'LeanFzn/**/*.lean', 'Tests/**/*.lean', 'LeanFzn.lean', 'Main.lean') }}
+          restore-keys: |
+            lake-full-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lakefile.toml') }}-
+            lake-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lakefile.toml') }}-
+
+      - name: Cache pinned oracles
+        uses: actions/cache@v6
+        with:
+          path: tmp/oracles
+          key: oracles-${{ runner.os }}-${{ hashFiles('audits/install_oracles.sh') }}
 
       - name: Install pinned oracles
         run: |
           bash audits/install_oracles.sh
           bash audits/install_oracles.sh --check
 
-      # The gate itself exports the oracle PATH prefix and LD_LIBRARY_PATH (see
-      # audits/run_gates.sh section 0), so no environment plumbing is needed
-      # here; this step only proves the tools run before the long gate starts.
-      - name: Verify oracle environment
-        run: |
-          eval "$(bash audits/install_oracles.sh --print-env)"
-          minizinc --version
-          fzn-gecode -help 2>&1 | sed -n '1,8p'
-          sha256sum "$(command -v minizinc)" "$(command -v fzn-gecode)"
-
-      - name: Run the acceptance gate
+      - name: Run full acceptance gate
         run: bash audits/run_gates.sh "tmp/gates/ci-${{ github.run_id }}"
 
       - name: Upload gate logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: gate-logs
+          name: full-gate-logs
           path: tmp/gates/
           if-no-files-found: warn
           retention-days: 14

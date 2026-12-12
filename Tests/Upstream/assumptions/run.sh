@@ -5,7 +5,7 @@
 # *evaluated* value of a MiniZinc construct corresponding to a Lean
 # interpretation in `LeanFzn/Semantics/StdLib.lean` (G2 `int_div`/`int_mod`,
 # G4 `int_pow`, G5 `set_le`/`set_lt`, G6 `*_nonshifted` element variants).
-# `expected.txt` records, per model, the exact stdout MiniZinc 2.10.1 must
+# `expected.txt` records, per model, the exact stdout MiniZinc 2.11.0 must
 # print (or, for the undefined-boundary models, the substring its error must
 # contain).  This runner passes only when every record reproduces exactly.
 #
@@ -14,7 +14,7 @@
 #   bash Tests/Upstream/assumptions/run.sh
 #
 # Oracle discovery: `minizinc` is taken from PATH, and its version must say
-# 2.10.1.  The bundle's Qt/GL runtime needs `<prefix>/lib` on
+# 2.11.0.  The bundle's Qt/GL runtime needs `<prefix>/lib` on
 # LD_LIBRARY_PATH; pass it either through the environment (as above) or as
 # `LEANFZN_ORACLE_LIB=<prefix>/lib`, in which case each model runs in a
 # subshell with a scoped LD_LIBRARY_PATH (the caller's shell is untouched).
@@ -43,7 +43,7 @@ mzn() {
 
 VERSION="$(mzn --version 2>/dev/null | head -1)"
 case "$VERSION" in
-  *"version 2.10.1"*) : ;;
+  *"version 2.11.0"*) : ;;
   *) incomplete "unexpected MiniZinc version: $VERSION" ;;
 esac
 

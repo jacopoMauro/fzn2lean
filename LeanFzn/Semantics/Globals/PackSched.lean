@@ -13,12 +13,12 @@ open LeanFzn.Semantics
 Mathematical interpretations (`packSchedInterp`) and executable Boolean
 twins (`packSchedInterpB`) for the packing, scheduling, extensional and
 if-then-else families of global-constraint predicates of the pinned
-MiniZinc 2.10.1 FlatZinc tree (17 `fzn_*` names), following the
+MiniZinc 2.11.0 FlatZinc tree (17 `fzn_*` names), following the
 `lexSortInterp` pattern of `LexSort.lean`.  Each predicate name gets a
 per-name agreement theorem `fzn_<name>_iff` proving that the Boolean
 twin is `true` exactly when the mathematical interpretation holds.
 
-Semantics per the MiniZinc 2.10.1 handbook, Section 4.2.2.9 ("Packing
+Semantics per the MiniZinc 2.11.0 handbook, Section 4.2.2.9 ("Packing
 constraints": `bin_packing`, `bin_packing_capa`, `bin_packing_load`,
 `knapsack`, `diffn`, `diffn_nonstrict`), 4.2.2.10 ("Scheduling
 constraints": `disjunctive`, `disjunctive_strict`, `cumulative`),
@@ -1111,7 +1111,7 @@ private theorem firstTrue_none : ∀ (c : List Bool), firstTrue c = none →
     conditions are false no `x` entry is read and there is no constraint.
     For these element types an out-of-bounds `x[i]` makes the equality
     undefined, hence false, so the selected index must exist.  The `bool`
-    rows use `iteBoolProp` below: MiniZinc 2.10.1 turns an out-of-bounds
+    rows use `iteBoolProp` below: MiniZinc 2.11.0 turns an out-of-bounds
     bool into `false` at the subexpression level, so a missing selected
     entry is the defined equality `y = false`.
 
@@ -1155,7 +1155,7 @@ private theorem iteIntB_iff (c : List Bool) (x : List Int) (y : Int) :
     (fun _ _ => decide_eq_true_iff) c x y
 
 /-- `fzn_if_then_else_bool(c, x, y)` (and its `_var_bool` twin).
-    Unlike `int`/`set`, MiniZinc 2.10.1 turns an out-of-bounds bool into
+    Unlike `int`/`set`, MiniZinc 2.11.0 turns an out-of-bounds bool into
     `false` at the subexpression level ("undefined result becomes false in
     Boolean context"), so a missing selected `x[i]` is the defined
     constraint `y = false` rather than an undefined equality.  All other

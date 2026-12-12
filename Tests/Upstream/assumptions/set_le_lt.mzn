@@ -1,6 +1,6 @@
 % G5 — `set_le` / `set_lt` as lexicographic order on the sorted elements.
 %
-% MiniZinc 2.10.1 handbook, "Set FlatZinc builtins": "set_le(s,t) Constrains
+% MiniZinc 2.11.0 handbook, "Set FlatZinc builtins": "set_le(s,t) Constrains
 % s <= t (lexicographic order of the sorted lists of elements)" and
 % "set_lt(s,t) Constrains s < t (lexicographic order of the sorted lists of
 % elements)".  The Lean interpretation `setLe`/`setLt` in

@@ -3,7 +3,7 @@
 
 `Tests/Upstream/assumptions/` holds ground MiniZinc models whose `output`
 prints the *evaluated* value of a construct; `expected.txt` records what
-MiniZinc 2.10.1 printed.  That is the upstream evidence for the G2/G4/G5/G6
+MiniZinc 2.11.0 printed.  That is the upstream evidence for the G2/G4/G5/G6
 assumptions.  This script closes the other half of the comparison: it runs
 each model's arguments through LeanFzn's own interpreter (the value oracle,
 `tests_upstream_values`) and checks that Lean agrees with the recorded result.

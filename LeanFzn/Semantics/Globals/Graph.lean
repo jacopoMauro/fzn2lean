@@ -7,11 +7,11 @@ open LeanFzn.Semantics
 
 Mathematical interpretations (`graphInterp`) and executable Boolean
 twins (`graphInterpB`) for the circuit and graph predicates of the
-pinned MiniZinc 2.10.1 tree.
+pinned MiniZinc 2.11.0 tree.
 
 The graph family is a literal transcription of the pinned `fzn_*.mzn`
 decompositions (`tmp/semantic-conformance/upstream/share/minizinc/std/`,
-commit `c3448c48e7f05f13805616cfd1b9e94972eef58c`).  Every array read
+commit `aac81d56847356090a4d915576e8719d196a1395`).  Every array read
 is routed through `at1`, whose result is `none` outside `1..length`,
 and through `req`, which is `False` on `none`; auxiliary arrays are
 existentially quantified over explicit finite enumerations.  The

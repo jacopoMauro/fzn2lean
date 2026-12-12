@@ -1,6 +1,6 @@
 % G6 — `*_nonshifted` element variants on a `1..n` array.
 %
-% MiniZinc 2.10.1 defines the `_nonshifted` element constraints in
+% MiniZinc 2.11.0 defines the `_nonshifted` element constraints in
 % `share/minizinc/std/redefinitions-2.0.2.mzn` as
 %   array_var_int_element_nonshifted(idx, xs, y) =
 %     array_var_int_element((idx - (min(index_set(xs)) - 1)) :: domain,

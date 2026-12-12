@@ -17,7 +17,7 @@ output format.
 
 There are two ways to set it up:
 
-- **Docker (recommended):** an image with MiniZinc 2.10.1 and LeanFzn as its
+- **Docker (recommended):** an image with MiniZinc 2.11.0 and LeanFzn as its
   default solver. It needs nothing on the host except Docker.
 - **An existing MiniZinc installation:** add LeanFzn to a MiniZinc you already
   have, either with `install.sh` or by hand.
@@ -36,7 +36,7 @@ The build has three stages:
    It builds the verified library from scratch. On 8 cores this takes about
    10 minutes and peaks at about 11 GB of memory. Docker Desktop's default
    memory limit may be lower, so raise it if the build is killed.
-2. It downloads the official MiniZinc 2.10.1 bundle, checks it against the
+2. It downloads the official MiniZinc 2.11.0 bundle, checks it against the
    same pinned SHA-256 as `install.sh`, and keeps only the command-line tools.
 3. It assembles the runtime image. LeanFzn is registered in MiniZinc's own
    solver directory and set as the **default solver**, and the image runs
@@ -78,7 +78,7 @@ Inside the image, the files are laid out as follows:
 
 | Path | Contents |
 | --- | --- |
-| `/opt/minizinc/` | MiniZinc 2.10.1 (`bin/` is on `PATH`) |
+| `/opt/minizinc/` | MiniZinc 2.11.0 (`bin/` is on `PATH`) |
 | `/opt/minizinc/share/minizinc/solvers/leanfzn.msc` | Solver registration |
 | `/opt/minizinc/share/minizinc/Preferences.json` | Makes LeanFzn the default solver |
 | `/opt/leanfzn/minizinc-wrapper/` | This directory |
@@ -90,7 +90,7 @@ toolchain and MiniZinc layers.
 ## Adding LeanFzn to an existing MiniZinc installation
 
 Use this when MiniZinc is already installed, for example with the IDE or
-other solvers, and LeanFzn should appear next to them. Use MiniZinc 2.10.1:
+other solvers, and LeanFzn should appear next to them. Use MiniZinc 2.11.0:
 LeanFzn's FlatZinc semantics are pinned to its standard library
 (`specification/`).
 
@@ -99,7 +99,7 @@ LeanFzn's FlatZinc semantics are pinned to its standard library
 From the repository root:
 
 ```bash
-minizinc-wrapper/install.sh                  # also installs MiniZinc 2.10.1 if needed
+minizinc-wrapper/install.sh                  # also installs MiniZinc 2.11.0 if needed
 minizinc-wrapper/install.sh --skip-minizinc  # keep the minizinc you already have
 ```
 
@@ -107,11 +107,11 @@ This does three things, all inside your home directory (no root):
 
 1. Updates `leanfzn` with `lake build leanfzn`, using the incremental build
    to ensure that an existing binary matches the source.
-2. Installs **MiniZinc 2.10.1** if the `minizinc` on your `PATH` is another
-   version. LeanFzn's FlatZinc semantics are pinned to the MiniZinc 2.10.1
+2. Installs **MiniZinc 2.11.0** if the `minizinc` on your `PATH` is another
+   version. LeanFzn's FlatZinc semantics are pinned to the MiniZinc 2.11.0
    standard library (`specification/`), so use that version. The official
    release bundle is downloaded, verified against a pinned SHA-256, unpacked
-   into `~/.local/opt/MiniZincIDE-2.10.1-x86_64-linux-gnu/`, and linked as
+   into `~/.local/opt/MiniZincIDE-2.11.0-x86_64-linux-gnu/`, and linked as
    `~/.local/bin/minizinc`. That directory must come before `/usr/bin` on your
    `PATH`; the script tells you if it does not.
 3. Registers the solver by writing `~/.minizinc/solvers/leanfzn.msc` with
@@ -121,7 +121,7 @@ This does three things, all inside your home directory (no root):
 Check it:
 
 ```bash
-minizinc --version                  # ... version 2.10.1
+minizinc --version                  # ... version 2.11.0
 minizinc --solvers | grep LeanFzn   # LeanFzn 0.1.0 (org.leanfzn.leanfzn, leanfzn, int)
 minizinc --solver leanfzn minizinc-wrapper/examples/queens.mzn
 minizinc-wrapper/test.sh            # smoke test, see below
@@ -149,8 +149,8 @@ directory that MiniZinc searches. To register LeanFzn yourself:
    `<repo>/.lake/build/bin/leanfzn`, set `LEANFZN_BIN=/path/to/leanfzn` in
    the environment MiniZinc runs in.
 2. **Write the configuration:** copy `leanfzn.msc` and make `executable` and
-   `mznlib` absolute paths. MiniZinc 2.10.1 does not resolve a relative
-   `executable`. With the repository at `/path/to/fzn2lean`:
+   `mznlib` absolute paths. MiniZinc looks up a bare `executable` name such
+   as `fzn-leanfzn` on `PATH`, not next to the configuration file. With the repository at `/path/to/fzn2lean`:
 
    ```json
    {
@@ -197,12 +197,12 @@ the solver configuration's extra options.
 
 ### Without installing
 
-The in-tree `leanfzn.msc` uses paths relative to itself. MiniZinc 2.9.3
-resolves them, but **2.10.1 does not resolve a relative `executable`** (with
-`--solver path/to/leanfzn.msc` or `MZN_SOLVER_PATH`, it fails with "Error
-occurred when executing FZN solver"). On 2.10.1, use `install.sh
---skip-minizinc`, which writes a copy with absolute paths, or put the
-wrapper directory on `PATH`:
+The in-tree `leanfzn.msc` names its executable as the bare `fzn-leanfzn`.
+MiniZinc 2.11.0 (like 2.10.1) looks a bare name up on `PATH`, not next to the
+configuration file, so with `--solver path/to/leanfzn.msc` or
+`MZN_SOLVER_PATH` alone it fails with "Error occurred when executing FZN
+solver". Use `install.sh --skip-minizinc`, which writes a copy with absolute
+paths, or put the wrapper directory on `PATH`:
 
 ```bash
 PATH="$PWD/minizinc-wrapper:$PATH" minizinc --solver minizinc-wrapper/leanfzn.msc model.mzn
@@ -258,7 +258,7 @@ the verified engine. Everything else is reported honestly:
 | --- | --- |
 | Solution / proved optimum (exit 0) | Solutions, then `==========` for a proved optimum |
 | Certified UNSAT (exit 1) | `=====UNSATISFIABLE=====` |
-| Unsupported model (exit 3), or FlatZinc that `leanfzn` cannot parse (e.g. floats) | `=====UNSUPPORTED=====` and wrapper exit 0, with the reason on stderr. MiniZinc 2.10.1 displays this as `=====UNKNOWN=====`; the wrapper's raw marker is still the protocol-mandated `=====UNSUPPORTED=====`. |
+| Unsupported model (exit 3), or FlatZinc that `leanfzn` cannot parse (e.g. floats) | `=====UNSUPPORTED=====` and wrapper exit 0, with the reason on stderr. MiniZinc 2.11.0 displays this as `=====UNKNOWN=====`; the wrapper's raw marker is still the protocol-mandated `=====UNSUPPORTED=====`. |
 | Unknown / incomplete (exit 4), time limit, or solution limit | The incumbents found so far; `=====UNKNOWN=====` if there were none |
 | Bad option or malformed input (exit 2), or a crash | `=====ERROR=====` and a non-zero exit |
 
@@ -287,7 +287,7 @@ for every other FlatZinc solver. That step is outside LeanFzn's proofs:
 
 | Property | Established by | Assumptions and remaining trust |
 | --- | --- | --- |
-| MiniZinc front-end and standard-library decompositions (trust boundary) | No LeanFzn proof: MiniZinc 2.10.1's compiler and standard library are trusted to produce the FlatZinc that LeanFzn checks | Every theorem and certified verdict is about the FlatZinc file. `mznlib/` keeps no global native by default, so every global in a MiniZinc model reaches LeanFzn as its standard-library decomposition, and those decompositions are trusted but unverified and some contradict their documentation ([`bug_minizinc.md`](../specification/bug_minizinc.md), items 4, 5 and 8). A hand-written `fzn_all_different_int` wrapper is compiled through a proved translation and is available opt-in in `mznlib-optional/`, but it is not installed by default because the 30 s corpus A/B shows a systematic outcome regression (see "Keeping globals intact"). A certified UNSAT can therefore be right about the FlatZinc file and wrong about the MiniZinc model. |
+| MiniZinc front-end and standard-library decompositions (trust boundary) | No LeanFzn proof: MiniZinc 2.11.0's compiler and standard library are trusted to produce the FlatZinc that LeanFzn checks | Every theorem and certified verdict is about the FlatZinc file. `mznlib/` keeps no global native by default, so every global in a MiniZinc model reaches LeanFzn as its standard-library decomposition, and those decompositions are trusted but unverified and some contradict their documentation ([`bug_minizinc.md`](../specification/bug_minizinc.md), items 4, 5 and 8). A hand-written `fzn_all_different_int` wrapper is compiled through a proved translation and is available opt-in in `mznlib-optional/`, but it is not installed by default because the 30 s corpus A/B shows a systematic outcome regression (see "Keeping globals intact"). A certified UNSAT can therefore be right about the FlatZinc file and wrong about the MiniZinc model. |
 
 `test.sh` also re-checks the solutions of the example models with
 `leanfzn check` on the generated FlatZinc. To verify a run yourself:
@@ -408,7 +408,7 @@ through a temporary `.msc`/`MZN_SOLVER_PATH`.
 
 Every other `fzn_*` global still decomposes in MiniZinc's standard library.
 LeanFzn's semantics and checker already define the 138 `fzn_*` globals of the
-2.10.1 library (`LeanFzn/Semantics/Globals.lean`), but solving one needs, per
+2.11.0 library (`LeanFzn/Semantics/Globals.lean`), but solving one needs, per
 global:
 
 1. acceptance of the matching bodiless `predicate` item through the
@@ -430,9 +430,9 @@ FlatZinc.
 | --- | --- |
 | `fzn-leanfzn` | The wrapper MiniZinc calls (Python 3, standard library only) |
 | `leanfzn.msc` | Solver configuration with paths relative to this directory |
-| `Dockerfile` | Image with MiniZinc 2.10.1 and LeanFzn as default solver (build from the repository root) |
+| `Dockerfile` | Image with MiniZinc 2.11.0 and LeanFzn as default solver (build from the repository root) |
 | `Dockerfile.dockerignore` | Keeps `.git`, `.lake`, `tmp/` and the challenge files out of the build context |
-| `install.sh` | Build, MiniZinc 2.10.1 install and solver registration |
+| `install.sh` | Build, MiniZinc 2.11.0 install and solver registration |
 | `test.sh` | Smoke test: `./test.sh [path/to/minizinc]` |
 | `challenge_test.py` | End-to-end run over `minizinc-challenge/<year>mzn` with witness and challenge-oracle checks (dev tool; see below) |
 | `mznlib/` | Default solver-specific global library; no `fzn_*` files, so globals use MiniZinc's decompositions |
@@ -448,7 +448,7 @@ FlatZinc.
   or set `LEANFZN_BIN=/path/to/leanfzn`.
 - **Wrong MiniZinc version:** `which minizinc` should be
   `~/.local/bin/minizinc`. Put `~/.local/bin` first on `PATH`, or call
-  `~/.local/opt/MiniZincIDE-2.10.1-x86_64-linux-gnu/bin/minizinc` directly.
+  `~/.local/opt/MiniZincIDE-2.11.0-x86_64-linux-gnu/bin/minizinc` directly.
 - **`=====UNSUPPORTED=====`:** the model needs a construct outside LeanFzn's
   certified fragment (floats, general set constraints and so on; see "Supported
   FlatZinc" in the repository `README.md`). The reason is on stderr.

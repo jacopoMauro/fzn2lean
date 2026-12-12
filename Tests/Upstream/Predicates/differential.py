@@ -9,7 +9,7 @@ For each admitted name this harness
 2. asks LeanFzn for its value through the value oracle
    (`tests_upstream_values`, `Tests/Upstream/Predicates/ValueOracle.lean`),
    which calls the real `fullInterpB`;
-3. asks MiniZinc 2.10.1 for the *upstream* truth value by posting the
+3. asks MiniZinc 2.11.0 for the *upstream* truth value by posting the
    predicate on a fully ground model that `include`s its own decomposition
    (`<name>.mzn`) and the std set decomposition (`nosets.mzn`), compiled
    with `-G std`, so the std library decides it (GC1 of
@@ -1188,6 +1188,10 @@ def run_minizinc(path: Path, timeout: int,
     Under `REFERENCE_FLAGS` a primitive builtin that std does not decompose
     and Gecode does not register for the std library (`int_pow`) has no
     reference but Gecode's own; it is retried once with `reference=False`.
+    That retry drops the model's `include "nosets.mzn"` line: since MiniZinc
+    2.11.0, Gecode's `redefinitions.mzn` and `std/nosets.mzn` together make
+    `set_subset_imp` an ambiguous overload (a type error), and the retried
+    builtin has no set arguments, so the decomposition is not needed.
     """
     # Absolute both ways: a relative model path combined with `cwd=parent`
     # resolves against the *new* cwd and MiniZinc cannot open the file.
@@ -1207,7 +1211,12 @@ def run_minizinc(path: Path, timeout: int,
     stripped = out.strip()
     if (reference and solver == GECODE and REFERENCE_FLAGS
             and "Registry: Constraint" in out):
-        return run_minizinc(path, timeout, solver, reference=False)
+        retry = model.with_name(model.stem + "-gecode-lib.mzn")
+        retry.write_text(
+            model.read_text(encoding="utf-8").replace(
+                'include "nosets.mzn";\n', ""),
+            encoding="utf-8")
+        return run_minizinc(retry, timeout, solver, reference=False)
     if "error while loading shared libraries" in out:
         # The solver binary never started: the oracle bundle's libraries are
         # not on the child's path.  That is an environment failure.

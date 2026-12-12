@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# MiniZinc 2.10.1 with LeanFzn installed as a solver (and the default one).
+# MiniZinc 2.11.0 with LeanFzn installed as a solver (and the default one).
 # Build from the repository root, which is the build context:
 #
 #   docker build -f minizinc-wrapper/Dockerfile -t leanfzn-minizinc .
@@ -27,11 +27,11 @@ COPY . .
 RUN lake build leanfzn
 
 # ---------------------------------------------------------------------------
-# 2. Fetch MiniZinc 2.10.1, the version LeanFzn's FlatZinc semantics are
+# 2. Fetch MiniZinc 2.11.0, the version LeanFzn's FlatZinc semantics are
 #    pinned to (specification/). Same bundle and checksum as install.sh.
 FROM ${UBUNTU} AS minizinc
-ARG MZN_VERSION=2.10.1
-ARG MZN_SHA256=b63dd88491d47b05d0eb0ff4aa1112d1e6f77292c023800b20b98851458ce01c
+ARG MZN_VERSION=2.11.0
+ARG MZN_SHA256=91d8d806ed632e5ff6d911c2773cdc3fce9549f0147b39477524c11b22e858fe
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
@@ -58,7 +58,7 @@ COPY minizinc-wrapper /opt/leanfzn/minizinc-wrapper
 ENV PATH=/opt/minizinc/bin:$PATH
 
 # Register the solver in MiniZinc's own solver directory (absolute paths:
-# MiniZinc 2.10.1 does not resolve a relative "executable") and make it the
+# MiniZinc looks up a bare "executable" name on PATH) and make it the
 # default solver, so `minizinc model.mzn` runs LeanFzn.
 RUN python3 - <<'EOF'
 import json

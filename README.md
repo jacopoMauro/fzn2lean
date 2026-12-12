@@ -30,9 +30,9 @@ incumbents remain valid; no UNSAT or optimality marker is emitted for an
 incomplete run. Options Core does not implement are usage errors, with no
 implicit engine switching.
 
-The language reference is **MiniZinc 2.10.1**, pinned to commit
-`c3448c48e7f05f13805616cfd1b9e94972eef58c`. See the
-[vendor reference](specification/minizinc-2.10.1/README.md) and
+The language reference is **MiniZinc 2.11.0**, pinned to commit
+`aac81d56847356090a4d915576e8719d196a1395`. See the
+[vendor reference](specification/minizinc-2.11.0/README.md) and
 [formalization assumptions](specification/flatzinc_specification_assumptions.md).
 Float syntax and semantics are outside the supported fragment; strings are
 supported in annotations.
@@ -59,7 +59,7 @@ equivalence. Solver compilation supports fewer shapes than the solution checker.
 Every verdict the public driver returns passes through the gated model
 (`LeanFzn/Integration/Public/Gate`): a raw constraint model reaches an answer
 only through `gate`, and `audits/check_gate_usage.py` rejects any other route.
-The MiniZinc 2.10.1 / Gecode 6.4.0 oracles (`bash audits/install_oracles.sh`)
+The MiniZinc 2.11.0 / Gecode 6.6.0 oracles (`bash audits/install_oracles.sh`)
 are mandatory for the gates: a missing oracle fails the run instead of being
 skipped. Compiler-level substitutions (`@[csimp]`, `@[implemented_by]`) are
 admitted only with a registered equality theorem that
@@ -81,7 +81,7 @@ and [audits/README.md](audits/README.md) for the maintained checks.
 ## Using LeanFzn from MiniZinc
 
 [minizinc-wrapper/](minizinc-wrapper/README.md) registers LeanFzn as a MiniZinc
-solver. The primary route is the Docker image (MiniZinc 2.10.1 with LeanFzn as
+solver. The primary route is the Docker image (MiniZinc 2.11.0 with LeanFzn as
 the default solver):
 
 ```bash
@@ -90,7 +90,7 @@ docker run --rm -v "$PWD:/work" leanfzn-minizinc model.mzn data.dzn
 ```
 
 To add it to an existing MiniZinc instead, run `minizinc-wrapper/install.sh`
-(it also installs the pinned MiniZinc 2.10.1 if needed) or follow the manual
+(it also installs the pinned MiniZinc 2.11.0 if needed) or follow the manual
 steps in that README, then `minizinc --solver leanfzn model.mzn`. The
 wrapper is not part of the certified code: it translates flags and output and
 passes on only the verdicts `leanfzn solve` prints. See
@@ -107,7 +107,7 @@ passes on only the verdicts `leanfzn solve` prints. See
 
 ## Guarantees and supported scope
 
-The [reviewed FlatZinc semantic inventory](specification/minizinc-2.10.1/predicates_and_globals_report.md)
+The [reviewed FlatZinc semantic inventory](specification/minizinc-2.11.0/predicates_and_globals_report.md)
 compares every implemented predicate with pinned upstream contracts. It records
 signature, representation and semantic restrictions alongside repaired findings;
 the assurance table below is relative to the project's formal semantics and
@@ -124,7 +124,7 @@ column states the assumptions and the trust that remains outside the proof.
 
 | Property | Established by | Assumptions and remaining trust |
 | --- | --- | --- |
-| MiniZinc front-end and standard-library decompositions (trust boundary) | No LeanFzn proof: MiniZinc 2.10.1's compiler and standard library are trusted to produce the FlatZinc that LeanFzn checks | Every theorem and certified verdict is about the FlatZinc file. `minizinc-wrapper/mznlib/` keeps no global native by default, so every global in a MiniZinc model reaches LeanFzn as its standard-library decomposition; those decompositions are trusted but unverified, and some contradict their documentation ([`bug_minizinc.md`](specification/bug_minizinc.md), items 4, 5 and 8). A hand-written `fzn_all_different_int` wrapper is compiled through a proved translation and available opt-in in `minizinc-wrapper/mznlib-optional/`, but it is withheld from the default library because the 30 s corpus A/B shows a systematic outcome regression (see [`minizinc-wrapper/README.md`](minizinc-wrapper/README.md#keeping-globals-intact-mznlib)). A certified UNSAT can therefore be right about the FlatZinc file and wrong about the MiniZinc model. |
+| MiniZinc front-end and standard-library decompositions (trust boundary) | No LeanFzn proof: MiniZinc 2.11.0's compiler and standard library are trusted to produce the FlatZinc that LeanFzn checks | Every theorem and certified verdict is about the FlatZinc file. `minizinc-wrapper/mznlib/` keeps no global native by default, so every global in a MiniZinc model reaches LeanFzn as its standard-library decomposition; those decompositions are trusted but unverified, and some contradict their documentation ([`bug_minizinc.md`](specification/bug_minizinc.md), items 4, 5 and 8). A hand-written `fzn_all_different_int` wrapper is compiled through a proved translation and available opt-in in `minizinc-wrapper/mznlib-optional/`, but it is withheld from the default library because the 30 s corpus A/B shows a systematic outcome regression (see [`minizinc-wrapper/README.md`](minizinc-wrapper/README.md#keeping-globals-intact-mznlib)). A certified UNSAT can therefore be right about the FlatZinc file and wrong about the MiniZinc model. |
 | Character-level lexing and exact AST recognition | `Lexical.tokenize_correct`, `Lexical.parseModel_iff_sourceGrammar`, and the existing token-parser soundness/completeness proofs | Independent `Lexes` covers all Lean Strings under the declared non-float/R11 lexical policy. Correspondence of that chosen policy and token grammar to every upstream convention remains a separate obligation. |
 | Solution assignment grammar and parsing completeness | `parseSolution_ok_iff_valid`, `parseSolution_eq_ok_iff_grammar`, `Checker/SolutionGrammar` (independent of the parser) | Covers the supported assignment fragment (scalars, one-dimensional arrays, sets, bools, ints). Floats and general MiniZinc expressions are outside the grammar and are rejected. |
 | Solution text/value round trip | `emitCertifiedSolution_roundTrip`, `parse_emitCertifiedSolution_of_satisfies`, `parse_emitCertifiedSolution` | Requires `Satisfies` (or the stated store-typing contract) and `PrintableSolutionName` for every emitted declaration; set equality is extensional. No parser-success premise is assumed. The driver checks names with `outputNamesPrintableB` before searching and refuses a failing model as unsupported (exit 3); `solution_entries_bind_of_gate` discharges the name premise from that check. |
@@ -135,7 +135,7 @@ column states the assumptions and the trust that remains outside the proof.
 | Optimization optimality and objective value | `optimizeCore_optimal`, `optimizeCore_unsat`, `compileOpt_exact`, `compileOpt_covers`, `compileOpt_optimal` | Requires a completed run (`run.complete = true`), `WellFormed fullSig m`, and successful compilation. This is the source-semantics row that the gated row above discharges for public use. |
 | Report terminal class, markers and exit codes | `satisfaction_report_truthful`, `optimization_report_truthful`, `terminalKind_marker_sound`, `terminalKind_no_marker_of_incomplete`, `terminalKind_exit_eq` | Back-translation starts from the actual `solveModel`/`optimizeCore` result. `Truthful` is `True` for unknown, incomplete and unsupported results, so a non-answer cannot become a claim. |
 | JSONL encoding and transport | `Report/Proofs` (`terminal_toJson_event`, `terminal_toJson_exit`, `error_toJson_exit`) and `Tests/Cli/test_protocol.py` | `Lean.Data.Json`'s printer/parser and byte output are trusted; object member order is unspecified and consumers must decode, not byte-compare. |
-| Python MiniZinc wrapper | `Tests/Audits/test_wrapper_protocol.py`, `Tests/Audits/test_wrapper.py`, `minizinc-wrapper/test.sh` against pinned MiniZinc 2.10.1 | The Python process/pipe/cancellation layer is tested, not formally verified; the tests are a finite matrix over committed scenarios. |
+| Python MiniZinc wrapper | `Tests/Audits/test_wrapper_protocol.py`, `Tests/Audits/test_wrapper.py`, `minizinc-wrapper/test.sh` against pinned MiniZinc 2.11.0 | The Python process/pipe/cancellation layer is tested, not formally verified; the tests are a finite matrix over committed scenarios. |
 | Gated public verdicts | `Gate`/`GateProof`: the driver answers only through `GatedModel`; `audits/check_gate_usage.py` rejects other routes | The gate is proved for the satisfaction and optimization routes (the `gated*` rows above) and threaded through the portfolios and phased routes; the portfolio merge of gated results goes through `gate`. |
 | Native substitutions | `audits/native_seams.json` seam theorems, `audits/check_native_seams.sh` | Every `@[csimp]`/`@[implemented_by]` entry needs a registered equality theorem; an unconditional seam may not carry an extra premise (checked by inference on the elaborated type) and a guarded seam must name a carrier. `audits/checker_performance.md` records the before/after timing. |
 | Lean/C code generation and release artifacts | `audits/run_axiom_audit.sh`, `audits/check_module_boundaries.py`, `audits/run_gates.sh`, `audits/run_release_gates.sh` | These gates check axiom hygiene, module boundaries, tests and the isolated PGO/non-PGO cohort; a passing release run is not established by this table. The compiler, LLVM/clang, linker and OS runtime remain trusted; the release cohort is finite evidence, not a proof of compiled-code correctness. The Docker image rebuilds from the same source and is not itself gated. |
@@ -168,7 +168,7 @@ constraint evaluation or literal folding. Restricted packing/scheduling calls
 must meet checked constant/parameter and array-shape premises; regular calls
 use the declared flat row-major matrix ABI. Geost's three native entries,
 `fzn_cost_mdd` and `fzn_mdd_nondet` are explicitly unsupported, including ground
-calls. See the [admission table](specification/minizinc-2.10.1/predicates_and_globals_report.md#t2-admission-review--17-november-2026)
+calls. See the [admission table](specification/minizinc-2.11.0/predicates_and_globals_report.md#t2-admission-review--17-november-2026-shape-gates-revised-6-december-2026)
 for the precise checker fragment. Admission does not imply solver compilation
 support. The explicitly named `checkSemanticModelSolution*` functions and raw
 interpreters describe internal project semantics and do not establish public
