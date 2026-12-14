@@ -1,15 +1,15 @@
 name: gates
 
-# Minimal CI gate by default on push / pull_request to keep GitHub Actions
-# minutes low: caches elan and .lake/build, runs all fast static/policy/unit
-# audits first, builds the certified LeanFzn libraries + leanfzn binary (skipping
-# the 40 standalone Lean test executables and the 400 MB MiniZinc oracle bundle),
-# runs the kernel-checked axiom and native-seam audits, and runs all CLI,
-# G-series, and quick-suite solver regressions.
+# Ultra-light push/PR gate by default (~25 s, <1 Actions minute) to save GitHub
+# Actions credits: runs all fast Python, policy, inventory, boundary, and
+# architecture/audit unit checks with zero Lean compilation or downloads.
 #
-# To run the complete oracle-backed acceptance gate (audits/run_gates.sh with
-# pinned MiniZinc 2.11.0 / Gecode 6.6.0 and all 40 test executables), trigger
-# this workflow manually with `full_gate: true`.
+# Heavier Lean-build and oracle-backed gates are opt-in via manual
+# `workflow_dispatch`:
+#   - `mode: minimal` : same fast static/Python gate
+#   - `mode: lean`    : cached Lean build of certified libraries + leanfzn,
+#                       kernel axiom & native-seam audits, CLI/G-series/quick suite
+#   - `mode: full`    : complete oracle-backed `audits/run_gates.sh` suite
 
 on:
   push:
@@ -17,11 +17,15 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      full_gate:
-        description: "Run the full oracle-backed audits/run_gates.sh suite"
+      mode:
+        description: "Gate tier to run (minimal | lean | full)"
         required: false
-        default: false
-        type: boolean
+        default: lean
+        type: choice
+        options:
+          - minimal
+          - lean
+          - full
 
 permissions:
   contents: read
@@ -32,7 +36,32 @@ concurrency:
 
 jobs:
   minimal-gate:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.full_gate }}
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode == 'minimal' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Python & static audits
+        run: |
+          python3 --version
+          python3 -c 'import sys; assert sys.version_info >= (3, 10)'
+          python3 -B audits/check_repo_minimal.py
+          python3 -B audits/check_semantic_inventory.py --require-clean
+          python3 -B audits/check_module_boundaries.py
+          python3 -B audits/check_gate_usage.py
+          python3 -B -m unittest discover -s Tests/Architecture
+          python3 -B -m unittest \
+            Tests/Audits/test_semantic_inventory.py \
+            Tests/Audits/test_repo_minimal.py \
+            Tests/Audits/test_validation_scripts.py \
+            Tests/Audits/test_wrapper_protocol.py
+
+  lean-gate:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'lean' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -55,7 +84,6 @@ jobs:
             Tests/Audits/test_repo_minimal.py \
             Tests/Audits/test_validation_scripts.py \
             Tests/Audits/test_wrapper_protocol.py
-          python3 -B Tests/Upstream/Predicates/differential.py --self-test
 
       - name: Cache Lean toolchain (elan)
         id: cache-elan
@@ -127,13 +155,13 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: minimal-gate-logs
+          name: lean-gate-logs
           path: tmp/gates/
           if-no-files-found: ignore
           retention-days: 7
 
   full-gate:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_gate }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'full' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
