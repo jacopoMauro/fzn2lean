@@ -626,7 +626,7 @@ def optimizeStreamCoreSeed (o : SearchConfig) (m : Model)
   match compileModelOpt m with
   | .error e => pure (.error e)
   | .ok (p, spec) =>
-      optimizeStreamCoreSeedLoop o p spec (fun a => p.toStore a) emit
+      optimizeStreamCoreSeedLoop o p spec p.toStore emit
         none none (CoreSeed.initial p) >>= fun r =>
         pure (.ok ⟨p, r.1, r.2⟩)
 

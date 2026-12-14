@@ -202,7 +202,7 @@ namespaces; the retired solver and its exclusive historical proofs are removed.
 | `Public/Driver` | Validates Core-only options, prints valid incumbents immediately, uses exit 4 for unknown/incomplete, and emits terminal markers only on certified completion. For `--threads=N` it runs independent certified workers over the four measured strategies, sharing only the parsed model and a mutex-guarded incumbent/proof state; an optimization proof is reported only when its optimum equals the best checked printed incumbent, while a satisfaction run reports the first completed verdict after checking a SAT witness. |
 | `Report/Basic`, `Report/Runtime`, `Report/Proofs` | `Basic` constructs the pure single-worker satisfaction plan, solution payload conditions, and optimization terminal decision. `Runtime` and `Public/Driver` consume these decisions. `Proofs` depends on the pure solver results and proves plan truth, the stats-aware loop trace, and the full seeded stream correspondence. |
 | `Public/PhaseStats` | Dev-only `--phase-stats` observation layer: adds stderr timestamps and `/proc/self/status` RSS/HWM lines around the same compiler composition and `initState`/`coreSolveFrom` calls without changing verdicts, solutions, or counters; both gated satisfaction and phased optimization carry erased proofs (`phasedOptimization_result_eq`) relating their results to the unphased certified entries. |
-| `Public/Upstream` | Connects `gatedSolveModel_*` and `gatedOptimizeCore_*` to the AST-only `UpstreamSatisfies`/`UpstreamIsSolution` semantics for well-formed models in the 38-name `upstreamNames` fragment. |
+| `Public/Upstream` | Connects `gatedSolveModel_*` and `gatedOptimizeCore_*` to the AST-only `UpstreamSatisfies`/`UpstreamIsSolution` semantics for well-formed models in the 43-name `upstreamNames` fragment. |
 | `Config/Parse` | `parseCoreSolveFlags` validates Core options and rejects the retired kernel engine. Compatibility parsing helpers remain for a separate shared-code cleanup. |
 | `Emit/Model`, `Emit/TokenRoundTrip`, `Emit/RoundTrip` | Source-store rendering (`emitCertifiedSolution` for all declarations, `outputVariables`/`emitSelectedSolution` for `output_var`/`output_array` projection) with proved round-trip and projection theorems (`emitSelectedSolution_projection`, `emitSelectedSolution_filter_projection`) and no backend dependency. |
 
@@ -361,7 +361,7 @@ integer `all_different`, and membership for deployed constant sets.
 `Model` discharges `ConstraintLinks` and proves model-level satisfaction,
 satisfiability, and optimality equivalences (`satisfies_iff_upstreamSatisfies`,
 `exists_satisfies_iff_upstream`, `isSolution_iff_upstreamIsSolution`) for the
-38-name `upstreamNames` fragment. `LeanFzn/Integration/Public/Upstream.lean`
+43-name `upstreamNames` fragment. `LeanFzn/Integration/Public/Upstream.lean`
 derives the upstream-stated gated Core solver theorems
 (`gatedSolveModel_sat_upstream`, `gatedSolveModel_unsat_upstream`,
 `gatedOptimizeCore_*_upstream`).

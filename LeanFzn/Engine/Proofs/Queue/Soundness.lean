@@ -28,7 +28,7 @@ theorem pushPropPrunes_reasons_entailed {st : EngineState p T}
       simp only [Bool.false_eq_true, if_false]
       apply ih
       intro c hc
-      rw [canonLit_reasons, Array.toList_push] at hc
+      rw [Array.toList_push] at hc
       rcases List.mem_append.mp hc with hc | hc
       · exact h c hc
       · simp only [List.mem_singleton] at hc

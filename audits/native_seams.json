@@ -69,6 +69,28 @@
   },
   {
    "kind": "csimp",
+   "ref": "LeanFzn.Compiler.relabel",
+   "impl": "LeanFzn.Compiler.relabelFast",
+   "file": "LeanFzn/Compiler/Normalize.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Compiler.relabel_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Compiler.setStore",
+   "impl": "LeanFzn.Compiler.setStoreFast",
+   "file": "LeanFzn/Compiler/SetExpand.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Compiler.setStore_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
    "ref": "LeanFzn.Compiler.shapeExpandModelWith",
    "impl": "LeanFzn.Compiler.shapeExpandModelWithFast",
    "file": "LeanFzn/Compiler/SetShape.lean",
@@ -80,6 +102,94 @@
   },
   {
    "kind": "csimp",
+   "ref": "LeanFzn.Engine.ClauseDB.addWatchPair",
+   "impl": "LeanFzn.Engine.ClauseDB.addWatchPairFast",
+   "file": "LeanFzn/Engine/Clauses.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.ClauseDB.addWatchPair_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.ClauseDB.propagateLiteral",
+   "impl": "LeanFzn.Engine.ClauseDB.propagateLiteralFast",
+   "file": "LeanFzn/Engine/Clauses.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.ClauseDB.propagateLiteral_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.linNonFixedIndices",
+   "impl": "LeanFzn.Engine.linNonFixedIndicesFast",
+   "file": "LeanFzn/Engine/Props/LinearExt/Bounds.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.linNonFixedIndices_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.linNePlan",
+   "impl": "LeanFzn.Engine.linNePlanFast",
+   "file": "LeanFzn/Engine/Props/LinearExt/Plans.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.linNePlan_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.DomC.applyLit",
+   "impl": "LeanFzn.Engine.DomC.applyLitFast",
+   "file": "LeanFzn/Engine/Dom.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.DomC.applyLit_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.DomC.evalLit",
+   "impl": "LeanFzn.Engine.DomC.evalLitFast",
+   "file": "LeanFzn/Engine/Dom.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.DomC.evalLit_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.DomC.falsifiesLit",
+   "impl": "LeanFzn.Engine.DomC.falsifiesLitFast",
+   "file": "LeanFzn/Engine/Dom.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.DomC.falsifiesLit_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.DomC.fixIntView",
+   "impl": "LeanFzn.Engine.DomC.fixIntViewFast",
+   "file": "LeanFzn/Engine/Dom.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.DomC.fixIntView_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
    "ref": "LeanFzn.Engine.DomC.hi?",
    "impl": "LeanFzn.Engine.DomC.hiFast",
    "file": "LeanFzn/Engine/Dom.lean",
@@ -87,6 +197,116 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.DomC.hi?_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.DomC.isEmpty",
+   "impl": "LeanFzn.Engine.DomC.isEmptyFast",
+   "file": "LeanFzn/Engine/Dom.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.DomC.isEmpty_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.DomC.isFixed",
+   "impl": "LeanFzn.Engine.DomC.isFixedFast",
+   "file": "LeanFzn/Engine/Dom.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.DomC.isFixed_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.DomC.lo?",
+   "impl": "LeanFzn.Engine.DomC.loFast",
+   "file": "LeanFzn/Engine/Dom.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.DomC.lo?_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.DomC.memIntView",
+   "impl": "LeanFzn.Engine.DomC.memIntViewFast",
+   "file": "LeanFzn/Engine/Dom.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.DomC.memIntView_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.DomC.removeIntView",
+   "impl": "LeanFzn.Engine.DomC.removeIntViewFast",
+   "file": "LeanFzn/Engine/Dom.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.DomC.removeIntView_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.DomC.size",
+   "impl": "LeanFzn.Engine.DomC.sizeFast",
+   "file": "LeanFzn/Engine/Dom.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.DomC.size_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.bitsetMem",
+   "impl": "LeanFzn.Engine.bitsetMemFast",
+   "file": "LeanFzn/Engine/Dom.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.bitsetMem_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.domBounds",
+   "impl": "LeanFzn.Engine.DomC.boundsFast",
+   "file": "LeanFzn/Engine/Props/Order/Bounds.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.domBounds_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.linBoundAt",
+   "impl": "LeanFzn.Engine.linBoundAtFast",
+   "file": "LeanFzn/Engine/Props/Linear.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.linBoundAt_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.u64bit",
+   "impl": "LeanFzn.Engine.u64bitFast",
+   "file": "LeanFzn/Engine/Bits.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.u64bit_eq_fast",
    "implAlt": null
   },
   {
@@ -135,6 +355,17 @@
   },
   {
    "kind": "csimp",
+   "ref": "LeanFzn.Engine.intCandidatesBitset",
+   "impl": "LeanFzn.Engine.intCandidatesBitsetFast",
+   "file": "LeanFzn/Engine/Props/Element.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.intCandidatesBitset_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
    "ref": "LeanFzn.Engine.backjump",
    "impl": "LeanFzn.Engine.backjumpFast",
    "file": "LeanFzn/Engine/Trail.lean",
@@ -175,6 +406,17 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.dedupItems_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.analyzePartSpec",
+   "impl": "LeanFzn.Engine.analyzePartFast",
+   "file": "LeanFzn/Engine/Analyze.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.analyzePart_eq_fast",
    "implAlt": null
   },
   {
@@ -318,6 +560,50 @@
    "guards": [],
    "carrier": null,
    "thm": "LeanFzn.Engine.registerProps_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.enqueueProp",
+   "impl": "LeanFzn.Engine.enqueuePropFast",
+   "file": "LeanFzn/Engine/Queue/Worklist.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.enqueueProp_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.enqueueSubs",
+   "impl": "LeanFzn.Engine.enqueueSubsFast",
+   "file": "LeanFzn/Engine/Queue/Worklist.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.enqueueSubs_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.emitSlot",
+   "impl": "LeanFzn.Engine.emitSlotFast",
+   "file": "LeanFzn/Engine/Queue/Worklist.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.emitSlot_eq_fast",
+   "implAlt": null
+  },
+  {
+   "kind": "csimp",
+   "ref": "LeanFzn.Engine.drain",
+   "impl": "LeanFzn.Engine.drainFast",
+   "file": "LeanFzn/Engine/Queue/Run.lean",
+   "guarded": false,
+   "guards": [],
+   "carrier": null,
+   "thm": "LeanFzn.Engine.drain_eq_fast",
    "implAlt": null
   },
   {

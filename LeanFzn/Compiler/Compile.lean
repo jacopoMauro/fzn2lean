@@ -149,6 +149,65 @@ def parEnvList (ps : List (Ident × Value)) : Store :=
     | some v => some v
     | none => none
 
+/-- Single-field box used with `unboxFn` to prevent LCNF arity expansion from
+    sinking per-compile / per-incumbent table construction into per-lookup closures. -/
+structure StoreBox (β : Type) where
+  val : β
+
+/-- Polymorphic unboxing barrier: because `β` is a type variable, Lean compiles
+    `unboxFn f` with arity 1 in `a`, evaluating `f a` once per incumbent instead
+    of re-evaluating it on every variable lookup. -/
+@[noinline] def unboxFn {α β : Type} (f : α → StoreBox β) (a : α) : β :=
+  (f a).val
+
+/-- Hash-map index of scalar parameter bindings (first entry wins, matching `lookupIdent`). -/
+def parEnvMap (ps : List (Ident × Value)) : Std.HashMap String Value :=
+  ps.foldr (fun kv acc => acc.insert kv.1.name kv.2) {}
+
+private theorem parEnvMap_getElem? (ps : List (Ident × Value)) (x : Ident) :
+    (parEnvMap ps)[x.name]? = lookupIdent x ps := by
+  induction ps with
+  | nil => simp [parEnvMap, lookupIdent]
+  | cons kv rest ih =>
+      simp only [parEnvMap, List.foldr_cons, lookupIdent] at ih ⊢
+      rw [Std.HashMap.getElem?_insert]
+      by_cases heq : kv.1.name = x.name
+      · simp [heq]
+      · have hxy : x.name ≠ kv.1.name := fun h' => heq h'.symm
+        simp [heq, hxy, ih]
+
+/-- Build the parameter environment hash map once at compile time. -/
+@[noinline] def mkParEnvBox (ps : List (Ident × Value)) : StoreBox Store :=
+  if ps.isEmpty then ⟨fun _ => none⟩
+  else
+    let mp := parEnvMap ps
+    ⟨fun x => mp[x.name]?⟩
+
+private theorem mkParEnvBox_val (ps : List (Ident × Value)) :
+    (mkParEnvBox ps).val = parEnvList ps := by
+  funext x
+  unfold mkParEnvBox parEnvList
+  cases ps with
+  | nil => simp [lookupIdent]
+  | cons kv rest =>
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, parEnvMap_getElem?]
+      cases lookupIdent x (kv :: rest) <;> rfl
+
+/-- Build an O(1) array-backed store once per incumbent assignment. -/
+@[noinline] def mkArrStoreBox (idx : Std.HashMap String Nat) (env : Store) (a : List Value) :
+    StoreBox Store :=
+  let arr := a.toArray
+  ⟨fun x =>
+    match idx.get? x.name with
+    | some i => arr[i]?
+    | none => env x⟩
+
+private theorem unboxFn_mkArrStoreBox (idx : Std.HashMap String Nat) (env : Store) :
+    unboxFn (mkArrStoreBox idx env) =
+      fun a x => match idx.get? x.name with | some i => a[i]? | none => env x := by
+  funext a x
+  simp only [unboxFn, mkArrStoreBox, List.getElem?_toArray]
+
 /-- The parameter environment of a model: name → value for every
     scalar int/bool parameter. -/
 def parEnv (m : Model) : Store :=
@@ -1613,7 +1672,7 @@ def assembleDom (model : Model) (slots : List (String × Dom))
   let names := slots.map Prod.fst
   let idx := nameMap names
   let ps := parPairs model
-  let env := parEnvList ps
+  let env := (mkParEnvBox ps).val
   { names := names
     domains := slots.map Prod.snd
     domainsArray := (slots.map Prod.snd).toArray
@@ -1621,10 +1680,7 @@ def assembleDom (model : Model) (slots : List (String × Dom))
     constraints := dcs
     objective := ()
     source := model
-    toStore := fun a x =>
-      match idx.get? x.name with
-      | some i => a[i]?
-      | none => env x }
+    toStore := unboxFn (mkArrStoreBox idx env) }
 
 /-- `assembleDom` and `assemble` build the same problem whenever the
     compact slots enumerate to the legacy slots and are canonical. -/
@@ -1642,7 +1698,7 @@ theorem assembleDom_eq (model : Model) (slots : List (String × Dom))
     rw [← henum, List.map_map]
     have hc := congrArg (List.map Prod.snd) hcanon
     simpa [List.map_map, Function.comp_def, enumSlot, canonSlot] using hc.symm
-  simp only [hnames, hdom, nameMap_get?, List.getElem?_toArray]
+  simp only [hnames, hdom, unboxFn_mkArrStoreBox, mkParEnvBox_val, nameMap_get?]
 
 /-- Compile the explicitly supported FlatZinc fragment to the shared
     `Core.Problem` with `DomConstraint` payloads. Every rejection

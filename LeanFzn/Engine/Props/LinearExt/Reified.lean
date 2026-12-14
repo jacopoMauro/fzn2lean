@@ -954,12 +954,13 @@ def linEqReifOutWith (p : CompiledProblem DomConstraint) (T : LitTable)
   let terms := linTerms coeffs.toArray is.toArray bds
   let ev := fun l : Literal => (view.doms.getD (atomSlot l.atom) DomC.empty).evalLit l
   let d := view.doms.getD r DomC.empty
-  if _htrue : d.evalLit (posBool r true) = some true then
+  let rc := d.evalPosBoolCode
+  if _htrue : rc == 2 then
     linPlanOut p T
       (linPlanAppendLit (linEqPlan terms b) (posBool r false))
       (fun ls hls => linEqReif_fixed_conf_entailed p coeffs is b r view hmem hsize bds hbds hslots true hls)
       (fun l reason hpr => linEqReif_fixed_prunes_entailed p coeffs is b r view hmem hsize bds hbds hslots true hpr)
-  else if _hfalse : d.evalLit (posBool r true) = some false then
+  else if _hfalse : rc == 1 then
     linPlanOut p T
       (linPlanAppendLit (linNePlan terms b ev) (posBool r true))
       (fun ls hls => linEqReif_fixed_conf_entailed p coeffs is b r view hmem hsize bds hbds hslots false hls)
@@ -981,14 +982,13 @@ def linLeReifOutWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (hslots : slotsIntB p is = true) : PropOut p T :=
   let terms := linTerms coeffs.toArray is.toArray bds
   let d := view.doms.getD r DomC.empty
-  if _hskip : linRowSkipB d r terms b = true then
-    .fix
-  else if _htrue : d.evalLit (posBool r true) = some true then
+  let rc := d.evalPosBoolCode
+  if _htrue : rc == 2 then
     linPlanOut p T
       (linPlanAppendLit (linLePlan terms b) (posBool r false))
       (fun ls hls => linLeReif_fixed_conf_entailed p coeffs is b r view hmem hsize bds hbds hslots true hls)
       (fun l reason hpr => linLeReif_fixed_prunes_entailed p coeffs is b r view hmem hsize bds hbds hslots true hpr)
-  else if _hfalse : d.evalLit (posBool r true) = some false then
+  else if _hfalse : rc == 1 then
     linPlanOut p T
       (linPlanAppendLit (linGePlan terms (b + 1)) (posBool r true))
       (fun ls hls => linLeReif_fixed_conf_entailed p coeffs is b r view hmem hsize bds hbds hslots false hls)
@@ -1011,12 +1011,13 @@ def linNeReifOutWith (p : CompiledProblem DomConstraint) (T : LitTable)
   let terms := linTerms coeffs.toArray is.toArray bds
   let ev := fun l : Literal => (view.doms.getD (atomSlot l.atom) DomC.empty).evalLit l
   let d := view.doms.getD r DomC.empty
-  if _htrue : d.evalLit (posBool r true) = some true then
+  let rc := d.evalPosBoolCode
+  if _htrue : rc == 2 then
     linPlanOut p T
       (linPlanAppendLit (linNePlan terms b ev) (posBool r false))
       (fun ls hls => linNeReif_fixed_conf_entailed p coeffs is b r view hmem hsize bds hbds hslots true hls)
       (fun l reason hpr => linNeReif_fixed_prunes_entailed p coeffs is b r view hmem hsize bds hbds hslots true hpr)
-  else if _hfalse : d.evalLit (posBool r true) = some false then
+  else if _hfalse : rc == 1 then
     linPlanOut p T
       (linPlanAppendLit (linEqPlan terms b) (posBool r true))
       (fun ls hls => linNeReif_fixed_conf_entailed p coeffs is b r view hmem hsize bds hbds hslots false hls)
@@ -1027,6 +1028,158 @@ def linNeReifOutWith (p : CompiledProblem DomConstraint) (T : LitTable)
         rw [linNeReifDecidePlan_conflict_none r terms b] at hls
         simp at hls)
       (fun l reason hpr => linNeReifDecidePlan_prunes_entailed p coeffs is b r view hmem hsize bds hbds hslots hpr)
+
+/-- Array-hoisted twin of `linEqReifOutWith` (erases `coeffs` and `is` at runtime). -/
+def linEqReifOutArr (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (cs : Array Int) (slots : Array Nat)
+    (b : Int) (r : Nat) (view : EngineView)
+    (hcs : cs = coeffs.toArray) (hslotsArr : slots = is.toArray)
+    (hmem : DomConstraint.linEqReif coeffs is b r ∈ p.constraints)
+    (hsize : cs.size = slots.size)
+    (bds : Array (Int × Int))
+    (hbds : linExtractBounds view.doms slots = some bds)
+    (hslots : slotsIntB p is = true) : PropOut p T :=
+  let terms := linTerms cs slots bds
+  let ev := fun l : Literal => (view.doms.getD (atomSlot l.atom) DomC.empty).evalLit l
+  let d := view.doms.getD r DomC.empty
+  let rc := d.evalPosBoolCode
+  if _htrue : rc == 2 then
+    linPlanOut p T
+      (linPlanAppendLit (linEqPlan terms b) (posBool r false))
+      (fun ls hls => by
+        subst hcs; subst hslotsArr
+        exact linEqReif_fixed_conf_entailed p coeffs is b r view hmem hsize bds hbds hslots true hls)
+      (fun l reason hpr => by
+        subst hcs; subst hslotsArr
+        exact linEqReif_fixed_prunes_entailed p coeffs is b r view hmem hsize bds hbds hslots true hpr)
+  else if _hfalse : rc == 1 then
+    linPlanOut p T
+      (linPlanAppendLit (linNePlan terms b ev) (posBool r true))
+      (fun ls hls => by
+        subst hcs; subst hslotsArr
+        exact linEqReif_fixed_conf_entailed p coeffs is b r view hmem hsize bds hbds hslots false hls)
+      (fun l reason hpr => by
+        subst hcs; subst hslotsArr
+        exact linEqReif_fixed_prunes_entailed p coeffs is b r view hmem hsize bds hbds hslots false hpr)
+  else
+    linPlanOut p T (linEqReifDecidePlan r terms b)
+      (fun ls hls => by
+        rw [linEqReifDecidePlan_conflict_none r terms b] at hls
+        simp at hls)
+      (fun l reason hpr => by
+        subst hcs; subst hslotsArr
+        exact linEqReifDecidePlan_prunes_entailed p coeffs is b r view hmem hsize bds hbds hslots hpr)
+
+theorem linEqReifOutArr_eq (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat) (view : EngineView)
+    (hmem : DomConstraint.linEqReif coeffs is b r ∈ p.constraints)
+    (hsize : coeffs.toArray.size = is.toArray.size)
+    (bds : Array (Int × Int))
+    (hbds : linExtractBounds view.doms is.toArray = some bds)
+    (hslots : slotsIntB p is = true) :
+    linEqReifOutArr p T coeffs is coeffs.toArray is.toArray b r view rfl rfl hmem hsize bds hbds hslots =
+      linEqReifOutWith p T coeffs is b r view hmem hsize bds hbds hslots := rfl
+
+/-- Array-hoisted twin of `linLeReifOutWith` (erases `coeffs` and `is` at runtime). -/
+def linLeReifOutArr (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (cs : Array Int) (slots : Array Nat)
+    (b : Int) (r : Nat) (view : EngineView)
+    (hcs : cs = coeffs.toArray) (hslotsArr : slots = is.toArray)
+    (hmem : DomConstraint.linLeReif coeffs is b r ∈ p.constraints)
+    (hsize : cs.size = slots.size)
+    (bds : Array (Int × Int))
+    (hbds : linExtractBounds view.doms slots = some bds)
+    (hslots : slotsIntB p is = true) : PropOut p T :=
+  let terms := linTerms cs slots bds
+  let d := view.doms.getD r DomC.empty
+  let rc := d.evalPosBoolCode
+  if _htrue : rc == 2 then
+    linPlanOut p T
+      (linPlanAppendLit (linLePlan terms b) (posBool r false))
+      (fun ls hls => by
+        subst hcs; subst hslotsArr
+        exact linLeReif_fixed_conf_entailed p coeffs is b r view hmem hsize bds hbds hslots true hls)
+      (fun l reason hpr => by
+        subst hcs; subst hslotsArr
+        exact linLeReif_fixed_prunes_entailed p coeffs is b r view hmem hsize bds hbds hslots true hpr)
+  else if _hfalse : rc == 1 then
+    linPlanOut p T
+      (linPlanAppendLit (linGePlan terms (b + 1)) (posBool r true))
+      (fun ls hls => by
+        subst hcs; subst hslotsArr
+        exact linLeReif_fixed_conf_entailed p coeffs is b r view hmem hsize bds hbds hslots false hls)
+      (fun l reason hpr => by
+        subst hcs; subst hslotsArr
+        exact linLeReif_fixed_prunes_entailed p coeffs is b r view hmem hsize bds hbds hslots false hpr)
+  else
+    linPlanOut p T (linLeReifDecidePlan r terms b)
+      (fun ls hls => by
+        rw [linLeReifDecidePlan_conflict_none r terms b] at hls
+        simp at hls)
+      (fun l reason hpr => by
+        subst hcs; subst hslotsArr
+        exact linLeReifDecidePlan_prunes_entailed p coeffs is b r view hmem hsize bds hbds hslots hpr)
+
+theorem linLeReifOutArr_eq (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat) (view : EngineView)
+    (hmem : DomConstraint.linLeReif coeffs is b r ∈ p.constraints)
+    (hsize : coeffs.toArray.size = is.toArray.size)
+    (bds : Array (Int × Int))
+    (hbds : linExtractBounds view.doms is.toArray = some bds)
+    (hslots : slotsIntB p is = true) :
+    linLeReifOutArr p T coeffs is coeffs.toArray is.toArray b r view rfl rfl hmem hsize bds hbds hslots =
+      linLeReifOutWith p T coeffs is b r view hmem hsize bds hbds hslots := rfl
+
+/-- Array-hoisted twin of `linNeReifOutWith` (erases `coeffs` and `is` at runtime). -/
+def linNeReifOutArr (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (cs : Array Int) (slots : Array Nat)
+    (b : Int) (r : Nat) (view : EngineView)
+    (hcs : cs = coeffs.toArray) (hslotsArr : slots = is.toArray)
+    (hmem : DomConstraint.linNeReif coeffs is b r ∈ p.constraints)
+    (hsize : cs.size = slots.size)
+    (bds : Array (Int × Int))
+    (hbds : linExtractBounds view.doms slots = some bds)
+    (hslots : slotsIntB p is = true) : PropOut p T :=
+  let terms := linTerms cs slots bds
+  let ev := fun l : Literal => (view.doms.getD (atomSlot l.atom) DomC.empty).evalLit l
+  let d := view.doms.getD r DomC.empty
+  let rc := d.evalPosBoolCode
+  if _htrue : rc == 2 then
+    linPlanOut p T
+      (linPlanAppendLit (linNePlan terms b ev) (posBool r false))
+      (fun ls hls => by
+        subst hcs; subst hslotsArr
+        exact linNeReif_fixed_conf_entailed p coeffs is b r view hmem hsize bds hbds hslots true hls)
+      (fun l reason hpr => by
+        subst hcs; subst hslotsArr
+        exact linNeReif_fixed_prunes_entailed p coeffs is b r view hmem hsize bds hbds hslots true hpr)
+  else if _hfalse : rc == 1 then
+    linPlanOut p T
+      (linPlanAppendLit (linEqPlan terms b) (posBool r true))
+      (fun ls hls => by
+        subst hcs; subst hslotsArr
+        exact linNeReif_fixed_conf_entailed p coeffs is b r view hmem hsize bds hbds hslots false hls)
+      (fun l reason hpr => by
+        subst hcs; subst hslotsArr
+        exact linNeReif_fixed_prunes_entailed p coeffs is b r view hmem hsize bds hbds hslots false hpr)
+  else
+    linPlanOut p T (linNeReifDecidePlan r terms b)
+      (fun ls hls => by
+        rw [linNeReifDecidePlan_conflict_none r terms b] at hls
+        simp at hls)
+      (fun l reason hpr => by
+        subst hcs; subst hslotsArr
+        exact linNeReifDecidePlan_prunes_entailed p coeffs is b r view hmem hsize bds hbds hslots hpr)
+
+theorem linNeReifOutArr_eq (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat) (view : EngineView)
+    (hmem : DomConstraint.linNeReif coeffs is b r ∈ p.constraints)
+    (hsize : coeffs.toArray.size = is.toArray.size)
+    (bds : Array (Int × Int))
+    (hbds : linExtractBounds view.doms is.toArray = some bds)
+    (hslots : slotsIntB p is = true) :
+    linNeReifOutArr p T coeffs is coeffs.toArray is.toArray b r view rfl rfl hmem hsize bds hbds hslots =
+      linNeReifOutWith p T coeffs is b r view hmem hsize bds hbds hslots := rfl
 
 
 end LeanFzn.Engine

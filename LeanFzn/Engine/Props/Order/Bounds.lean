@@ -21,6 +21,10 @@ def domBounds (d : DomC) : Option (Int × Int) :=
   | some lo, some hi => some (lo, hi)
   | _, _ => none
 
+@[csimp] theorem domBounds_eq_fast : @domBounds = @DomC.boundsFast := by
+  funext d
+  exact (DomC.boundsFast_eq d).symm
+
 theorem domBounds_spec {d : DomC} {lo hi : Int} (h : domBounds d = some (lo, hi)) :
     d.lo? = some lo ∧ d.hi? = some hi := by
   cases h1 : d.lo? with

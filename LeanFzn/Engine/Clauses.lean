@@ -372,13 +372,16 @@ private def scanWatches (p : CompiledProblem DomConstraint) (T : LitTable)
         ({ db with watch := db.watch.set! l.idx kept }, .prune prunes)
 
 /-- The raw scan performed by `propagateLiteral`, before output shaping.
-Exposed privately so the proofs can name the scan state. -/
+Exposed privately so the proofs can name the scan state.  Short-circuits
+without growing `db.watch` when `l.idx` has no watches. -/
 private def propagateScan (p : CompiledProblem DomConstraint) (T : LitTable)
     (db : ClauseDB p T) (doms : Array DomC) (l : PLit) :
     ClauseDB p T × WPropOut p T :=
-  let db := db.ensureWatch (l.idx + 1)
-  let olds := db.watchList l.idx
-  scanWatches p T doms l olds olds.size 0 #[] #[] db
+  if hl : l.idx < db.watch.size then
+    let olds := db.watch[l.idx]
+    if olds.isEmpty then (db, .prune #[])
+    else scanWatches p T doms l olds olds.size 0 #[] #[] db
+  else (db, .prune #[])
 
 /-- Mark one learned clause as used by propagation/conflict.  Missing ids
 are ignored; only the `used` policy bit changes. -/
@@ -547,8 +550,23 @@ def ClauseDB.propagateLiteral (p : CompiledProblem DomConstraint) (T : LitTable)
     (db : ClauseDB p T) (doms : Array DomC) (l : PLit) :
     ClauseDB p T × WPropOut p T :=
   let r := propagateScan p T db doms l
-  let out := r.2.shape
-  (r.1.markOutUsed out, out)
+  (r.1, r.2.shape)
+
+/-- `propagateLiteral` is a no-op when `l.idx` has no watch slot. -/
+theorem ClauseDB.propagateLiteral_of_not_lt (db : ClauseDB p T) (doms : Array DomC)
+    (l : PLit) (h : ¬ l.idx < db.watch.size) :
+    db.propagateLiteral p T doms l = (db, .none) := by
+  unfold ClauseDB.propagateLiteral propagateScan
+  simp only [h, ↓reduceDIte]
+  rfl
+
+/-- `propagateLiteral` is a no-op when `l.idx`'s watch row is empty. -/
+theorem ClauseDB.propagateLiteral_of_isEmpty (db : ClauseDB p T) (doms : Array DomC)
+    (l : PLit) (h : l.idx < db.watch.size) (hemp : (db.watch[l.idx]'h).isEmpty = true) :
+    db.propagateLiteral p T doms l = (db, .none) := by
+  unfold ClauseDB.propagateLiteral propagateScan
+  simp only [h, ↓reduceDIte, hemp, ↓reduceIte]
+  rfl
 
 /-! ## Unit propagation -/
 
@@ -591,7 +609,7 @@ def canonLit (st : EngineState p T) (l : PLit) : PLit × EngineState p T :=
 
 /-- Runtime twin of `canonLit` that passes the table fields separately. -/
 @[inline] def canonLitFast (st : EngineState p T) (l : PLit) : PLit × EngineState p T :=
-  let (l', tab) := LitTable.internOneFast st.table.lits st.table.lookup st.table.neg l.lit
+  let (l', tab) := LitTable.internOneFast st.table.lits st.table.lookup st.table.neg st.table.boolIdx l.lit
   (l', { st with table := tab })
 
 /-- The fast canonicaliser is the reference one. -/
@@ -647,6 +665,71 @@ theorem canonLit_wf (st : EngineState p T) (l : PLit)
     (hT : st.table.TableWF) : (canonLit st l).2.table.WF (canonLit st l).1 := by
   rw [canonLit_fst, canonLit_table]
   exact LitTable.intern_wf hT
+
+/-- Hinted canonicalisation of a packed literal: reuses `l.idx` in O(1) when
+`st.table.lits[l.idx]? == some l.lit`, falling back to `intern` otherwise. -/
+def canonPack (st : EngineState p T) (l : PLit) : PLit × EngineState p T :=
+  let (l', tab) := st.table.internPack l
+  (l', { st with table := tab })
+
+theorem canonPack_lit (st : EngineState p T) (l : PLit) :
+    (canonPack st l).1.lit = l.lit :=
+  LitTable.internPack_fst_lit st.table l
+
+theorem canonPack_fst (st : EngineState p T) (l : PLit) :
+    (canonPack st l).1 = (st.table.internPack l).1 := rfl
+
+theorem canonPack_table (st : EngineState p T) (l : PLit) :
+    (canonPack st l).2.table = (st.table.internPack l).2 := rfl
+
+theorem canonPack_table_append_only (st : EngineState p T) (l : PLit) :
+    st.table.lits.toList <+: (canonPack st l).2.table.lits.toList :=
+  LitTable.internPack_append_only st.table l
+
+theorem canonPack_tableWF (st : EngineState p T) (l : PLit)
+    (hT : st.table.TableWF) : (canonPack st l).2.table.TableWF :=
+  LitTable.internPack_tableWF hT l
+
+theorem canonPack_table_inv (st : EngineState p T) (l : PLit)
+    (hT : st.table.Inv) : (canonPack st l).2.table.Inv :=
+  LitTable.internPack_inv hT l
+
+theorem canonPack_wf (st : EngineState p T) (l : PLit)
+    (hT : st.table.TableWF) : (canonPack st l).2.table.WF (canonPack st l).1 :=
+  LitTable.internPack_wf hT l
+
+/-- Read-only negation lookup on `EngineState` for watch waking: returns `none`
+without inserting into `st.table` when `l.lit.negate` is not interned. -/
+def lookupNegLit (st : EngineState p T) (l : PLit) : Option PLit × EngineState p T :=
+  let (nl?, tab) := st.table.lookupNeg l
+  (nl?, { st with table := tab })
+
+theorem lookupNegLit_fst (st : EngineState p T) (l : PLit) :
+    (lookupNegLit st l).1 = (st.table.lookupNeg l).1 := rfl
+
+theorem lookupNegLit_table (st : EngineState p T) (l : PLit) :
+    (lookupNegLit st l).2.table = (st.table.lookupNeg l).2 := rfl
+
+theorem lookupNegLit_lit (st : EngineState p T) (l nl : PLit)
+    (h : (lookupNegLit st l).1 = some nl) : nl.lit = l.lit.negate :=
+  LitTable.lookupNeg_fst_lit st.table l nl h
+
+theorem lookupNegLit_table_append_only (st : EngineState p T) (l : PLit) :
+    st.table.lits.toList <+: (lookupNegLit st l).2.table.lits.toList :=
+  LitTable.lookupNeg_append_only st.table l
+
+theorem lookupNegLit_tableWF (st : EngineState p T) (l : PLit)
+    (hT : st.table.TableWF) : (lookupNegLit st l).2.table.TableWF :=
+  LitTable.lookupNeg_tableWF hT l
+
+theorem lookupNegLit_table_inv (st : EngineState p T) (l : PLit)
+    (hT : st.table.Inv) (hl : st.table.WF l) : (lookupNegLit st l).2.table.Inv :=
+  LitTable.lookupNeg_inv hT hl
+
+theorem lookupNegLit_wf (st : EngineState p T) (l nl : PLit)
+    (hT : st.table.Inv) (hl : st.table.WF l)
+    (hnl : (lookupNegLit st l).1 = some nl) : (lookupNegLit st l).2.table.WF nl :=
+  LitTable.lookupNeg_wf hT hl hnl
 
 /-- Re-intern the negation of one packed literal in the live table, reusing
 the negation-index cache (D3).  On a cache hit the literal table is
@@ -3811,8 +3894,7 @@ private theorem scanWatches_prov
 shaping. -/
 private theorem propagateLiteral_eq (db : ClauseDB p T) (doms : Array DomC) (l : PLit) :
     db.propagateLiteral p T doms l =
-      (let r := propagateScan p T db doms l;
-       let out := r.2.shape; (r.1.markOutUsed out, out)) := rfl
+      (let r := propagateScan p T db doms l; (r.1, r.2.shape)) := rfl
 
 /-- `ensureWatch` preserves the clause-database invariant. -/
 theorem ClauseDB.ensureWatch_inv (db : ClauseDB p T) (n : Nat) (h : db.Inv) :
@@ -3857,51 +3939,65 @@ theorem ClauseDB.ensureWatch_inv (db : ClauseDB p T) (n : Nat) (h : db.Inv) :
 database. -/
 private theorem propagateLiteral_scanPost (db : ClauseDB p T) (doms : Array DomC)
     (l : PLit) (hinv : db.Inv) :
-    ScanPost (db.ensureWatch (l.idx + 1)) (propagateScan p T db doms l).1
+    ScanPost db (propagateScan p T db doms l).1
       (propagateScan p T db doms l).2 l doms := by
   unfold propagateScan
-  dsimp only
-  have hdb0 : (db.ensureWatch (l.idx + 1)).Inv :=
-    ClauseDB.ensureWatch_inv db (l.idx + 1) hinv
-  have hlidx : l.idx < (db.ensureWatch (l.idx + 1)).watch.size := by
-    have hge := ClauseDB.ensureWatch_size_ge db (l.idx + 1)
-    omega
-  have holds : ∀ id ∈ (db.ensureWatch (l.idx + 1)).watchList l.idx,
-      id < (db.ensureWatch (l.idx + 1)).clauses.size := by
-    intro id hid
-    obtain ⟨ids, hi, hmem⟩ :=
-      (ClauseDB.mem_watchList_iff (db.ensureWatch (l.idx + 1)) l.idx id).mp hid
-    exact hdb0.watch_lt l.idx ids hi id hmem
-  exact scanWatches_post p T doms l (db.ensureWatch (l.idx + 1))
-    ((db.ensureWatch (l.idx + 1)).watchList l.idx) rfl holds hlidx
-    ((db.ensureWatch (l.idx + 1)).watchList l.idx).size 0 #[] #[]
-    (db.ensureWatch (l.idx + 1))
-    (ScanInv.base hdb0 rfl holds hlidx (by intro l' id' hm; simp at hm))
-    (by simp)
+  by_cases hl : l.idx < db.watch.size
+  · simp only [hl, ↓reduceDIte]
+    by_cases hemp : (db.watch[l.idx]'hl).isEmpty = true
+    · simp only [hemp, ↓reduceIte]
+      exact ⟨hinv, (by intro _ _ h; cases h),
+        (by intro ps h; cases h; intro _ _ hm; simp at hm),
+        (by intro _ _ _ ps h; cases h; intro _ _ hm; simp at hm),
+        fun _ => rfl, rfl, rfl, rfl⟩
+    · simp only [hemp, Bool.false_eq_true, ↓reduceIte]
+      have hrow : db.watch[l.idx]'hl = db.watchList l.idx := by
+        unfold ClauseDB.watchList
+        rw [Array.getD_eq_getElem?_getD, Array.getElem?_eq_getElem hl]
+        rfl
+      have holds : ∀ id ∈ db.watch[l.idx]'hl, id < db.clauses.size := by
+        intro id hid
+        exact hinv.watch_lt l.idx (db.watch[l.idx]'hl) (Array.getElem?_eq_getElem hl) id hid
+      exact scanWatches_post p T doms l db (db.watch[l.idx]'hl) hrow.symm holds hl
+        (db.watch[l.idx]'hl).size 0 #[] #[] db
+        (ScanInv.base hinv hrow.symm holds hl (by intro l' id' hm; simp at hm))
+        (by simp)
+  · simp only [hl, ↓reduceDIte]
+    exact ⟨hinv, (by intro _ _ h; cases h),
+      (by intro ps h; cases h; intro _ _ hm; simp at hm),
+      (by intro _ _ _ ps h; cases h; intro _ _ hm; simp at hm),
+      fun _ => rfl, rfl, rfl, rfl⟩
 
 /-- The provenance postcondition for a `propagateLiteral` run (no invariant
 needed). -/
 private theorem propagateLiteral_scanProv (db : ClauseDB p T) (doms : Array DomC)
     (l : PLit) :
-    ScanProvPost (db.ensureWatch (l.idx + 1)) (propagateScan p T db doms l).1
+    ScanProvPost db (propagateScan p T db doms l).1
       (propagateScan p T db doms l).2 := by
   unfold propagateScan
-  dsimp only
-  have hprov : ScanProv (db.ensureWatch (l.idx + 1))
-      (db.ensureWatch (l.idx + 1)) #[] :=
-    ⟨fun _ => rfl, by intro l' id' hm; simp at hm, rfl, rfl, rfl⟩
-  exact scanWatches_prov p T doms l (db.ensureWatch (l.idx + 1))
-    ((db.ensureWatch (l.idx + 1)).watchList l.idx) rfl
-    ((db.ensureWatch (l.idx + 1)).watchList l.idx).size 0 #[] #[]
-    (db.ensureWatch (l.idx + 1)) hprov
+  by_cases hl : l.idx < db.watch.size
+  · simp only [hl, ↓reduceDIte]
+    by_cases hemp : (db.watch[l.idx]'hl).isEmpty = true
+    · simp only [hemp, ↓reduceIte]
+      exact ⟨fun _ => rfl, (by intro _ _ h; cases h),
+        (by intro ps h; cases h; intro _ _ hm; simp at hm), rfl, rfl, rfl⟩
+    · simp only [hemp, Bool.false_eq_true, ↓reduceIte]
+      have hrow : db.watch[l.idx]'hl = db.watchList l.idx := by
+        unfold ClauseDB.watchList
+        rw [Array.getD_eq_getElem?_getD, Array.getElem?_eq_getElem hl]
+        rfl
+      have hprov : ScanProv db db #[] :=
+        ⟨fun _ => rfl, by intro l' id' hm; simp at hm, rfl, rfl, rfl⟩
+      exact scanWatches_prov p T doms l db (db.watch[l.idx]'hl) hrow.symm
+        (db.watch[l.idx]'hl).size 0 #[] #[] db hprov
+  · simp only [hl, ↓reduceDIte]
+    exact ⟨fun _ => rfl, (by intro _ _ h; cases h),
+      (by intro ps h; cases h; intro _ _ hm; simp at hm), rfl, rfl, rfl⟩
 
 /-- Two-watched-literal propagation preserves the clause-database invariant. -/
 theorem ClauseDB.propagateLiteral_inv (db : ClauseDB p T) (doms : Array DomC)
-    (l : PLit) (h : db.Inv) : (db.propagateLiteral p T doms l).1.Inv := by
-  have h' := (propagateLiteral_scanPost db doms l h).inv
-  have h2 := ClauseDB.markOutUsed_inv (propagateScan p T db doms l).1
-    (propagateScan p T db doms l).2.shape h'
-  simpa [ClauseDB.propagateLiteral] using h2
+    (l : PLit) (h : db.Inv) : (db.propagateLiteral p T doms l).1.Inv :=
+  (propagateLiteral_scanPost db doms l h).inv
 
 /-- A conflict reported by `propagateLiteral` names a live stored clause whose
 carried clause is returned. -/
@@ -3911,9 +4007,8 @@ theorem ClauseDB.propagateLiteral_conflict (db : ClauseDB p T) (doms : Array Dom
     db.ConflictOK c id := by
   have h' : (propagateScan p T db doms l).2.shape = .conflict c id := by
     simpa [ClauseDB.propagateLiteral] using h
-  have hc := (propagateLiteral_scanProv db doms l).conflict c id
+  exact (propagateLiteral_scanProv db doms l).conflict c id
     (WPropOut.shape_conflict h')
-  simpa [ClauseDB.ConflictOK, ensureWatch_clauses] using hc
 
 /-- Every pruning reported by `propagateLiteral` is a literal occurrence of a
 live stored clause. -/
@@ -3925,8 +4020,7 @@ theorem ClauseDB.propagateLiteral_prunes (db : ClauseDB p T) (doms : Array DomC)
     simpa [ClauseDB.propagateLiteral] using h
   obtain ⟨ps0, hout, hps⟩ := WPropOut.shape_prune h'
   have hp := (propagateLiteral_scanProv db doms l).prune ps0 hout
-  rw [hps]
-  simpa [ClauseDB.PrunesOK, ensureWatch_clauses] using hp
+  rwa [hps]
 
 /-- Transport a clause-metadata equality to the carried clauses. -/
 private theorem clauseMeta.e_eq {db db' : ClauseDB p T}
@@ -3950,62 +4044,31 @@ theorem ClauseDB.propagateLiteral_clauses_e (db : ClauseDB p T) (doms : Array Do
     (l : PLit) :
     ∀ (id : Nat), ((db.propagateLiteral p T doms l).1.clauses[id]?).map
         (fun sc : StoredClause p T => sc.e) =
-      (db.clauses[id]?).map (fun sc : StoredClause p T => sc.e) := by
-  intro id
-  have hmeta := (propagateLiteral_scanProv db doms l).meta_eq
-  have h1 := clauseMeta.e_eq hmeta id
-  rw [ensureWatch_clauses db (l.idx + 1)] at h1
-  rw [show (db.propagateLiteral p T doms l).1 =
-      (propagateScan p T db doms l).1.markOutUsed
-        (propagateScan p T db doms l).2.shape from rfl]
-  rw [ClauseDB.markOutUsed_clauses_e]
-  simpa using h1
+      (db.clauses[id]?).map (fun sc : StoredClause p T => sc.e) := fun id =>
+  clauseMeta.e_eq (propagateLiteral_scanProv db doms l).meta_eq id
 
 /-- Propagation never changes the deletion flags. -/
 theorem ClauseDB.propagateLiteral_clauses_deleted (db : ClauseDB p T)
     (doms : Array DomC) (l : PLit) :
     ∀ (id : Nat), ((db.propagateLiteral p T doms l).1.clauses[id]?).map
         (fun sc : StoredClause p T => sc.deleted) =
-      (db.clauses[id]?).map (fun sc : StoredClause p T => sc.deleted) := by
-  intro id
-  have hmeta := (propagateLiteral_scanProv db doms l).meta_eq
-  have h1 := clauseMeta.deleted_eq hmeta id
-  rw [ensureWatch_clauses db (l.idx + 1)] at h1
-  rw [show (db.propagateLiteral p T doms l).1 =
-      (propagateScan p T db doms l).1.markOutUsed
-        (propagateScan p T db doms l).2.shape from rfl]
-  rw [ClauseDB.markOutUsed_clauses_deleted]
-  simpa using h1
+      (db.clauses[id]?).map (fun sc : StoredClause p T => sc.deleted) := fun id =>
+  clauseMeta.deleted_eq (propagateLiteral_scanProv db doms l).meta_eq id
 
 /-- Propagation never changes the number of clause slots. -/
 theorem ClauseDB.propagateLiteral_clauses_size (db : ClauseDB p T) (doms : Array DomC)
-    (l : PLit) : (db.propagateLiteral p T doms l).1.clauses.size = db.clauses.size := by
-  have h := (propagateLiteral_scanProv db doms l).size_eq
-  rw [show (db.propagateLiteral p T doms l).1 =
-      (propagateScan p T db doms l).1.markOutUsed
-        (propagateScan p T db doms l).2.shape from rfl]
-  rw [ClauseDB.markOutUsed_clauses_size]
-  simpa [ensureWatch_clauses] using h
+    (l : PLit) : (db.propagateLiteral p T doms l).1.clauses.size = db.clauses.size :=
+  (propagateLiteral_scanProv db doms l).size_eq
 
 /-- Propagation never changes the live count. -/
 theorem ClauseDB.propagateLiteral_live (db : ClauseDB p T) (doms : Array DomC)
-    (l : PLit) : (db.propagateLiteral p T doms l).1.live = db.live := by
-  have h := (propagateLiteral_scanProv db doms l).live_eq
-  rw [show (db.propagateLiteral p T doms l).1 =
-      (propagateScan p T db doms l).1.markOutUsed
-        (propagateScan p T db doms l).2.shape from rfl]
-  rw [ClauseDB.markOutUsed_live]
-  simpa [ensureWatch_live] using h
+    (l : PLit) : (db.propagateLiteral p T doms l).1.live = db.live :=
+  (propagateLiteral_scanProv db doms l).live_eq
 
 /-- Propagation never changes the free list. -/
 theorem ClauseDB.propagateLiteral_free (db : ClauseDB p T) (doms : Array DomC)
-    (l : PLit) : (db.propagateLiteral p T doms l).1.free = db.free := by
-  have h := (propagateLiteral_scanProv db doms l).free_eq
-  rw [show (db.propagateLiteral p T doms l).1 =
-      (propagateScan p T db doms l).1.markOutUsed
-        (propagateScan p T db doms l).2.shape from rfl]
-  rw [ClauseDB.markOutUsed_free]
-  simpa [ensureWatch_free] using h
+    (l : PLit) : (db.propagateLiteral p T doms l).1.free = db.free :=
+  (propagateLiteral_scanProv db doms l).free_eq
 
 /-! ## Well-formedness of the stored clause literals
 
@@ -4057,10 +4120,8 @@ theorem ClauseDB.propagateLiteral_prunesAllBut (db : ClauseDB p T)
   have h' : (propagateScan p T db doms l).2.shape = .prune ps := by
     simpa [ClauseDB.propagateLiteral] using h
   obtain ⟨ps0, hout, hps⟩ := WPropOut.shape_prune h'
-  have hp := (propagateLiteral_scanPost db doms l hinv).prune_allbut S
-    (ClauseDB.LitsWF.ensureWatch hLW (l.idx + 1)) hwf ps0 hout
-  rw [← hps] at hp
-  simpa [ClauseDB.PrunesAllBut, ensureWatch_clauses] using hp
+  have hp := (propagateLiteral_scanPost db doms l hinv).prune_allbut S hLW hwf ps0 hout
+  rwa [← hps] at hp
 
 
 /-- `addWatchPair` does not touch the clause array. -/
@@ -4171,10 +4232,930 @@ theorem ClauseDB.LitsWF.markOutUsed {S : LitTable} {db : ClauseDB p T}
   ClauseDB.LitsWF.of_map_e h (ClauseDB.markOutUsed_clauses_e db out)
 
 /-- Two-watched-literal propagation preserves `LitsWF`: it only moves
-watches and marks clauses used, never the carried clause values. -/
+watches, never the carried clause values. -/
 theorem ClauseDB.LitsWF.propagateLiteral {S : LitTable} {db : ClauseDB p T}
     (h : db.LitsWF S) (doms : Array DomC) (l : PLit) :
     (db.propagateLiteral p T doms l).1.LitsWF S :=
   ClauseDB.LitsWF.of_map_e h (ClauseDB.propagateLiteral_clauses_e db doms l)
+
+/-! ## Compiled-code fast twins for `addWatchPair` and `propagateLiteral` -/
+
+private theorem getElem_set!_eq {α : Type _} (a : Array α) (i j : Nat) (v : α)
+    (hj : j < (a.set! i v).size) :
+    (a.set! i v)[j]'hj = if i = j then v else a[j]'(by simp at hj; exact hj) := by
+  simp only [Array.set!_eq_setIfInBounds] at hj ⊢
+  rw [Array.getElem_setIfInBounds]
+
+private theorem array_modify_eq_set! {α : Type _}
+    (a : Array α) (i : Nat) (d : α) (f : α → α) (hi : i < a.size) :
+    a.modify i f = a.set! i (f (a.getD i d)) := by
+  apply Array.ext
+  · simp
+  · intro j hj1 hj2
+    rw [Array.getElem_modify, getElem_set!_eq]
+    by_cases hij : i = j
+    · subst hij
+      simp [Array.getD_eq_getElem?_getD, Array.getElem?_eq_getElem hi]
+    · simp [hij]
+
+private def ensureWatchPushGo (n : Nat) (watch : Array (Array Nat)) : Array (Array Nat) :=
+  if watch.size < n then ensureWatchPushGo n (watch.push #[]) else watch
+termination_by n - watch.size
+decreasing_by simp; omega
+
+private theorem ensureWatchPushGo_eq (n : Nat) :
+    ∀ (k : Nat) (watch : Array (Array Nat)), n - watch.size = k →
+      ensureWatchPushGo n watch =
+        if watch.size < n then watch ++ Array.replicate (n - watch.size) #[] else watch := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+      intro watch hk
+      rw [ensureWatchPushGo.eq_1]
+      by_cases hlt : watch.size < n
+      · simp only [hlt, ↓reduceIte]
+        have hrec := ih (n - (watch.push #[]).size) (by simp; omega) (watch.push #[]) rfl
+        rw [hrec]
+        apply Array.toList_inj.mp
+        by_cases hlt2 : (watch.push #[]).size < n
+        · rw [ite_eq_left hlt2]
+          simp only [Array.toList_append, Array.toList_push, Array.toList_replicate, Array.size_push]
+          have hsub : n - watch.size = (n - (watch.size + 1)) + 1 := by simp at hlt2; omega
+          rw [hsub, List.replicate_succ, List.append_assoc, List.singleton_append]
+        · rw [ite_eq_right hlt2]
+          simp only [Array.size_push] at hlt2
+          simp only [Array.toList_append, Array.toList_push, Array.toList_replicate]
+          have hsub : n - watch.size = 1 := by omega
+          rw [hsub, List.replicate_one]
+      · simp only [hlt, ↓reduceIte]
+
+/-- In-place `Array.modify` + geometric-push twin of `ClauseDB.addWatchPair`,
+    avoiding both CoW inner watch-list copies and O(N²) `Array.append` watch growth. -/
+def ClauseDB.addWatchPairFast (db : ClauseDB p T) (id : Nat) (l0 l1 : PLit) :
+    ClauseDB p T :=
+  match db with
+  | ⟨clauses, watch, free, live⟩ =>
+      let watch := ensureWatchPushGo (max l0.idx l1.idx + 1) watch
+      let watch := watch.modify l0.idx (·.push id)
+      let watch := watch.modify l1.idx (·.push id)
+      ⟨clauses, watch, free, live⟩
+
+theorem ClauseDB.addWatchPairFast_eq (db : ClauseDB p T) (id : Nat) (l0 l1 : PLit) :
+    db.addWatchPair id l0 l1 = db.addWatchPairFast id l0 l1 := by
+  cases db with
+  | mk clauses watch free live =>
+      unfold ClauseDB.addWatchPair ClauseDB.addWatchPairFast
+      have hpush : ensureWatchPushGo (max l0.idx l1.idx + 1) watch =
+          (ClauseDB.ensureWatch (⟨clauses, watch, free, live⟩ : ClauseDB p T)
+            (max l0.idx l1.idx + 1)).watch := by
+        rw [ensureWatchPushGo_eq _ _ _ rfl]
+        unfold ClauseDB.ensureWatch
+        split <;> rfl
+      have hge := ClauseDB.ensureWatch_size_ge (⟨clauses, watch, free, live⟩ : ClauseDB p T)
+        (max l0.idx l1.idx + 1)
+      have h0 : l0.idx < (ClauseDB.ensureWatch (⟨clauses, watch, free, live⟩ : ClauseDB p T)
+          (max l0.idx l1.idx + 1)).watch.size := by omega
+      have h1 : l1.idx < ((ClauseDB.ensureWatch (⟨clauses, watch, free, live⟩ : ClauseDB p T)
+          (max l0.idx l1.idx + 1)).watch.modify l0.idx (·.push id)).size := by
+        simp; omega
+      have hm0 := array_modify_eq_set! (ClauseDB.ensureWatch (⟨clauses, watch, free, live⟩ : ClauseDB p T)
+        (max l0.idx l1.idx + 1)).watch l0.idx #[] (·.push id) h0
+      have hm1 := array_modify_eq_set! ((ClauseDB.ensureWatch (⟨clauses, watch, free, live⟩ : ClauseDB p T)
+        (max l0.idx l1.idx + 1)).watch.modify l0.idx (·.push id)) l1.idx #[] (·.push id) h1
+      dsimp only
+      rw [hpush, ← hm0, ← hm1]
+      unfold ClauseDB.ensureWatch
+      split <;> rfl
+
+@[csimp] theorem ClauseDB.addWatchPair_eq_fast :
+    @ClauseDB.addWatchPair = @ClauseDB.addWatchPairFast := by
+  funext p T db id l0 l1
+  exact ClauseDB.addWatchPairFast_eq db id l0 l1
+
+@[inline] private def ensureWatchArr (watch : Array (Array Nat)) (n : Nat) : Array (Array Nat) :=
+  ensureWatchPushGo n watch
+
+private theorem ensureWatchArr_def (watch : Array (Array Nat)) (n : Nat) :
+    ensureWatchArr watch n =
+      if watch.size < n then watch ++ Array.replicate (n - watch.size) #[] else watch :=
+  ensureWatchPushGo_eq n _ watch rfl
+
+private theorem ensureWatchArr_size_ge (watch : Array (Array Nat)) (n : Nat) :
+    n ≤ (ensureWatchArr watch n).size := by
+  unfold ensureWatchArr
+  rw [ensureWatchPushGo_eq _ _ _ rfl]
+  split
+  · simp; omega
+  · omega
+
+private theorem ensureWatchArr_size_ge_self (watch : Array (Array Nat)) (n : Nat) :
+    watch.size ≤ (ensureWatchArr watch n).size := by
+  unfold ensureWatchArr
+  rw [ensureWatchPushGo_eq _ _ _ rfl]
+  split
+  · simp
+  · exact Nat.le_refl _
+
+private theorem ensureWatchArr_eq (db : ClauseDB p T) (n : Nat) :
+    (db.ensureWatch n).watch = ensureWatchArr db.watch n := by
+  unfold ClauseDB.ensureWatch ensureWatchArr
+  rw [ensureWatchPushGo_eq _ _ _ rfl]
+  split <;> rfl
+
+@[inline] private def litValueCodeC (doms : Array DomC) (l : PLit) : UInt8 :=
+  if h : l.slot < doms.size then doms[l.slot].evalLitCode l.lit else 0
+
+private theorem litValueCodeC_eq_two_iff (doms : Array DomC) (l : PLit) :
+    (litValueCodeC doms l == 2) = true ↔ litValueC doms l = some true := by
+  unfold litValueCodeC litValueC
+  by_cases h : l.slot < doms.size
+  · simp only [h, ↓reduceDIte, Array.getElem?_eq_getElem h]
+    exact DomC.evalLitCode_eq_two_iff (doms[l.slot]'h) l.lit
+  · simp [h, Array.getElem?_eq_none (Nat.le_of_not_lt h)]
+
+private theorem litValueCodeC_eq_one_iff (doms : Array DomC) (l : PLit) :
+    (litValueCodeC doms l == 1) = true ↔ litValueC doms l = some false := by
+  unfold litValueCodeC litValueC
+  by_cases h : l.slot < doms.size
+  · simp only [h, ↓reduceDIte, Array.getElem?_eq_getElem h]
+    exact DomC.evalLitCode_eq_one_iff (doms[l.slot]'h) l.lit
+  · simp [h, Array.getElem?_eq_none (Nat.le_of_not_lt h)]
+
+private def scanFindFastGo (doms : Array DomC) (lits : Array PLit)
+    (w1 w2 : Nat) (j : Nat) : Nat :=
+  if h : j < lits.size then
+    if j == w1 || j == w2 then scanFindFastGo doms lits w1 w2 (j + 1)
+    else if falsifiesLitC doms lits[j] then scanFindFastGo doms lits w1 w2 (j + 1)
+    else j
+  else lits.size
+termination_by lits.size - j
+
+private def scanFindFast (doms : Array DomC) (lits : Array PLit)
+    (w1 w2 : Nat) : Nat :=
+  if lits.size ≤ 2 then
+    if lits.size < 2 then lits.size
+    else if w1 != w2 && w1 < 2 && w2 < 2 then lits.size
+    else scanFindFastGo doms lits w1 w2 0
+  else scanFindFastGo doms lits w1 w2 0
+
+private def decodeScanFind (n j : Nat) : Option Nat :=
+  if j < n then some j else none
+
+private theorem scanFindFastGo_eq (doms : Array DomC) (lits : Array PLit) (w1 w2 : Nat)
+    (hge2 : 2 ≤ lits.size)
+    (hnotbin : ¬ (lits.size = 2 ∧ w1 ≠ w2 ∧ w1 < 2 ∧ w2 < 2)) :
+    ∀ (k j : Nat), lits.size - j = k →
+      decodeScanFind lits.size (scanFindFastGo doms lits w1 w2 j) =
+        scanFind doms lits w1 w2 k j := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+      intro j hk
+      rw [scanFindFastGo.eq_1]
+      by_cases h : j < lits.size
+      · simp only [h, ↓reduceDIte]
+        have hkpos : k = (lits.size - (j + 1)) + 1 := by omega
+        rw [hkpos]
+        simp only [scanFind, hnotbin, ↓reduceIte, h, show ¬ lits.size < 2 by omega]
+        by_cases hskip : j = w1 ∨ j = w2
+        · have hb : ((j == w1) || (j == w2)) = true := by
+            rcases hskip with rfl | rfl <;> simp
+          simp only [hb, ↓reduceIte, hskip]
+          exact ih (lits.size - (j + 1)) (by omega) (j + 1) rfl
+        · have hb : ((j == w1) || (j == w2)) = false := by
+            have h1 : j ≠ w1 := fun e => hskip (Or.inl e)
+            have h2 : j ≠ w2 := fun e => hskip (Or.inr e)
+            simp [h1, h2]
+          simp only [hb, Bool.false_eq_true, ↓reduceIte, hskip, Array.getElem?_eq_getElem h]
+          by_cases hf : falsifiesLitC doms (lits[j]'h) = true
+          · simp only [hf, ↓reduceIte]
+            exact ih (lits.size - (j + 1)) (by omega) (j + 1) rfl
+          · simp only [hf, Bool.false_eq_true, ↓reduceIte, decodeScanFind, h]
+      · simp only [h, ↓reduceDIte, decodeScanFind, Nat.lt_irrefl, ↓reduceIte]
+        have hk0 : k = 0 := by omega
+        rw [hk0]
+        rfl
+
+private theorem scanFindFast_eq (doms : Array DomC) (lits : Array PLit) (w1 w2 : Nat) :
+    decodeScanFind lits.size (scanFindFast doms lits w1 w2) =
+      scanFind doms lits w1 w2 lits.size 0 := by
+  unfold scanFindFast
+  by_cases hle2 : lits.size ≤ 2
+  · simp only [hle2, ↓reduceIte]
+    by_cases hlt2 : lits.size < 2
+    · simp only [hlt2, ↓reduceIte, decodeScanFind, Nat.lt_irrefl]
+      cases hsz : lits.size with
+      | zero => rfl
+      | succ n =>
+          have hn0 : n = 0 := by omega
+          subst hn0
+          simp only [scanFind, show ¬ (1 = 2 ∧ w1 ≠ w2 ∧ w1 < 2 ∧ w2 < 2) by omega,
+            hsz, show 0 < 1 by omega, show (1 : Nat) < 2 by omega, ↓reduceIte]
+    · simp only [hlt2, ↓reduceIte]
+      have hsz2 : lits.size = 2 := by omega
+      by_cases hbin : w1 ≠ w2 ∧ w1 < 2 ∧ w2 < 2
+      · have hb : ((w1 != w2) && decide (w1 < 2) && decide (w2 < 2)) = true := by
+          simp [hbin.1, hbin.2.1, hbin.2.2]
+        simp only [hb, ↓reduceIte, decodeScanFind, Nat.lt_irrefl]
+        rw [hsz2]
+        simp [scanFind, hsz2, hbin.1, hbin.2.1, hbin.2.2]
+      · have hb : ((w1 != w2) && decide (w1 < 2) && decide (w2 < 2)) = false := by
+          by_cases h1 : w1 = w2
+          · simp [h1]
+          · by_cases h2 : w1 < 2
+            · have h3 : ¬ w2 < 2 := fun h3 => hbin ⟨h1, h2, h3⟩
+              simp [h1, h2, h3]
+            · simp [h1, h2]
+        simp only [hb, Bool.false_eq_true, ↓reduceIte]
+        have hnotbin : ¬ (lits.size = 2 ∧ w1 ≠ w2 ∧ w1 < 2 ∧ w2 < 2) := fun h => hbin h.2
+        exact scanFindFastGo_eq doms lits w1 w2 (by omega) hnotbin lits.size 0 (by omega)
+  · simp only [hle2, ↓reduceIte]
+    have hnotbin : ¬ (lits.size = 2 ∧ w1 ≠ w2 ∧ w1 < 2 ∧ w2 < 2) := by omega
+    exact scanFindFastGo_eq doms lits w1 w2 (by omega) hnotbin lits.size 0 (by omega)
+
+/-- In-place tail shift used only on the conflict exit when `w < i`. -/
+private def shiftTail (buf : Array Nat) (w i : Nat) : Array Nat :=
+  if h : i < buf.size then
+    shiftTail (buf.set! w buf[i]) (w + 1) (i + 1)
+  else buf.shrink w
+termination_by buf.size - i
+decreasing_by simp [Array.size_set!]; omega
+
+private theorem array_shrink_eq_extract (a : Array Nat) (w : Nat) (hw : w ≤ a.size) :
+    a.shrink w = a.extract 0 w := by
+  apply Array.ext
+  · simp [Array.size_extract]
+  · intro j hj1 hj2
+    simp [Array.getElem_shrink, Array.getElem_extract]
+
+private theorem shiftTail_eq :
+    ∀ (k : Nat) (buf : Array Nat) (w i : Nat),
+      buf.size - i = k → w ≤ i → i ≤ buf.size →
+      shiftTail buf w i = buf.extract 0 w ++ buf.extract i buf.size := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+      intro buf w i hk hwi hle
+      rw [shiftTail.eq_1]
+      by_cases hi : i < buf.size
+      · simp only [hi, ↓reduceDIte]
+        rw [ih (buf.size - (i + 1)) (by omega) (buf.set! w (buf[i]'hi)) (w + 1) (i + 1)
+          (by simp) (by omega) (by simp; omega)]
+        apply Array.ext
+        · simp [Array.size_append, Array.size_extract, Array.size_set!]; omega
+        · intro j hj1 hj2
+          simp only [Array.getElem_append, Array.getElem_extract, Array.size_extract,
+            Array.size_set!] at hj1 hj2 ⊢
+          have h1 : min (w + 1) buf.size - 0 = w + 1 := by omega
+          have h2 : min w buf.size - 0 = w := by omega
+          simp only [h1, h2]
+          by_cases hjw : j < w
+          · have hjw1 : j < w + 1 := by omega
+            simp only [hjw, hjw1, ↓reduceDIte, Nat.zero_add]
+            rw [getElem_set!_eq]
+            simp [show w ≠ j by omega]
+          · by_cases hjwe : j = w
+            · have hjw1 : j < w + 1 := by omega
+              simp only [hjw, hjw1, ↓reduceDIte, Nat.zero_add]
+              rw [getElem_set!_eq]
+              simp only [hjwe.symm, ↓reduceIte]
+              congr 1; omega
+            · have hjw1 : ¬ j < w + 1 := by omega
+              simp only [hjw, hjw1, ↓reduceDIte]
+              rw [getElem_set!_eq]
+              have hne : w ≠ i + 1 + (j - (w + 1)) := by omega
+              simp only [hne, ↓reduceIte]
+              congr 1; omega
+      · simp only [hi, ↓reduceDIte]
+        have hie : i = buf.size := by omega
+        subst hie
+        have hemp : buf.extract buf.size buf.size = #[] := by
+          apply Array.ext <;> simp
+        rw [hemp, Array.append_empty, array_shrink_eq_extract buf w (by omega)]
+
+@[inline] private def keepBuf (buf : Array Nat) (i w id : Nat) : Array Nat :=
+  if w == i then buf else buf.set! w id
+
+private theorem keepBuf_size (buf : Array Nat) (i w id : Nat) :
+    (keepBuf buf i w id).size = buf.size := by
+  unfold keepBuf
+  split <;> simp
+
+private theorem extract_keep_eq {buf olds : Array Nat} {i w : Nat}
+    (hsz : buf.size = olds.size) (hwi : w ≤ i) (hi : i < olds.size)
+    (htail : ∀ k, i ≤ k → k < olds.size → buf[k]? = olds[k]?) :
+    let buf' := keepBuf buf i w (buf[i]'(by omega))
+    buf'.size = olds.size ∧
+      buf'.extract 0 (w + 1) = (buf.extract 0 w).push (olds[i]'hi) ∧
+      (∀ k, i + 1 ≤ k → k < olds.size → buf'[k]? = olds[k]?) := by
+  have hi_buf : i < buf.size := by omega
+  have hbi : buf[i]'hi_buf = olds[i]'hi := by
+    have h := htail i (Nat.le_refl _) hi
+    rw [Array.getElem?_eq_getElem hi_buf, Array.getElem?_eq_getElem hi] at h
+    exact Option.some.inj h
+  dsimp only [keepBuf]
+  by_cases hweq : w = i
+  · subst hweq
+    simp only [beq_self_eq_true, ↓reduceIte]
+    refine ⟨hsz, ?_, fun k hk1 hk2 => htail k (by omega) hk2⟩
+    apply Array.ext
+    · simp [Array.size_extract, Array.size_push]; omega
+    · intro j hj1 hj2
+      simp only [Array.getElem_extract, Array.getElem_push, Array.size_extract, Nat.zero_add]
+      have hmw : min w buf.size - 0 = w := by omega
+      by_cases hjw : j < w
+      · simp [hmw, hjw]
+      · have hjwe : j = w := by simp [Array.size_extract] at hj1; omega
+        subst hjwe
+        simp [hmw, hbi]
+  · have hwb : (w == i) = false := beq_false_of_ne hweq
+    simp only [hwb, Bool.false_eq_true, ↓reduceIte]
+    refine ⟨by simp [hsz], ?_, ?_⟩
+    · apply Array.ext
+      · simp [Array.size_extract, Array.size_push, Array.size_set!]; omega
+      · intro j hj1 hj2
+        simp only [Array.getElem_extract, Array.getElem_push, Array.size_extract, Nat.zero_add]
+        rw [getElem_set!_eq]
+        have hmw : min w buf.size - 0 = w := by omega
+        by_cases hjw : j < w
+        · simp [hmw, hjw, show w ≠ j by omega]
+        · have hjwe : j = w := by simp [Array.size_extract, Array.size_set!] at hj1; omega
+          simp [hmw, hjwe, hbi]
+    · intro k hk1 hk2
+      rw [array_getElem?_set!]
+      have hne : ¬ w = k := by omega
+      simp only [hne, ↓reduceIte]
+      exact htail k (by omega) hk2
+
+private theorem conflict_nw_eq {buf olds : Array Nat} {i w : Nat}
+    (hsz : buf.size = olds.size) (hwi : w ≤ i) (hi : i < olds.size)
+    (htail : ∀ k, i ≤ k → k < olds.size → buf[k]? = olds[k]?) :
+    (if w == i then buf else shiftTail buf w i) =
+      (buf.extract 0 w).push (olds[i]'hi) ++ olds.extract (i + 1) olds.size := by
+  have hi_buf : i < buf.size := by omega
+  have hbi : buf[i]'hi_buf = olds[i]'hi := by
+    have h := htail i (Nat.le_refl _) hi
+    rw [Array.getElem?_eq_getElem hi_buf, Array.getElem?_eq_getElem hi] at h
+    exact Option.some.inj h
+  have hshift : buf.extract 0 w ++ buf.extract i buf.size =
+      (buf.extract 0 w).push (olds[i]'hi) ++ olds.extract (i + 1) olds.size := by
+    apply Array.ext
+    · simp [Array.size_append, Array.size_extract, Array.size_push]; omega
+    · intro j hj1 hj2
+      simp only [Array.size_append, Array.size_extract, Array.size_push] at hj1 hj2
+      simp only [Array.getElem_append, Array.getElem_extract, Array.getElem_push,
+        Array.size_extract, Array.size_push, Nat.zero_add]
+      have hmw : min w buf.size = w := by omega
+      by_cases hjw : j < w
+      · simp [hmw, hjw, show j < w + 1 by omega]
+      · by_cases hjwe : j = w
+        · subst hjwe
+          simp [hmw, hbi]
+        · have hj1' : ¬ j < w := hjw
+          have hj2' : ¬ j < w + 1 := by omega
+          simp only [hmw, hj1', hj2', Nat.sub_zero, ↓reduceDIte]
+          have hidx : i + (j - w) = i + 1 + (j - (w + 1)) := by omega
+          have hklt : i + 1 + (j - (w + 1)) < olds.size := by omega
+          have h := htail (i + 1 + (j - (w + 1))) (by omega) hklt
+          rw [Array.getElem?_eq_getElem (by omega), Array.getElem?_eq_getElem hklt] at h
+          have heq := Option.some.inj h
+          simp only [hidx]
+          exact heq
+  by_cases hweq : w = i
+  · subst hweq
+    simp only [beq_self_eq_true, ↓reduceIte]
+    have hcat : buf = buf.extract 0 w ++ buf.extract w buf.size := by
+      apply Array.ext
+      · simp [Array.size_append, Array.size_extract]; omega
+      · intro j hj1 hj2
+        simp only [Array.getElem_append, Array.getElem_extract, Array.size_extract, Nat.zero_add]
+        have hmw : min w buf.size = w := by omega
+        by_cases hjw : j < w
+        · simp [hmw, hjw]
+        · simp only [hmw, hjw, Nat.sub_zero, ↓reduceDIte]
+          congr 1; omega
+    conv => lhs; rw [hcat]
+    exact hshift
+  · have hwb : (w == i) = false := beq_false_of_ne hweq
+    simp only [hwb, Bool.false_eq_true, ↓reduceIte]
+    rw [shiftTail_eq (buf.size - i) buf w i rfl hwi (by omega), hshift]
+
+@[noinline] private def setWatchPos {p : CompiledProblem DomConstraint} {T : LitTable}
+    (clauses : Array (StoredClause p T)) (id : Nat) (isW1 : Bool) (j : Nat) :
+    Array (StoredClause p T) :=
+  clauses.modify id (fun sc0 => if isW1 then { sc0 with w1 := j } else { sc0 with w2 := j })
+
+/-- Unpacked, zero-allocation, in-place watch-list scanner twin of `scanWatches`. -/
+private def scanWatchesFast (p : CompiledProblem DomConstraint) (T : LitTable)
+    (doms : Array DomC) (lidx : Nat)
+    (buf : Array Nat) (i w : Nat)
+    (prunes : Array (PLit × Nat))
+    (clauses : Array (StoredClause p T))
+    (watch : Array (Array Nat))
+    (free : Array Nat) (live : Nat) :
+    ClauseDB p T × WPropOut p T :=
+  if hi : i < buf.size then
+    let id := buf[i]
+    if hid : id < clauses.size then
+      let sc := clauses[id]
+      if sc.deleted then
+        scanWatchesFast p T doms lidx buf (i + 1) w prunes clauses watch free live
+      else
+        let lits := sc.e.lits
+        let w1 := sc.w1
+        let w2 := sc.w2
+        let isW1 : Bool := if hw1 : w1 < lits.size then lits[w1].idx == lidx else false
+        let ok : Bool :=
+          if isW1 then true
+          else if hw2 : w2 < lits.size then lits[w2].idx == lidx else false
+        if ok then
+          let otherPos :=
+            if isW1 then w2
+            else if w1 < lits.size then w1 else w2
+          if hoth : otherPos < lits.size then
+            let other := lits[otherPos]
+            let otherCode := litValueCodeC doms other
+            if otherCode == 2 then
+              scanWatchesFast p T doms lidx (keepBuf buf i w id) (i + 1) (w + 1) prunes clauses watch free live
+            else
+              let j := scanFindFast doms lits w1 w2
+              if hj : j < lits.size then
+                let qidx := lits[j].idx
+                let oidx := other.idx
+                let clauses := setWatchPos clauses id isW1 j
+                let watch :=
+                  if qidx == lidx then watch
+                  else (ensureWatchArr watch (qidx + 1)).modify qidx (·.push id)
+                if qidx == lidx || oidx == lidx then
+                  scanWatchesFast p T doms lidx (keepBuf buf i w id) (i + 1) (w + 1) prunes clauses watch free live
+                else
+                  scanWatchesFast p T doms lidx buf (i + 1) w prunes clauses watch free live
+              else if otherCode == 1 then
+                let nw := if w == i then buf else shiftTail buf w i
+                ({ clauses := clauses, watch := watch.set! lidx nw, free := free, live := live },
+                  .conflict sc.e id)
+              else
+                scanWatchesFast p T doms lidx (keepBuf buf i w id) (i + 1) (w + 1)
+                  (prunes.push (other, id)) clauses watch free live
+          else
+            scanWatchesFast p T doms lidx buf (i + 1) w prunes clauses watch free live
+        else
+          scanWatchesFast p T doms lidx buf (i + 1) w prunes clauses watch free live
+    else
+      scanWatchesFast p T doms lidx buf (i + 1) w prunes clauses watch free live
+  else
+    let kept := if w == buf.size then buf else buf.shrink w
+    ({ clauses := clauses, watch := watch.set! lidx kept, free := free, live := live },
+      if prunes.isEmpty then .none else .prune prunes)
+termination_by buf.size - i
+decreasing_by all_goals (first | (rw [keepBuf_size]; omega) | omega)
+
+private theorem watch_set_eq_of_other_eq {w1 w2 : Array (Array Nat)} {idx : Nat}
+    {val : Array Nat}
+    (hsz : w1.size = w2.size)
+    (hother : ∀ k, k ≠ idx → w1[k]? = w2[k]?) :
+    w1.set! idx val = w2.set! idx val := by
+  apply Array.ext
+  · simp [hsz]
+  · intro j hj1 hj2
+    rw [getElem_set!_eq, getElem_set!_eq]
+    by_cases hji : idx = j
+    · subst hji; simp
+    · simp only [hji, ↓reduceIte]
+      have hj1' : j < w1.size := by simp at hj1; exact hj1
+      have hj2' : j < w2.size := by simp at hj2; exact hj2
+      have h := hother j (Ne.symm hji)
+      rw [Array.getElem?_eq_getElem hj1', Array.getElem?_eq_getElem hj2'] at h
+      exact Option.some.inj h
+
+private theorem watch_move_inv {watch dbwatch : Array (Array Nat)} {lidx qidx id : Nat}
+    (hlidx : lidx < dbwatch.size)
+    (hw_sz : watch.size = dbwatch.size)
+    (hw_oth : ∀ k, k ≠ lidx → watch[k]? = dbwatch[k]?) :
+    let w' := if qidx == lidx then watch else (ensureWatchArr watch (qidx + 1)).modify qidx (·.push id)
+    let dw' := (ensureWatchArr dbwatch (qidx + 1)).set! qidx
+      (((ensureWatchArr dbwatch (qidx + 1)).getD qidx #[]).push id)
+    lidx < dw'.size ∧ w'.size = dw'.size ∧ (∀ k, k ≠ lidx → w'[k]? = dw'[k]?) := by
+  dsimp only
+  have hlidx' : lidx < ((ensureWatchArr dbwatch (qidx + 1)).set! qidx
+      (((ensureWatchArr dbwatch (qidx + 1)).getD qidx #[]).push id)).size := by
+    rw [Array.size_set!]
+    have := ensureWatchArr_size_ge_self dbwatch (qidx + 1)
+    omega
+  refine ⟨hlidx', ?_, ?_⟩
+  · by_cases hql : qidx = lidx
+    · subst hql
+      simp only [beq_self_eq_true, ↓reduceIte, Array.size_set!]
+      rw [ensureWatchArr_def]
+      have hng : ¬ dbwatch.size < qidx + 1 := by omega
+      simp [hng, hw_sz]
+    · simp only [beq_false_of_ne hql, Bool.false_eq_true, ↓reduceIte,
+        Array.size_modify, Array.size_set!]
+      rw [ensureWatchArr_def, ensureWatchArr_def]
+      by_cases hg : dbwatch.size < qidx + 1
+      · have hg1 : watch.size < qidx + 1 := by omega
+        simp [hg, hg1, hw_sz]
+      · have hg1 : ¬ watch.size < qidx + 1 := by omega
+        simp [hg, hg1, hw_sz]
+  · intro k hk
+    by_cases hql : qidx = lidx
+    · subst hql
+      simp only [beq_self_eq_true, ↓reduceIte]
+      have hne : qidx ≠ k := Ne.symm hk
+      have hdb2 : ensureWatchArr dbwatch (qidx + 1) = dbwatch := by
+        rw [ensureWatchArr_def]
+        simp [show ¬ dbwatch.size < qidx + 1 by omega]
+      rw [hdb2, array_getElem?_set!]
+      simp only [hne, ↓reduceIte]
+      exact hw_oth k hk
+    · simp only [beq_false_of_ne hql, Bool.false_eq_true, ↓reduceIte]
+      have hqlt : qidx < (ensureWatchArr watch (qidx + 1)).size := by
+        have := ensureWatchArr_size_ge watch (qidx + 1); omega
+      rw [array_modify_eq_set! _ qidx #[] _ hqlt]
+      have hgrow : ∀ m, m ≠ lidx →
+          (ensureWatchArr watch (qidx + 1))[m]? = (ensureWatchArr dbwatch (qidx + 1))[m]? := by
+        intro m hm
+        rw [ensureWatchArr_def, ensureWatchArr_def]
+        by_cases hg : dbwatch.size < qidx + 1
+        · have hg1 : watch.size < qidx + 1 := by omega
+          simp only [hg, hg1, ↓reduceIte, Array.getElem?_append]
+          by_cases hmlt : m < dbwatch.size
+          · have hmlt1 : m < watch.size := by omega
+            simp only [hmlt, hmlt1, ↓reduceIte]
+            exact hw_oth m hm
+          · have hmlt1 : ¬ m < watch.size := by omega
+            simp only [hmlt, hmlt1, ↓reduceIte, hw_sz]
+        · have hg1 : ¬ watch.size < qidx + 1 := by omega
+          simp only [hg, hg1, ↓reduceIte]
+          exact hw_oth m hm
+      have hgsz : (ensureWatchArr watch (qidx + 1)).size =
+          (ensureWatchArr dbwatch (qidx + 1)).size := by
+        rw [ensureWatchArr_def, ensureWatchArr_def]
+        by_cases hg : dbwatch.size < qidx + 1
+        · have hg1 : watch.size < qidx + 1 := by omega
+          simp [hg, hg1, hw_sz]
+        · have hg1 : ¬ watch.size < qidx + 1 := by omega
+          simp [hg, hg1, hw_sz]
+      rw [array_getElem?_set!, array_getElem?_set!]
+      by_cases hqk : qidx = k
+      · subst hqk
+        have hqlt2 : qidx < (ensureWatchArr dbwatch (qidx + 1)).size := by omega
+        simp only [↓reduceIte, hqlt, hqlt2]
+        have hqget : (ensureWatchArr watch (qidx + 1)).getD qidx #[] =
+            (ensureWatchArr dbwatch (qidx + 1)).getD qidx #[] := by
+          rw [Array.getD_eq_getElem?_getD, Array.getD_eq_getElem?_getD, hgrow qidx hk]
+        rw [hqget]
+      · simp only [hqk, ↓reduceIte]
+        exact hgrow k hk
+
+private theorem scanWatchesFast_eq_scanWatches
+    (p : CompiledProblem DomConstraint) (T : LitTable)
+    (doms : Array DomC) (l : PLit) (olds : Array Nat) :
+    ∀ (fuel i w : Nat) (buf : Array Nat) (prunes : Array (PLit × Nat))
+      (db : ClauseDB p T) (watch : Array (Array Nat)),
+      fuel = olds.size - i →
+      buf.size = olds.size →
+      w ≤ i → i ≤ olds.size →
+      l.idx < db.watch.size →
+      watch.size = db.watch.size →
+      (∀ k, k ≠ l.idx → watch[k]? = db.watch[k]?) →
+      (∀ k, i ≤ k → k < olds.size → buf[k]? = olds[k]?) →
+      scanWatchesFast p T doms l.idx buf i w prunes db.clauses watch db.free db.live =
+        (let r := scanWatches p T doms l olds fuel i (buf.extract 0 w) prunes db
+         (r.1, r.2.shape)) := by
+  intro fuel
+  induction fuel with
+  | zero =>
+      intro i w buf prunes db watch hfuel hsz hwi hle hlidx hw_sz hw_oth htail
+      have hie : i = olds.size := by omega
+      have hib : ¬ i < buf.size := by omega
+      rw [scanWatchesFast.eq_1]
+      simp only [hib, ↓reduceDIte, scanWatches, WPropOut.shape]
+      have hkept : (if w == buf.size then buf else buf.shrink w) = buf.extract 0 w := by
+        by_cases hwe : w = buf.size
+        · subst hwe
+          simp only [beq_self_eq_true, ↓reduceIte]
+          apply Array.ext <;> simp
+        · simp only [beq_false_of_ne hwe, Bool.false_eq_true, ↓reduceIte]
+          exact array_shrink_eq_extract buf w (by omega)
+      rw [hkept]
+      cases db with
+      | mk clauses dbwatch free live =>
+          dsimp only at hlidx hw_sz hw_oth ⊢
+          congr 1
+          congr 1
+          exact watch_set_eq_of_other_eq hw_sz hw_oth
+  | succ fuel ih =>
+      intro i w buf prunes db watch hfuel hsz hwi hle hlidx hw_sz hw_oth htail
+      have hi_olds : i < olds.size := by omega
+      have hi_buf : i < buf.size := by omega
+      have hbi : buf[i]'hi_buf = olds[i]'hi_olds := by
+        have h := htail i (Nat.le_refl _) hi_olds
+        rw [Array.getElem?_eq_getElem hi_buf, Array.getElem?_eq_getElem hi_olds] at h
+        exact Option.some.inj h
+      have hbang : olds[i]! = olds[i]'hi_olds := by
+        simp [Array.getElem!_eq_getD, Array.getElem?_eq_getElem hi_olds]
+      rw [scanWatchesFast.eq_1]
+      simp only [hi_buf, ↓reduceDIte, scanWatches, hi_olds, ↓reduceIte, hbi, hbang]
+      by_cases hid : olds[i]'hi_olds < db.clauses.size
+      · simp only [hid, ↓reduceDIte, Array.getElem?_eq_getElem hid]
+        obtain ⟨sc, hsc⟩ : ∃ sc, db.clauses[olds[i]'hi_olds]'hid = sc := ⟨_, rfl⟩
+        simp only [hsc]
+        by_cases hdel : sc.deleted = true
+        · simp only [hdel, ↓reduceIte]
+          exact ih (i + 1) w buf prunes db watch (by omega) hsz (by omega) (by omega)
+            hlidx hw_sz hw_oth (fun k hk1 hk2 => htail k (by omega) hk2)
+        · simp only [hdel, Bool.false_eq_true, ↓reduceIte]
+          have hdelF : sc.deleted = false := Bool.eq_false_iff.mpr hdel
+          have hcw1 : (if hw1 : sc.w1 < sc.e.lits.size then sc.e.lits[sc.w1].idx == l.idx else false) =
+              decide (ClauseWatches₁ sc l) := by
+            rw [Bool.eq_iff_iff]
+            simp only [decide_eq_true_eq, ClauseWatches₁]
+            by_cases hw1 : sc.w1 < sc.e.lits.size
+            · simp [hw1, Array.getElem?_eq_getElem hw1]
+            · simp [hw1, Array.getElem?_eq_none (Nat.le_of_not_lt hw1)]
+          have hcw2 : (if hw2 : sc.w2 < sc.e.lits.size then sc.e.lits[sc.w2].idx == l.idx else false) =
+              decide (ClauseWatches₂ sc l) := by
+            rw [Bool.eq_iff_iff]
+            simp only [decide_eq_true_eq, ClauseWatches₂]
+            by_cases hw2 : sc.w2 < sc.e.lits.size
+            · simp [hw2, Array.getElem?_eq_getElem hw2]
+            · simp [hw2, Array.getElem?_eq_none (Nat.le_of_not_lt hw2)]
+          have hcw_ok : (if (if hw1 : sc.w1 < sc.e.lits.size then sc.e.lits[sc.w1].idx == l.idx else false) = true then true
+              else if hw2 : sc.w2 < sc.e.lits.size then sc.e.lits[sc.w2].idx == l.idx else false) =
+              decide (ClauseWatches sc l) := by
+            rw [hcw1, hcw2, Bool.eq_iff_iff]
+            simp only [decide_eq_true_eq, ClauseWatches]
+            by_cases h1 : ClauseWatches₁ sc l <;> by_cases h2 : ClauseWatches₂ sc l <;> simp [h1, h2]
+          by_cases hcw : ClauseWatches sc l
+          · have hok_b : (if (if hw1 : sc.w1 < sc.e.lits.size then sc.e.lits[sc.w1].idx == l.idx else false) = true then true
+                else if hw2 : sc.w2 < sc.e.lits.size then sc.e.lits[sc.w2].idx == l.idx else false) = true := by
+              rw [hcw_ok]; simp [hcw]
+            have hoth_eq : (if (if hw1 : sc.w1 < sc.e.lits.size then sc.e.lits[sc.w1].idx == l.idx else false) = true
+                then sc.w2 else if sc.w1 < sc.e.lits.size then sc.w1 else sc.w2) =
+                otherWatchedPos sc l := by
+              unfold otherWatchedPos
+              by_cases hw1 : sc.w1 < sc.e.lits.size
+              · simp only [hw1, ↓reduceDIte, ↓reduceIte, Array.getElem?_eq_getElem hw1]
+                by_cases hq : sc.e.lits[sc.w1].idx = l.idx <;> simp [hq]
+              · simp [hw1, Array.getElem?_eq_none (Nat.le_of_not_lt hw1)]
+            have hmod_cl : ∀ j,
+                setWatchPos db.clauses (olds[i]'hi_olds)
+                  (if hw1 : sc.w1 < sc.e.lits.size then sc.e.lits[sc.w1].idx == l.idx else false) j =
+                db.clauses.set! (olds[i]'hi_olds)
+                  (if ClauseWatches₁ sc l then { sc with w1 := j } else { sc with w2 := j }) := by
+              intro j
+              unfold setWatchPos
+              rw [array_modify_eq_set! db.clauses (olds[i]'hi_olds) sc _ hid]
+              have hget : db.clauses.getD (olds[i]'hi_olds) sc = sc := by
+                rw [Array.getD_eq_getElem?_getD, Array.getElem?_eq_getElem hid, hsc]; rfl
+              rw [hget, hcw1]
+              by_cases h1 : ClauseWatches₁ sc l <;> simp [h1]
+            simp only [hok_b, ↓reduceIte, hcw, ↓reduceDIte, hoth_eq]
+            by_cases hoth : otherWatchedPos sc l < sc.e.lits.size
+            · simp only [hoth, ↓reduceDIte, Array.getElem?_eq_getElem hoth]
+              generalize sc.e.lits[otherWatchedPos sc l]'hoth = other
+              have hc2 := litValueCodeC_eq_two_iff doms other
+              have hc1 := litValueCodeC_eq_one_iff doms other
+              have hsf := scanFindFast_eq doms sc.e.lits sc.w1 sc.w2
+              unfold decodeScanFind at hsf
+              cases hval : litValueC doms other with
+              | some b =>
+                  cases b with
+                  | true =>
+                      have h2t : (litValueCodeC doms other == 2) = true := hc2.mpr hval
+                      simp only [h2t, ↓reduceIte]
+                      have hk := extract_keep_eq hsz hwi hi_olds htail
+                      dsimp only at hk
+                      rw [hbi] at hk
+                      have hres := ih (i + 1) (w + 1) (keepBuf buf i w (olds[i]'hi_olds))
+                        prunes db watch (by omega) hk.1 (by omega) (by omega) hlidx hw_sz hw_oth hk.2.2
+                      rw [hk.2.1] at hres
+                      exact hres
+                  | false =>
+                      have h2f : (litValueCodeC doms other == 2) = false := by
+                        cases h : (litValueCodeC doms other == 2)
+                        · rfl
+                        · have := hc2.mp h; rw [hval] at this; cases this
+                      have h1t : (litValueCodeC doms other == 1) = true := hc1.mpr hval
+                      simp only [h2f, Bool.false_eq_true, ↓reduceIte]
+                      by_cases hj : scanFindFast doms sc.e.lits sc.w1 sc.w2 < sc.e.lits.size
+                      · simp only [hj, ↓reduceDIte]
+                        have hfind : scanFind doms sc.e.lits sc.w1 sc.w2 sc.e.lits.size 0 =
+                            some (scanFindFast doms sc.e.lits sc.w1 sc.w2) := by
+                          rw [← hsf]; simp [hj]
+                        rw [hfind]
+                        dsimp only
+                        simp only [Array.getElem?_eq_getElem hj]
+                        obtain ⟨j, hj_eq⟩ : ∃ j, scanFindFast doms sc.e.lits sc.w1 sc.w2 = j := ⟨_, rfl⟩
+                        simp only [hj_eq] at hj ⊢
+                        let q := sc.e.lits[j]'hj
+                        let sc' : StoredClause p T :=
+                          if ClauseWatches₁ sc l then { sc with w1 := j } else { sc with w2 := j }
+                        let db1 : ClauseDB p T := { db with clauses := db.clauses.set! (olds[i]'hi_olds) sc' }
+                        let db2 : ClauseDB p T := db1.ensureWatch (q.idx + 1)
+                        let db3 : ClauseDB p T :=
+                          { db2 with
+                            watch := db2.watch.set! q.idx ((db2.watch.getD q.idx #[]).push (olds[i]'hi_olds)) }
+                        let watch' := if q.idx == l.idx then watch
+                          else (ensureWatchArr watch (q.idx + 1)).modify q.idx (·.push (olds[i]'hi_olds))
+                        have hwinv := watch_move_inv (id := olds[i]'hi_olds) (qidx := q.idx) hlidx hw_sz hw_oth
+                        dsimp only at hwinv
+                        have hdb3_watch : db3.watch =
+                            (ensureWatchArr db.watch (q.idx + 1)).set! q.idx
+                              (((ensureWatchArr db.watch (q.idx + 1)).getD q.idx #[]).push (olds[i]'hi_olds)) := by
+                          simp only [db3, db2, db1, ensureWatchArr_eq]
+                        have hdb3_cl : db3.clauses = db.clauses.set! (olds[i]'hi_olds) sc' := by
+                          simp only [db3, db2, db1, ensureWatch_clauses]
+                        have hdb3_free : db3.free = db.free := by
+                          simp only [db3, db2, db1, ensureWatch_free]
+                        have hdb3_live : db3.live = db.live := by
+                          simp only [db3, db2, db1, ensureWatch_live]
+                        have hlidx3 : l.idx < db3.watch.size := hdb3_watch ▸ hwinv.1
+                        have hw_sz3 : watch'.size = db3.watch.size := hdb3_watch ▸ hwinv.2.1
+                        have hw_oth3 : ∀ k, k ≠ l.idx → watch'[k]? = db3.watch[k]? :=
+                          hdb3_watch ▸ hwinv.2.2
+                        by_cases hkeep : q.idx = l.idx ∨ other.idx = l.idx
+                        · have hkb : ((q.idx == l.idx) || (other.idx == l.idx)) = true := by
+                            rcases hkeep with h | h <;> simp [h]
+                          dsimp only [q] at hkb hkeep
+                          simp only [hkb, ↓reduceIte, hkeep]
+                          have hk := extract_keep_eq hsz hwi hi_olds htail
+                          dsimp only at hk
+                          rw [hbi] at hk
+                          have hres := ih (i + 1) (w + 1) (keepBuf buf i w (olds[i]'hi_olds))
+                            prunes db3 watch' (by omega) hk.1 (by omega) (by omega)
+                            hlidx3 hw_sz3 hw_oth3 hk.2.2
+                          rw [hdb3_cl, hdb3_free, hdb3_live, hk.2.1] at hres
+                          rw [hmod_cl j]
+                          simpa only [db3, db2, db1, sc', watch', q, hdelF] using hres
+                        · have hkb : ((q.idx == l.idx) || (other.idx == l.idx)) = false := by
+                            have h1' : q.idx ≠ l.idx := fun e => hkeep (Or.inl e)
+                            have h2' : other.idx ≠ l.idx := fun e => hkeep (Or.inr e)
+                            simp [h1', h2']
+                          dsimp only [q] at hkb hkeep
+                          simp only [hkb, Bool.false_eq_true, ↓reduceIte, hkeep]
+                          have hres := ih (i + 1) w buf prunes db3 watch' (by omega) hsz
+                            (by omega) (by omega) hlidx3 hw_sz3 hw_oth3
+                            (fun k hk1 hk2 => htail k (by omega) hk2)
+                          rw [hdb3_cl, hdb3_free, hdb3_live] at hres
+                          rw [hmod_cl j]
+                          simpa only [db3, db2, db1, sc', watch', q, hdelF] using hres
+                      · simp only [hj, ↓reduceDIte, h1t, ↓reduceIte]
+                        have hfind : scanFind doms sc.e.lits sc.w1 sc.w2 sc.e.lits.size 0 = none := by
+                          rw [← hsf]; simp [hj]
+                        rw [hfind]
+                        dsimp only [WPropOut.shape]
+                        have hnw := conflict_nw_eq hsz hwi hi_olds htail
+                        rw [hnw]
+                        cases db with
+                        | mk clauses dbwatch free live =>
+                            dsimp only at hlidx hw_sz hw_oth ⊢
+                            have hweq := watch_set_eq_of_other_eq
+                              (val := (buf.extract 0 w).push (olds[i]'hi_olds) ++ olds.extract (i + 1) olds.size)
+                              hw_sz hw_oth
+                            rw [hweq]
+              | none =>
+                  have h2f : (litValueCodeC doms other == 2) = false := by
+                    cases h : (litValueCodeC doms other == 2)
+                    · rfl
+                    · have := hc2.mp h; rw [hval] at this; cases this
+                  have h1f : (litValueCodeC doms other == 1) = false := by
+                    cases h : (litValueCodeC doms other == 1)
+                    · rfl
+                    · have := hc1.mp h; rw [hval] at this; cases this
+                  simp only [h2f, Bool.false_eq_true, ↓reduceIte]
+                  by_cases hj : scanFindFast doms sc.e.lits sc.w1 sc.w2 < sc.e.lits.size
+                  · simp only [hj, ↓reduceDIte]
+                    have hfind : scanFind doms sc.e.lits sc.w1 sc.w2 sc.e.lits.size 0 =
+                        some (scanFindFast doms sc.e.lits sc.w1 sc.w2) := by
+                      rw [← hsf]; simp [hj]
+                    rw [hfind]
+                    dsimp only
+                    simp only [Array.getElem?_eq_getElem hj]
+                    obtain ⟨j, hj_eq⟩ : ∃ j, scanFindFast doms sc.e.lits sc.w1 sc.w2 = j := ⟨_, rfl⟩
+                    simp only [hj_eq] at hj ⊢
+                    let q := sc.e.lits[j]'hj
+                    let sc' : StoredClause p T :=
+                      if ClauseWatches₁ sc l then { sc with w1 := j } else { sc with w2 := j }
+                    let db1 : ClauseDB p T := { db with clauses := db.clauses.set! (olds[i]'hi_olds) sc' }
+                    let db2 : ClauseDB p T := db1.ensureWatch (q.idx + 1)
+                    let db3 : ClauseDB p T :=
+                      { db2 with
+                        watch := db2.watch.set! q.idx ((db2.watch.getD q.idx #[]).push (olds[i]'hi_olds)) }
+                    let watch' := if q.idx == l.idx then watch
+                      else (ensureWatchArr watch (q.idx + 1)).modify q.idx (·.push (olds[i]'hi_olds))
+                    have hwinv := watch_move_inv (id := olds[i]'hi_olds) (qidx := q.idx) hlidx hw_sz hw_oth
+                    dsimp only at hwinv
+                    have hdb3_watch : db3.watch =
+                        (ensureWatchArr db.watch (q.idx + 1)).set! q.idx
+                          (((ensureWatchArr db.watch (q.idx + 1)).getD q.idx #[]).push (olds[i]'hi_olds)) := by
+                      simp only [db3, db2, db1, ensureWatchArr_eq]
+                    have hdb3_cl : db3.clauses = db.clauses.set! (olds[i]'hi_olds) sc' := by
+                      simp only [db3, db2, db1, ensureWatch_clauses]
+                    have hdb3_free : db3.free = db.free := by
+                      simp only [db3, db2, db1, ensureWatch_free]
+                    have hdb3_live : db3.live = db.live := by
+                      simp only [db3, db2, db1, ensureWatch_live]
+                    have hlidx3 : l.idx < db3.watch.size := hdb3_watch ▸ hwinv.1
+                    have hw_sz3 : watch'.size = db3.watch.size := hdb3_watch ▸ hwinv.2.1
+                    have hw_oth3 : ∀ k, k ≠ l.idx → watch'[k]? = db3.watch[k]? :=
+                      hdb3_watch ▸ hwinv.2.2
+                    by_cases hkeep : q.idx = l.idx ∨ other.idx = l.idx
+                    · have hkb : ((q.idx == l.idx) || (other.idx == l.idx)) = true := by
+                        rcases hkeep with h | h <;> simp [h]
+                      dsimp only [q] at hkb hkeep
+                      simp only [hkb, ↓reduceIte, hkeep]
+                      have hk := extract_keep_eq hsz hwi hi_olds htail
+                      dsimp only at hk
+                      rw [hbi] at hk
+                      have hres := ih (i + 1) (w + 1) (keepBuf buf i w (olds[i]'hi_olds))
+                        prunes db3 watch' (by omega) hk.1 (by omega) (by omega)
+                        hlidx3 hw_sz3 hw_oth3 hk.2.2
+                      rw [hdb3_cl, hdb3_free, hdb3_live, hk.2.1] at hres
+                      rw [hmod_cl j]
+                      simpa only [db3, db2, db1, sc', watch', q, hdelF] using hres
+                    · have hkb : ((q.idx == l.idx) || (other.idx == l.idx)) = false := by
+                        have h1' : q.idx ≠ l.idx := fun e => hkeep (Or.inl e)
+                        have h2' : other.idx ≠ l.idx := fun e => hkeep (Or.inr e)
+                        simp [h1', h2']
+                      dsimp only [q] at hkb hkeep
+                      simp only [hkb, Bool.false_eq_true, ↓reduceIte, hkeep]
+                      have hres := ih (i + 1) w buf prunes db3 watch' (by omega) hsz
+                        (by omega) (by omega) hlidx3 hw_sz3 hw_oth3
+                        (fun k hk1 hk2 => htail k (by omega) hk2)
+                      rw [hdb3_cl, hdb3_free, hdb3_live] at hres
+                      rw [hmod_cl j]
+                      simpa only [db3, db2, db1, sc', watch', q, hdelF] using hres
+                  · simp only [hj, ↓reduceDIte, h1f, Bool.false_eq_true, ↓reduceIte]
+                    have hfind : scanFind doms sc.e.lits sc.w1 sc.w2 sc.e.lits.size 0 = none := by
+                      rw [← hsf]; simp [hj]
+                    rw [hfind]
+                    dsimp only
+                    have hk := extract_keep_eq hsz hwi hi_olds htail
+                    dsimp only at hk
+                    rw [hbi] at hk
+                    have hres := ih (i + 1) (w + 1) (keepBuf buf i w (olds[i]'hi_olds))
+                      (prunes.push (other, olds[i]'hi_olds)) db watch (by omega) hk.1
+                      (by omega) (by omega) hlidx hw_sz hw_oth hk.2.2
+                    rw [hk.2.1] at hres
+                    exact hres
+            · simp only [hoth, ↓reduceDIte, Array.getElem?_eq_none (Nat.le_of_not_lt hoth)]
+              exact ih (i + 1) w buf prunes db watch (by omega) hsz (by omega) (by omega)
+                hlidx hw_sz hw_oth (fun k hk1 hk2 => htail k (by omega) hk2)
+          · have hok_b : (if (if hw1 : sc.w1 < sc.e.lits.size then sc.e.lits[sc.w1].idx == l.idx else false) = true then true
+                else if hw2 : sc.w2 < sc.e.lits.size then sc.e.lits[sc.w2].idx == l.idx else false) = false := by
+              rw [hcw_ok]; simp [hcw]
+            simp only [hok_b, Bool.false_eq_true, ↓reduceIte, hcw, ↓reduceDIte]
+            exact ih (i + 1) w buf prunes db watch (by omega) hsz (by omega) (by omega)
+              hlidx hw_sz hw_oth (fun k hk1 hk2 => htail k (by omega) hk2)
+      · simp only [hid, ↓reduceDIte, Array.getElem?_eq_none (Nat.le_of_not_lt hid)]
+        exact ih (i + 1) w buf prunes db watch (by omega) hsz (by omega) (by omega)
+          hlidx hw_sz hw_oth (fun k hk1 hk2 => htail k (by omega) hk2)
+
+/-- Compiled-code twin of `ClauseDB.propagateLiteral`: short-circuits empty
+    watch rows, detaches `olds` from `db.watch` for unique ownership, compacts
+    the watch list in place, and moves watches with `Array.modify`. -/
+def ClauseDB.propagateLiteralFast (p : CompiledProblem DomConstraint) (T : LitTable)
+    (db : ClauseDB p T) (doms : Array DomC) (l : PLit) :
+    ClauseDB p T × WPropOut p T :=
+  if hl : l.idx < db.watch.size then
+    let olds := db.watch[l.idx]
+    if olds.isEmpty then (db, .none)
+    else
+      let watch := db.watch.set! l.idx #[]
+      scanWatchesFast p T doms l.idx olds 0 0 #[] db.clauses watch db.free db.live
+  else (db, .none)
+
+theorem ClauseDB.propagateLiteralFast_eq (p : CompiledProblem DomConstraint) (T : LitTable)
+    (db : ClauseDB p T) (doms : Array DomC) (l : PLit) :
+    db.propagateLiteral p T doms l = db.propagateLiteralFast p T doms l := by
+  unfold ClauseDB.propagateLiteral ClauseDB.propagateLiteralFast propagateScan
+  by_cases hl : l.idx < db.watch.size
+  · simp only [hl, ↓reduceDIte]
+    by_cases hemp : (db.watch[l.idx]'hl).isEmpty = true
+    · simp only [hemp, ↓reduceIte]
+      rfl
+    · simp only [hemp, Bool.false_eq_true, ↓reduceIte]
+      have hwatch_sz : (db.watch.set! l.idx #[]).size = db.watch.size := by simp
+      have hwatch_oth : ∀ k, k ≠ l.idx → (db.watch.set! l.idx #[])[k]? = db.watch[k]? := by
+        intro k hk
+        rw [array_getElem?_set!]
+        simp [Ne.symm hk]
+      have h := scanWatchesFast_eq_scanWatches p T doms l (db.watch[l.idx]'hl)
+        (db.watch[l.idx]'hl).size 0 0 (db.watch[l.idx]'hl) #[] db (db.watch.set! l.idx #[])
+        (by omega) rfl (Nat.le_refl _) (Nat.zero_le _) hl hwatch_sz hwatch_oth
+        (fun _ _ _ => rfl)
+      have hemp0 : (db.watch[l.idx]'hl).extract 0 0 = #[] := by
+        apply Array.ext <;> simp
+      rw [hemp0] at h
+      exact h.symm
+  · simp only [hl, ↓reduceDIte]
+    rfl
+
+@[csimp] theorem ClauseDB.propagateLiteral_eq_fast :
+    @ClauseDB.propagateLiteral = @ClauseDB.propagateLiteralFast := by
+  funext p T db doms l
+  exact ClauseDB.propagateLiteralFast_eq p T db doms l
 
 end LeanFzn.Engine

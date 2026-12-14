@@ -239,26 +239,120 @@ def linPrunesGe (terms : List LinTerm) (b : Int) : List (Literal × Clause) :=
           else none
         else none
 
+private def linPrunesGeFastLoop (arr : Array LinTerm) (total b slack : Int) :
+    Nat → List (Literal × Clause) → List (Literal × Clause)
+  | 0, acc => acc
+  | j + 1, acc =>
+      if hj : j < arr.size then
+        let t := arr[j]
+        if 0 < t.c then
+          if slack < t.c * (t.hi - t.lo) then
+            let newLo := -((total - t.c * t.hi - b) / t.c)
+            if t.lo < newLo then
+              let lit := negLe t.s (newLo - 1)
+              let reason := arrayMapEraseGo arr (fun u => linMaxNegLit u.s u.c u.lo u.hi) j arr.size [lit]
+              linPrunesGeFastLoop arr total b slack j ((lit, reason) :: acc)
+            else linPrunesGeFastLoop arr total b slack j acc
+          else linPrunesGeFastLoop arr total b slack j acc
+        else if t.c < 0 then
+          if slack < (-t.c) * (t.hi - t.lo) then
+            let newHi := (b - (total - t.c * t.lo)) / t.c
+            if newHi < t.hi then
+              let lit := posLe t.s newHi
+              let reason := arrayMapEraseGo arr (fun u => linMaxNegLit u.s u.c u.lo u.hi) j arr.size [lit]
+              linPrunesGeFastLoop arr total b slack j ((lit, reason) :: acc)
+            else linPrunesGeFastLoop arr total b slack j acc
+          else linPrunesGeFastLoop arr total b slack j acc
+        else linPrunesGeFastLoop arr total b slack j acc
+      else acc
+
+private theorem linPrunesGeFastLoop_eq (terms : List LinTerm) (total b : Int) :
+    ∀ (k : Nat) (acc : List (Literal × Clause)), k ≤ terms.length →
+      linPrunesGeFastLoop terms.toArray total b (total - b) k acc =
+        ((List.range k).filterMap fun i =>
+          match terms[i]? with
+          | none => none
+          | some t =>
+              let otherMax := total - t.max
+              if 0 < t.c then
+                let newLo := -((otherMax - b) / t.c)
+                if t.lo < newLo then
+                  some (negLe t.s (newLo - 1), linOtherMaxLits terms i ++ [negLe t.s (newLo - 1)])
+                else none
+              else if t.c < 0 then
+                let newHi := (b - otherMax) / t.c
+                if newHi < t.hi then
+                  some (posLe t.s newHi, linOtherMaxLits terms i ++ [posLe t.s newHi])
+                else none
+              else none) ++ acc := by
+  intro k
+  induction k with
+  | zero => intro acc _; simp [linPrunesGeFastLoop]
+  | succ j ih =>
+      intro acc hle
+      have hj_list : j < terms.length := by omega
+      have hj : j < terms.toArray.size := by simpa using hj_list
+      have hget : terms.toArray[j]'hj = terms[j]'hj_list := by simp
+      simp only [linPrunesGeFastLoop, hj, ↓reduceDIte, hget]
+      rw [List.range_succ, List.filterMap_append, List.filterMap_cons, List.filterMap_nil,
+        List.getElem?_eq_getElem hj_list]
+      generalize terms[j]'hj_list = t
+      by_cases hpos : 0 < t.c
+      · have hmax : t.max = t.c * t.hi := by simp [LinTerm.max, linTermMax, Int.le_of_lt hpos]
+        simp only [hpos, ↓reduceIte, hmax]
+        by_cases hlt : t.lo < -((total - t.c * t.hi - b) / t.c)
+        · have hsp : total - b < t.c * (t.hi - t.lo) := by
+            have hdivlt : (total - t.c * t.hi - b) / t.c < -t.lo := by omega
+            have h1 := (Int.ediv_lt_iff_lt_mul hpos).mp hdivlt
+            rw [Int.mul_sub]
+            have h2 : (-t.lo) * t.c = -(t.c * t.lo) := by
+              rw [Int.neg_mul, Int.mul_comm]
+            omega
+          simp only [hsp, hlt, ↓reduceIte]
+          rw [ih _ (by omega), arrayMapEraseGo_toArray]
+          simp [linOtherMaxLits, linMaxLits, List.append_assoc]
+        · by_cases hsp : total - b < t.c * (t.hi - t.lo)
+          · simp only [hsp, hlt, ↓reduceIte, List.append_nil]
+            exact ih acc (by omega)
+          · simp only [hsp, hlt, ↓reduceIte, List.append_nil]
+            exact ih acc (by omega)
+      · simp only [hpos, ↓reduceIte]
+        by_cases hneg : t.c < 0
+        · have hmax : t.max = t.c * t.lo := by
+            have hnot : ¬ 0 ≤ t.c := by omega
+            simp [LinTerm.max, linTermMax, hnot]
+          simp only [hneg, ↓reduceIte, hmax]
+          by_cases hlt : (b - (total - t.c * t.lo)) / t.c < t.hi
+          · have hsp : total - b < (-t.c) * (t.hi - t.lo) := by
+              have hdiv : (b - (total - t.c * t.lo)) / t.c =
+                  -((b - (total - t.c * t.lo)) / (-t.c)) := by
+                have h := Int.ediv_neg (b - (total - t.c * t.lo)) (-t.c)
+                have hnn : -(-t.c) = t.c := by omega
+                rw [hnn] at h
+                exact h
+              rw [hdiv] at hlt
+              have hle1 : -t.hi + 1 ≤ (b - (total - t.c * t.lo)) / (-t.c) := by omega
+              have hm : 0 < -t.c := by omega
+              have h1 := (Int.le_ediv_iff_mul_le hm).mp hle1
+              rw [Int.add_mul, Int.one_mul, Int.neg_mul_neg, Int.mul_comm t.hi t.c] at h1
+              rw [Int.mul_sub, Int.neg_mul, Int.neg_mul]
+              omega
+            simp only [hsp, hlt, ↓reduceIte]
+            rw [ih _ (by omega), arrayMapEraseGo_toArray]
+            simp [linOtherMaxLits, linMaxLits, List.append_assoc]
+          · by_cases hsp : total - b < (-t.c) * (t.hi - t.lo)
+            · simp only [hsp, hlt, ↓reduceIte, List.append_nil]
+              exact ih acc (by omega)
+            · simp only [hsp, hlt, ↓reduceIte, List.append_nil]
+              exact ih acc (by omega)
+        · simp only [hneg, ↓reduceIte, List.append_nil]
+          exact ih acc (by omega)
+
 /-- Runtime twin of `linPrunesGe` parameterised by a precomputed term array
 and total, so callers can share both across several plans. -/
-def linPrunesGeFastAt (terms : List LinTerm) (arr : Array LinTerm) (total : Int)
+def linPrunesGeFastAt (_terms : List LinTerm) (arr : Array LinTerm) (total : Int)
     (b : Int) : List (Literal × Clause) :=
-  (List.range terms.length).filterMap fun i =>
-    match arr[i]? with
-    | none => none
-    | some t =>
-        let otherMax := total - t.max
-        if 0 < t.c then
-          let newLo := -((otherMax - b) / t.c)
-          if t.lo < newLo then
-            some (negLe t.s (newLo - 1), linOtherMaxLits terms i ++ [negLe t.s (newLo - 1)])
-          else none
-        else if t.c < 0 then
-          let newHi := (b - otherMax) / t.c
-          if newHi < t.hi then
-            some (posLe t.s newHi, linOtherMaxLits terms i ++ [posLe t.s newHi])
-          else none
-        else none
+  linPrunesGeFastLoop arr total b (total - b) arr.size []
 
 /-- Runtime twin of `linPrunesGe` (see `linPrunesGeFastAt`). -/
 def linPrunesGeFast (terms : List LinTerm) (b : Int) : List (Literal × Clause) :=
@@ -267,9 +361,11 @@ def linPrunesGeFast (terms : List LinTerm) (b : Int) : List (Literal × Clause) 
 @[csimp] theorem linPrunesGe_eq_fast : @linPrunesGe = @linPrunesGeFast := by
   funext terms b
   unfold linPrunesGe linPrunesGeFast linPrunesGeFastAt
+  have hsz : terms.toArray.size = terms.length := by simp
+  rw [hsz, linPrunesGeFastLoop_eq terms (linTotalMax terms) b terms.length [] (Nat.le_refl _),
+    List.append_nil]
   congr 1
   funext i
-  simp only [List.getElem?_toArray]
   cases h : terms[i]? with
   | none => rfl
   | some t =>
@@ -603,6 +699,53 @@ def linNonFixedIndices (terms : List LinTerm) : List Nat :=
     match terms[i]? with
     | some t => !(t.lo == t.hi)
     | none => false
+
+/-- O(N) direct list pass for `linNonFixedIndices` (replacing O(N²) `terms[i]?`
+    inside `List.range.filter`). -/
+private def linNonFixedIndicesGo : List LinTerm → Nat → List Nat
+  | [], _ => []
+  | t :: ts, i =>
+      if !(t.lo == t.hi) then i :: linNonFixedIndicesGo ts (i + 1)
+      else linNonFixedIndicesGo ts (i + 1)
+
+def linNonFixedIndicesFast (terms : List LinTerm) : List Nat :=
+  linNonFixedIndicesGo terms 0
+
+private theorem linNonFixedIndicesGo_eq (terms : List LinTerm) :
+    ∀ (base : Nat),
+      linNonFixedIndicesGo terms base =
+        ((List.range terms.length).filter fun i =>
+          match terms[i]? with
+          | some t => !(t.lo == t.hi)
+          | none => false).map (· + base) := by
+  induction terms with
+  | nil => intro base; simp [linNonFixedIndicesGo]
+  | cons t ts ih =>
+      intro base
+      simp only [linNonFixedIndicesGo, List.length_cons]
+      rw [List.range_succ_eq_map, List.filter_cons, List.getElem?_cons_zero]
+      rw [List.filter_map]
+      have hcomp : (fun x => match (t :: ts)[x]? with | some u => !(u.lo == u.hi) | none => false) ∘ Nat.succ =
+          fun i => match ts[i]? with | some u => !(u.lo == u.hi) | none => false := by
+        funext i; rfl
+      rw [hcomp, ih (base + 1)]
+      by_cases hne : t.lo = t.hi
+      · have hb : (t.lo == t.hi) = true := beq_iff_eq.mpr hne
+        simp only [hb, Bool.not_true, Bool.false_eq_true, ↓reduceIte, List.map_map]
+        apply List.map_congr_left
+        intro i _; dsimp only [Function.comp_apply]; omega
+      · have hb : (t.lo == t.hi) = false := beq_false_of_ne hne
+        simp only [hb, Bool.not_false, ↓reduceIte, List.map_cons, List.map_map, Nat.zero_add]
+        congr 1
+        apply List.map_congr_left
+        intro i _; dsimp only [Function.comp_apply]; omega
+
+@[csimp] theorem linNonFixedIndices_eq_fast :
+    @linNonFixedIndices = @linNonFixedIndicesFast := by
+  funext terms
+  unfold linNonFixedIndices linNonFixedIndicesFast
+  rw [linNonFixedIndicesGo_eq terms 0]
+  simp
 
 theorem linNonFixedIndices_mem {terms : List LinTerm} {i : Nat} :
     i ∈ linNonFixedIndices terms ↔ ∃ t, terms[i]? = some t ∧ t.lo ≠ t.hi := by

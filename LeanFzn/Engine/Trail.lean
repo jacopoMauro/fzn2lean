@@ -433,14 +433,23 @@ private theorem suffixGe_spec (row : Array Nat) (limit fuel i : Nat)
 /-- Allocation-light row truncation: shrink the row at the first dropped
 position when the row is prefix-sorted, otherwise fall back to `filter`. -/
 private def dropRowFast (row : Array Nat) (limit : Nat) : Array Nat :=
-  let cut := dropCut row limit row.size 0
-  if suffixGe row limit (row.size - cut) cut then
-    row.shrink cut
-  else row.filter (fun p => p < limit)
+  if row.isEmpty then row
+  else
+    let cut := dropCut row limit row.size 0
+    if suffixGe row limit (row.size - cut) cut then
+      row.shrink cut
+    else row.filter (fun p => p < limit)
 
 private theorem dropRowFast_eq (row : Array Nat) (limit : Nat) :
     dropRowFast row limit = row.filter (fun p => p < limit) := by
   unfold dropRowFast
+  by_cases hemp : row.isEmpty = true
+  · rw [if_pos hemp]
+    have h0 : row.size = 0 := by simpa [Array.isEmpty] using hemp
+    have heq : row = #[] := Array.eq_empty_of_size_eq_zero h0
+    subst heq
+    simp
+  rw [if_neg hemp]
   dsimp only
   by_cases hs : suffixGe row limit (row.size - dropCut row limit row.size 0)
       (dropCut row limit row.size 0) = true
@@ -619,23 +628,78 @@ def trailPushFast (st : EngineState p T) (e : Entry) : EngineState p T :=
   funext p T st e
   simp only [trailPush, trailPushFast, setGrow_push_eq]
 
-/-- Runtime twin of `backjump`. -/
+private theorem setGrow_fast_eq {α : Type} (a : Array α) (i : Nat) (v d : α) :
+    (if i < a.size then a.set! i v else a.setGrow i v d) = a.setGrow i v d := by
+  split
+  · rename_i h
+    have h0 : i + 1 - a.size = 0 := by omega
+    simp [Array.setGrow, h0]
+  · rfl
+
+/-- Unpacked undo loop: threads only `(doms, changeIndex)` across undone trail
+entries so the 23-field `EngineState` is neither incremented nor rebuilt per
+entry, and writes in-bounds domains directly with `Array.set!`. -/
+private def undoLoopFast (trail : Array Entry) (limit : Nat) :
+    Nat → Array DomC → Array (Array Nat) → Array DomC × Array (Array Nat)
+  | 0, doms, ci => (doms, ci)
+  | f + 1, doms, ci =>
+      match trail[limit + f]? with
+      | none => (doms, ci)
+      | some e =>
+          let doms' :=
+            if e.slot < doms.size then doms.set! e.slot e.prev
+            else doms.setGrow e.slot e.prev DomC.empty
+          let ci' := dropChangeFromFast ci e.slot limit
+          undoLoopFast trail limit f doms' ci'
+
+private theorem undoFuel_eq_loop (st : EngineState p T) (limit f : Nat) :
+    undoFuel st limit f =
+      let r := undoLoopFast st.trail limit f st.doms st.changeIndex
+      { st with doms := r.1, changeIndex := r.2 } := by
+  induction f generalizing st with
+  | zero => rfl
+  | succ f ih =>
+      unfold undoFuel undoLoopFast
+      cases hget : st.trail[limit + f]? with
+      | none => rfl
+      | some e =>
+          dsimp only
+          rw [ih (undoStep st e limit)]
+          have hstep : undoStep st e limit =
+              { st with
+                doms := if e.slot < st.doms.size then st.doms.set! e.slot e.prev
+                  else st.doms.setGrow e.slot e.prev DomC.empty
+                changeIndex := dropChangeFromFast st.changeIndex e.slot limit } := by
+            unfold undoStep
+            rw [setGrow_fast_eq, dropChangeFrom_eq_fast]
+          rw [hstep]
+
+/-- Runtime twin of `backjump`: unpacks `EngineState` once, runs `undoLoopFast`
+on `(doms, changeIndex)` alone, and shrinks the trail/level arrays in place. -/
 def backjumpFast (st : EngineState p T) (k : Nat) : EngineState p T :=
-  let k := min k st.level
-  let limit := st.backjumpLimit k
-  let s := undoFuel st limit (st.trail.size - limit)
-  { s with
-    trail := s.trail.shrink limit
-    levelStart := s.levelStart.shrink (k + 1)
-    level := k
-    reasonCap :=
-      if s.reasonCap.size = s.level + 1 then
-        s.reasonCap.shrink (k + 1)
-      else s.reasonCap }
+  match st with
+  | ⟨table, doms, trail, levelStart, level, changeIndex, db, reasons, reasonCap, props,
+      subs, queueHigh, queueLow, inQueue, activity, activityInc, activityHeap, phases,
+      restarts, lastRestartConflict, nextReduce, slotWeight, stats⟩ =>
+      let k' := min k level
+      let limit := min (levelStart.getD (k' + 1) trail.size) trail.size
+      let r := undoLoopFast trail limit (trail.size - limit) doms changeIndex
+      ⟨table, r.1, trail.shrink limit, levelStart.shrink (k' + 1), k', r.2,
+        db, reasons,
+        (if reasonCap.size = level + 1 then reasonCap.shrink (k' + 1) else reasonCap),
+        props, subs, queueHigh, queueLow, inQueue, activity, activityInc, activityHeap,
+        phases, restarts, lastRestartConflict, nextReduce, slotWeight, stats⟩
 
 @[csimp] theorem backjump_eq_fast : @backjump = @backjumpFast := by
   funext p T st k
-  simp only [backjump, backjumpFast, Array.shrink_eq_take, Array.take_eq_extract]
+  cases st with
+  | mk table doms trail levelStart level changeIndex db reasons reasonCap props
+      subs queueHigh queueLow inQueue activity activityInc activityHeap phases
+      restarts lastRestartConflict nextReduce slotWeight stats =>
+      unfold backjump backjumpFast EngineState.backjumpLimit
+      dsimp only
+      rw [undoFuel_eq_loop]
+      simp only [Array.shrink_eq_take, Array.take_eq_extract]
 
 /-- Scan `trail[0..i)` from the end for the entry carrying exactly `l`
 (whole-`PLit` identity: index and denotation). -/

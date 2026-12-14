@@ -443,10 +443,11 @@ def optLoopPhased {α : Type} (ps : PhaseCtx) (o : SearchConfig) (fuel : Nat)
       | .sat a =>
           match a[spec.slot]? with
           | some (.int v) =>
-              emit (f a) >>= fun _ =>
+              let out := f a
+              emit out >>= fun _ =>
                 optLoopPhased ps o fuel p0 spec f emit n (k + 1) (some a) (some v) >>= fun r =>
                   pure (⟨(a, v) :: r.1.sols, r.1.complete, r.1.lastBound⟩,
-                    f a :: r.2.1, st.add r.2.2)
+                    out :: r.2.1, st.add r.2.2)
           | _ => pure (⟨[], false, bo⟩, [], st)
 
 /-- A sufficiently budgeted measured loop returns the pure loop's run and
@@ -489,12 +490,13 @@ def optLoopPhasedChecked {α : Type} (ps : PhaseCtx) (o : SearchConfig) (fuel : 
             rw [curP_domains] at hsat
             exact meas_decr hsat.1 hsat.2 hv
           have hnext : meas p0 spec (some v) < n := by omega
-          emit (f a)
+          let out := f a
+          emit out
           let ⟨r, hr'⟩ ← optLoopPhasedChecked ps o fuel p0 spec f emit solveRound n (k + 1) (some a) (some v) hnext
           return ⟨(⟨(a, v) :: r.1.sols, r.1.complete, r.1.lastBound⟩,
-            f a :: r.2.1, st.add r.2.2), by
+            out :: r.2.1, st.add r.2.2), by
               rw [optLoopCoreStatsWith_sat_int_eq hs hv]
-              simp [hr'.1, hr'.2.1, hr'.2.2]⟩
+              simp [out, hr'.1, hr'.2.1, hr'.2.2]⟩
         | none => return ⟨(⟨[], false, bo⟩, [], st), by
             have hn : ∀ i : Int, a[spec.slot]? ≠ some (.int i) := by
               intro i hi
@@ -634,10 +636,11 @@ def optLoopPreparedPhased {α : Type} (ps : PhaseCtx) (o : SearchConfig) (fuel :
       | .sat a =>
           match a[spec.slot]? with
           | some (.int v) =>
-              emit (f a) >>= fun _ =>
+              let out := f a
+              emit out >>= fun _ =>
                 optLoopPreparedPhased ps o fuel p0 spec doms h0 f emit n (k + 1) (some a) (some v) >>= fun r =>
                   pure (⟨(a, v) :: r.1.sols, r.1.complete, r.1.lastBound⟩,
-                    f a :: r.2.1, st.add r.2.2)
+                    out :: r.2.1, st.add r.2.2)
           | _ => pure (⟨[], false, bo⟩, [], st)
 
 /-- A successful phased result carries the pure run, counters and stores. -/
@@ -666,7 +669,7 @@ def optimizeStreamCoreStatsPhasedChecked (ps : PhaseCtx) (o : SearchConfig) (m :
         match hdoms : convertDomains (presolveProblem o p).domains with
         | some doms => do
             let result ← optLoopPhasedChecked ps o coreFuel p spec
-              (fun a => p.toStore a) emit
+              p.toStore emit
               (fun tag prev bo => coreSolveRoundPreparedPhasedChecked ps tag prev
                 (curP p spec bo) o coreFuel doms
                 (convertDomains_presolve_round o p spec bo prev doms hdoms))
@@ -675,7 +678,7 @@ def optimizeStreamCoreStatsPhasedChecked (ps : PhaseCtx) (o : SearchConfig) (m :
             pure result
         | none => do
             let result ← optLoopPhasedChecked ps o coreFuel p spec
-              (fun a => p.toStore a) emit
+              p.toStore emit
               (fun tag prev bo => coreSolveRoundPhasedChecked ps tag prev
                 (curP p spec bo) o coreFuel)
               (domCardBound (p.domainsArray.getD spec.slot Dom.empty) + 2) 1 none none

@@ -92,6 +92,74 @@ theorem LitTable.decode_negate (T : LitTable) (l : PLit) :
 theorem PLit.decode_negate (l : PLit) :
     PLit.decode l.negate = (PLit.decode l).negate := rfl
 
+/-- Append `0`s until `a.size ≥ target`. -/
+private def padNatArrGo (a : Array Nat) (target : Nat) : Array Nat :=
+  if a.size < target then
+    padNatArrGo (a.push 0) target
+  else a
+termination_by target - a.size
+decreasing_by simp [Array.size_push]; omega
+
+/-- Dense key for a `.boolEq` literal in `LitTable.boolIdx`. -/
+@[inline] def boolLitKey (s : Slot) (val pos : Bool) : Nat :=
+  s * 4 + (if val then 2 else 0) + (if pos then 1 else 0)
+
+/-- Record `l ↦ i` in the direct `.boolEq` index cache (growing geometrically,
+capped at 4M entries to guard against synthetic sparse slot ids). -/
+@[inline] def setBoolIdx (b : Array Nat) (l : Literal) (i : Nat) : Array Nat :=
+  match l.atom with
+  | .boolEq s v =>
+      let k := boolLitKey s v l.positive
+      if hk : k < b.size then
+        b.set k (i + 1) hk
+      else if k < 4194304 then
+        let target := max (k + 1) (b.size * 2)
+        let b := padNatArrGo b target
+        b.set! k (i + 1)
+      else b
+  | _ => b
+
+/-- Direct `.boolEq` hint lookup validated against `lits`. -/
+@[inline] def LitTable.lookupBoolHint (lits : Array Literal) (boolIdx : Array Nat)
+    (l : Literal) : Option Nat :=
+  match l.atom with
+  | .boolEq s v =>
+      let k := boolLitKey s v l.positive
+      if hk : k < boolIdx.size then
+        let enc := boolIdx[k]
+        if enc != 0 then
+          let idx := enc - 1
+          if hi : idx < lits.size then
+            if lits[idx] == l then some idx else none
+          else none
+        else none
+      else none
+  | _ => none
+
+theorem LitTable.lookupBoolHint_wf {lits : Array Literal} {boolIdx : Array Nat}
+    {l : Literal} {idx : Nat}
+    (h : LitTable.lookupBoolHint lits boolIdx l = some idx) :
+    lits[idx]? = some l := by
+  unfold LitTable.lookupBoolHint at h
+  cases hat : l.atom with
+  | boolEq s v =>
+      rw [hat] at h
+      dsimp only at h
+      split at h
+      · split at h
+        · split at h
+          · rename_i hk hne hi
+            split at h
+            · rename_i heq
+              cases h
+              rw [Array.getElem?_eq_getElem hi, beq_iff_eq.mp heq]
+            · cases h
+          · cases h
+        · cases h
+      · cases h
+  | intLe _ _ => rw [hat] at h; cases h
+  | intNe _ _ => rw [hat] at h; cases h
+
 /-- Intern a literal in the append-only table. -/
 def LitTable.intern (T : LitTable) (l : Literal) : PLit × LitTable :=
   match T.lookup.get? l with
@@ -101,7 +169,8 @@ def LitTable.intern (T : LitTable) (l : Literal) : PLit × LitTable :=
       (⟨i, l⟩, { T with
         lits := T.lits.push l
         lookup := T.lookup.insert l i
-        neg := T.neg.push 0 })
+        neg := T.neg.push 0
+        boolIdx := setBoolIdx T.boolIdx l i })
 
 /-- Intern the negation of a packed literal, reusing the negation-index
 cache when present and recording both directions on a miss.  A cache hit
@@ -113,6 +182,20 @@ def LitTable.internNeg (T : LitTable) (l : PLit) : PLit × LitTable :=
       let (n, T') := T.intern l.lit.negate
       let neg := (T'.neg.set! l.idx (n.idx + 1)).set! n.idx (l.idx + 1)
       (n, { T' with neg })
+
+/-- Read-only negation lookup for watch waking: checks the `neg` cache, then
+`T.lookup.get? l.lit.negate`, caching both directions on a hit and returning
+`(none, T)` on a miss without inserting unwatched negations into `T.lits` or
+`T.lookup`. -/
+def LitTable.lookupNeg (T : LitTable) (l : PLit) : Option PLit × LitTable :=
+  match T.neg[l.idx]? with
+  | some (j + 1) => (some ⟨j, l.lit.negate⟩, T)
+  | _ =>
+      match T.lookup.get? l.lit.negate with
+      | some j =>
+          let neg := (T.neg.set! l.idx (j + 1)).set! j (l.idx + 1)
+          (some ⟨j, l.lit.negate⟩, { T with neg })
+      | none => (none, T)
 
 /-- Intern an array of literals left-to-right. -/
 def LitTable.internArray (T : LitTable) (ls : Array Literal) : Array PLit × LitTable :=
@@ -609,7 +692,7 @@ theorem LitTable.intern_of_get?_none {T : LitTable} {l : Literal}
     (h : T.lookup.get? l = none) :
     T.intern l = (⟨T.lits.size, l⟩,
       { lits := T.lits.push l, lookup := T.lookup.insert l T.lits.size
-        neg := T.neg.push 0 }) := by
+        neg := T.neg.push 0, boolIdx := setBoolIdx T.boolIdx l T.lits.size }) := by
   unfold LitTable.intern
   rw [h]
 
@@ -779,55 +862,56 @@ the logical definition `internArray` projects and replaces the table field
 on every step, which makes the compiled code copy the whole literal array at
 each new literal. -/
 def LitTable.internListFast (ls : List Literal) (acc : Array PLit)
-    (lits : Array Literal) (lookup : Std.HashMap Literal Nat) (neg : Array Nat) :
+    (lits : Array Literal) (lookup : Std.HashMap Literal Nat) (neg boolIdx : Array Nat) :
     Array PLit × LitTable :=
   match ls with
-  | [] => (acc, ⟨lits, lookup, neg⟩)
+  | [] => (acc, ⟨lits, lookup, neg, boolIdx⟩)
   | l :: ls =>
       match lookup.get? l with
-      | some i => internListFast ls (acc.push ⟨i, l⟩) lits lookup neg
+      | some i => internListFast ls (acc.push ⟨i, l⟩) lits lookup neg boolIdx
       | none =>
           let i := lits.size
           internListFast ls (acc.push ⟨i, l⟩) (lits.push l) (lookup.insert l i)
-            (neg.push 0)
+            (neg.push 0) (setBoolIdx boolIdx l i)
 
 /-- The fast list fold agrees with the reference fold. -/
 theorem LitTable.internListFast_eq (ls : List Literal) (acc : Array PLit)
-    (lits : Array Literal) (lookup : Std.HashMap Literal Nat) (neg : Array Nat) :
-    internListFast ls acc lits lookup neg = internFold ⟨lits, lookup, neg⟩ acc ls := by
-  induction ls generalizing acc lits lookup neg with
+    (lits : Array Literal) (lookup : Std.HashMap Literal Nat) (neg boolIdx : Array Nat) :
+    internListFast ls acc lits lookup neg boolIdx =
+      internFold ⟨lits, lookup, neg, boolIdx⟩ acc ls := by
+  induction ls generalizing acc lits lookup neg boolIdx with
   | nil => rfl
   | cons l ls ih =>
       rw [internListFast, internFold]
       cases h : lookup.get? l with
       | some i =>
           simp only [h, LitTable.intern]
-          exact ih (acc.push ⟨i, l⟩) lits lookup neg
+          exact ih (acc.push ⟨i, l⟩) lits lookup neg boolIdx
       | none =>
           simp only [h, LitTable.intern]
           exact ih (acc.push ⟨lits.size, l⟩) (lits.push l) (lookup.insert l lits.size)
-            (neg.push 0)
+            (neg.push 0) (setBoolIdx boolIdx l lits.size)
 
 /-- Tail-recursive runtime twin of `internArray`. -/
 def LitTable.internArrayFast (T : LitTable) (ls : Array Literal) :
     Array PLit × LitTable :=
-  internListFast ls.toList #[] T.lits T.lookup T.neg
+  internListFast ls.toList #[] T.lits T.lookup T.neg T.boolIdx
 
 /-- Single-literal twin of `intern` that keeps the literal array, lookup
-table and negation cache as separate arguments, so the append can reuse the
-arrays when the caller transfers the fields. -/
+table, negation cache and boolean index cache as separate arguments, so the
+append can reuse the arrays when the caller transfers the fields. -/
 def LitTable.internOneFast (lits : Array Literal)
-    (lookup : Std.HashMap Literal Nat) (neg : Array Nat) (l : Literal) :
+    (lookup : Std.HashMap Literal Nat) (neg boolIdx : Array Nat) (l : Literal) :
     PLit × LitTable :=
   match lookup.get? l with
-  | some i => (⟨i, l⟩, ⟨lits, lookup, neg⟩)
+  | some i => (⟨i, l⟩, ⟨lits, lookup, neg, boolIdx⟩)
   | none =>
       let i := lits.size
-      (⟨i, l⟩, ⟨lits.push l, lookup.insert l i, neg.push 0⟩)
+      (⟨i, l⟩, ⟨lits.push l, lookup.insert l i, neg.push 0, setBoolIdx boolIdx l i⟩)
 
 /-- The single-literal twin is the reference `intern`. -/
 theorem LitTable.internOneFast_eq (T : LitTable) (l : Literal) :
-    internOneFast T.lits T.lookup T.neg l = T.intern l := by
+    internOneFast T.lits T.lookup T.neg T.boolIdx l = T.intern l := by
   unfold internOneFast LitTable.intern
   cases h : T.lookup.get? l <;> simp [h]
 
@@ -835,7 +919,7 @@ theorem LitTable.internOneFast_eq (T : LitTable) (l : Literal) :
 theorem LitTable.internArrayFast_eq (T : LitTable) (ls : Array Literal) :
     T.internArrayFast ls = T.internArray ls := by
   rw [internArrayFast, internArray_eq_fold]
-  exact internListFast_eq ls.toList #[] T.lits T.lookup T.neg
+  exact internListFast_eq ls.toList #[] T.lits T.lookup T.neg T.boolIdx
 
 /-- Compile `internArray` as the tail-recursive twin; proofs keep the
 reference fold. -/
@@ -1062,6 +1146,127 @@ theorem LitTable.internNeg_inv {T : LitTable} (h : T.Inv) {l : PLit}
   · exact h.table_wf
   · exact (LitTable.intern_inv h l.lit.negate).table_wf
 
+/-- `lookupNeg` never changes `lits`. -/
+theorem LitTable.lookupNeg_lits (T : LitTable) (l : PLit) :
+    (T.lookupNeg l).2.lits = T.lits := by
+  unfold LitTable.lookupNeg
+  split
+  · rfl
+  · split <;> rfl
+
+/-- `lookupNeg` never changes `lookup`. -/
+theorem LitTable.lookupNeg_lookup (T : LitTable) (l : PLit) :
+    (T.lookupNeg l).2.lookup = T.lookup := by
+  unfold LitTable.lookupNeg
+  split
+  · rfl
+  · split <;> rfl
+
+/-- `lookupNeg` trivially extends the table append-only (`lits` is unchanged). -/
+theorem LitTable.lookupNeg_append_only (T : LitTable) (l : PLit) :
+    T.lits.toList <+: (T.lookupNeg l).2.lits.toList := by
+  rw [LitTable.lookupNeg_lits]
+  exact List.prefix_refl _
+
+/-- `lookupNeg` preserves `TableWF`. -/
+theorem LitTable.lookupNeg_tableWF {T : LitTable} (h : T.TableWF) (l : PLit) :
+    (T.lookupNeg l).2.TableWF := by
+  intro m i hi
+  rw [LitTable.lookupNeg_lookup] at hi
+  rw [LitTable.lookupNeg_lits]
+  exact h m i hi
+
+/-- When `lookupNeg` returns a literal, its literal component is `l.lit.negate`. -/
+theorem LitTable.lookupNeg_fst_lit (T : LitTable) (l nl : PLit)
+    (h : (T.lookupNeg l).1 = some nl) : nl.lit = l.lit.negate := by
+  unfold LitTable.lookupNeg at h
+  split at h
+  · cases h; rfl
+  · split at h
+    · cases h; rfl
+    · cases h
+
+/-- When `lookupNeg` returns a literal, it is well formed in the resulting table. -/
+theorem LitTable.lookupNeg_wf {T : LitTable} (h : T.Inv) {l : PLit}
+    (hl : T.WF l) {nl : PLit} (hnl : (T.lookupNeg l).1 = some nl) :
+    (T.lookupNeg l).2.WF nl := by
+  unfold LitTable.WF
+  rw [LitTable.lookupNeg_lits]
+  unfold LitTable.lookupNeg at hnl
+  split at hnl
+  · rename_i j hij
+    cases hnl
+    exact h.neg_wf l.idx j l.lit hij hl
+  · split at hnl
+    · rename_i j hj
+      cases hnl
+      exact h.table_wf l.lit.negate j hj
+    · cases hnl
+
+/-- `lookupNeg` preserves `NegWF`. -/
+theorem LitTable.lookupNeg_negWF {T : LitTable} (h : T.Inv) {l : PLit}
+    (hl : T.WF l) : (T.lookupNeg l).2.NegWF := by
+  unfold LitTable.lookupNeg
+  split
+  · exact h.neg_wf
+  · split
+    · rename_i nidx hnidx
+      have hnn : T.lits[nidx]? = some l.lit.negate := h.table_wf l.lit.negate nidx hnidx
+      intro i j m hij him
+      change (((T.neg.set! l.idx (nidx + 1)).set! nidx (l.idx + 1))[i]?) = some (j + 1) at hij
+      change T.lits[i]? = some m at him
+      rw [array_set!_set!_getElem?] at hij
+      by_cases hin : i = nidx
+      · rw [if_pos hin] at hij
+        by_cases hb : nidx < T.neg.size
+        · rw [if_pos hb] at hij
+          have hj : j = l.idx := by
+            have := Option.some.inj hij
+            omega
+          subst j
+          have hm : m = l.lit.negate := by
+            rw [hin, hnn] at him
+            exact (Option.some.inj him).symm
+          subst m
+          rw [hl, Literal.negate_negate]
+        · rw [if_neg hb] at hij; simp at hij
+      · rw [if_neg hin] at hij
+        by_cases hil : i = l.idx
+        · rw [if_pos hil] at hij
+          by_cases hb : l.idx < T.neg.size
+          · rw [if_pos hb] at hij
+            have hj : j = nidx := by
+              have := Option.some.inj hij
+              omega
+            subst j
+            have hm : m = l.lit := by
+              rw [hil, hl] at him
+              exact (Option.some.inj him).symm
+            subst m
+            exact hnn
+          · rw [if_neg hb] at hij; simp at hij
+        · rw [if_neg hil] at hij
+          exact h.neg_wf i j m hij him
+    · exact h.neg_wf
+
+/-- `lookupNeg` preserves `neg.size = lits.size`. -/
+theorem LitTable.lookupNeg_neg_size {T : LitTable} (h : T.Inv) (l : PLit) :
+    (T.lookupNeg l).2.neg.size = (T.lookupNeg l).2.lits.size := by
+  unfold LitTable.lookupNeg
+  split
+  · exact h.neg_size
+  · split
+    · dsimp only
+      rw [Array.size_set!, Array.size_set!]
+      exact h.neg_size
+    · exact h.neg_size
+
+/-- `lookupNeg` preserves the bundled table invariant. -/
+theorem LitTable.lookupNeg_inv {T : LitTable} (h : T.Inv) {l : PLit}
+    (hl : T.WF l) : (T.lookupNeg l).2.Inv :=
+  ⟨LitTable.lookupNeg_tableWF h.table_wf l, LitTable.lookupNeg_neg_size h l,
+    LitTable.lookupNeg_negWF h hl⟩
+
 /-- The decoded clause of an interned array is the input literal list.
 This is the form N5/N6 use to build an `EClause.ofLits`. -/
 theorem LitTable.decodeClause_internArray (T : LitTable) (ls : Array Literal) :
@@ -1160,10 +1365,15 @@ def LitTable.PackOK (T : LitTable) (l : PLit) : Prop :=
   T.lits[l.idx]? = some l.lit
 
 /-- Intern a pack, reusing its index when the table already maps that index
-to the carried literal.  The index is only a hint: a stale or placeholder
-index falls back to the hash-map `intern`. -/
+to the carried literal, or via the validated `.boolEq` direct cache.  Both
+caches are only hints: a stale or placeholder index falls back to the
+hash-map `intern`. -/
 def LitTable.internPack (T : LitTable) (l : PLit) : PLit × LitTable :=
-  if T.lits[l.idx]? == some l.lit then (l, T) else T.intern l.lit
+  if T.lits[l.idx]? == some l.lit then (l, T)
+  else
+    match LitTable.lookupBoolHint T.lits T.boolIdx l.lit with
+    | some idx => (⟨idx, l.lit⟩, T)
+    | none => T.intern l.lit
 
 /-- The literal component of a hinted intern is unchanged. -/
 theorem LitTable.internPack_fst_lit (T : LitTable) (l : PLit) :
@@ -1171,7 +1381,9 @@ theorem LitTable.internPack_fst_lit (T : LitTable) (l : PLit) :
   unfold internPack
   split
   · rfl
-  · exact LitTable.intern_fst_lit T l.lit
+  · split
+    · rfl
+    · exact LitTable.intern_fst_lit T l.lit
 
 /-- Hinted interning extends the table append-only. -/
 theorem LitTable.internPack_append_only (T : LitTable) (l : PLit) :
@@ -1179,7 +1391,9 @@ theorem LitTable.internPack_append_only (T : LitTable) (l : PLit) :
   unfold internPack
   split
   · exact ⟨[], by simp⟩
-  · exact LitTable.intern_append_only T l.lit
+  · split
+    · exact ⟨[], by simp⟩
+    · exact LitTable.intern_append_only T l.lit
 
 /-- Hinted interning preserves the hash-map well-formedness. -/
 theorem LitTable.internPack_tableWF {T : LitTable} (hT : T.TableWF)
@@ -1187,7 +1401,9 @@ theorem LitTable.internPack_tableWF {T : LitTable} (hT : T.TableWF)
   unfold internPack
   split
   · exact hT
-  · exact LitTable.intern_tableWF hT
+  · split
+    · exact hT
+    · exact LitTable.intern_tableWF hT
 
 /-- Hinted interning preserves the bundled table invariant. -/
 theorem LitTable.internPack_inv {T : LitTable} (hT : T.Inv)
@@ -1195,7 +1411,9 @@ theorem LitTable.internPack_inv {T : LitTable} (hT : T.Inv)
   unfold internPack
   split
   · exact hT
-  · exact LitTable.intern_inv hT l.lit
+  · split
+    · exact hT
+    · exact LitTable.intern_inv hT l.lit
 
 /-- The returned pack is well formed in the returned table. -/
 theorem LitTable.internPack_wf {T : LitTable} (hT : T.TableWF)
@@ -1204,7 +1422,11 @@ theorem LitTable.internPack_wf {T : LitTable} (hT : T.TableWF)
   split
   · rename_i h
     exact beq_iff_eq.mp h
-  · exact LitTable.intern_wf hT
+  · cases hh : LitTable.lookupBoolHint T.lits T.boolIdx l.lit with
+    | some idx =>
+        exact LitTable.lookupBoolHint_wf hh
+    | none =>
+        exact LitTable.intern_wf hT
 
 /-- The list fold underlying `internPacks` (proof-only helper). -/
 private def LitTable.internPackFold (T : LitTable) (acc : Array PLit) :
@@ -1340,72 +1562,86 @@ theorem LitTable.internPacks_inv {T : LitTable} (hT : T.Inv)
   unfold internPacks
   exact LitTable.internPackFold_inv T #[] ls.toList hT
 
-/-- Tail-recursive runtime twin of `internPacks`.  A valid hint is reused
-without touching the hash map; otherwise the literal is interned exactly as
-`internPack` does. -/
+/-- Tail-recursive runtime twin of `internPacks`.  A valid hint or `.boolEq`
+direct cache entry is reused without touching the hash map; otherwise the
+literal is interned exactly as `internPack` does. -/
 def LitTable.internPackListFast (ls : List PLit) (acc : Array PLit)
-    (lits : Array Literal) (lookup : Std.HashMap Literal Nat) (neg : Array Nat) :
+    (lits : Array Literal) (lookup : Std.HashMap Literal Nat) (neg boolIdx : Array Nat) :
     Array PLit × LitTable :=
   match ls with
-  | [] => (acc, ⟨lits, lookup, neg⟩)
+  | [] => (acc, ⟨lits, lookup, neg, boolIdx⟩)
   | l :: ls =>
       if lits[l.idx]? == some l.lit then
-        internPackListFast ls (acc.push l) lits lookup neg
+        internPackListFast ls (acc.push l) lits lookup neg boolIdx
       else
-        match lookup.get? l.lit with
-        | some i =>
-            internPackListFast ls (acc.push ⟨i, l.lit⟩) lits lookup neg
+        match LitTable.lookupBoolHint lits boolIdx l.lit with
+        | some idx =>
+            internPackListFast ls (acc.push ⟨idx, l.lit⟩) lits lookup neg boolIdx
         | none =>
-            let i := lits.size
-            internPackListFast ls (acc.push ⟨i, l.lit⟩) (lits.push l.lit)
-              (lookup.insert l.lit i) (neg.push 0)
+            match lookup.get? l.lit with
+            | some i =>
+                internPackListFast ls (acc.push ⟨i, l.lit⟩) lits lookup neg boolIdx
+            | none =>
+                let i := lits.size
+                internPackListFast ls (acc.push ⟨i, l.lit⟩) (lits.push l.lit)
+                  (lookup.insert l.lit i) (neg.push 0) (setBoolIdx boolIdx l.lit i)
 
 /-- The fast hinted list fold agrees with the reference fold. -/
 theorem LitTable.internPackListFast_eq (ls : List PLit) (acc : Array PLit)
-    (lits : Array Literal) (lookup : Std.HashMap Literal Nat) (neg : Array Nat) :
-    internPackListFast ls acc lits lookup neg =
-      internPackFold ⟨lits, lookup, neg⟩ acc ls := by
-  induction ls generalizing acc lits lookup neg with
+    (lits : Array Literal) (lookup : Std.HashMap Literal Nat) (neg boolIdx : Array Nat) :
+    internPackListFast ls acc lits lookup neg boolIdx =
+      internPackFold ⟨lits, lookup, neg, boolIdx⟩ acc ls := by
+  induction ls generalizing acc lits lookup neg boolIdx with
   | nil => rfl
   | cons l ls ih =>
       rw [internPackListFast]
       by_cases h : (lits[l.idx]? == some l.lit) = true
       · rw [if_pos h]
-        have hp : LitTable.internPack ⟨lits, lookup, neg⟩ l =
-            (l, ⟨lits, lookup, neg⟩) := by
+        have hp : LitTable.internPack ⟨lits, lookup, neg, boolIdx⟩ l =
+            (l, ⟨lits, lookup, neg, boolIdx⟩) := by
           unfold LitTable.internPack
           rw [if_pos h]
         rw [internPackFold, hp]
-        exact ih (acc.push l) lits lookup neg
+        exact ih (acc.push l) lits lookup neg boolIdx
       · rw [if_neg h]
-        cases hl : lookup.get? l.lit with
-        | some i =>
-            have hp : LitTable.internPack ⟨lits, lookup, neg⟩ l =
-                (⟨i, l.lit⟩, ⟨lits, lookup, neg⟩) := by
-              unfold LitTable.internPack LitTable.intern
-              rw [if_neg h, hl]
+        cases hb : LitTable.lookupBoolHint lits boolIdx l.lit with
+        | some idx =>
+            have hp : LitTable.internPack ⟨lits, lookup, neg, boolIdx⟩ l =
+                (⟨idx, l.lit⟩, ⟨lits, lookup, neg, boolIdx⟩) := by
+              unfold LitTable.internPack
+              rw [if_neg h, hb]
             rw [internPackFold, hp]
-            exact ih (acc.push ⟨i, l.lit⟩) lits lookup neg
+            exact ih (acc.push ⟨idx, l.lit⟩) lits lookup neg boolIdx
         | none =>
-            have hp : LitTable.internPack ⟨lits, lookup, neg⟩ l =
-                (⟨lits.size, l.lit⟩,
-                  ⟨lits.push l.lit, lookup.insert l.lit lits.size, neg.push 0⟩) := by
-              unfold LitTable.internPack LitTable.intern
-              rw [if_neg h, hl]
-            rw [internPackFold, hp]
-            exact ih (acc.push ⟨lits.size, l.lit⟩) (lits.push l.lit)
-              (lookup.insert l.lit lits.size) (neg.push 0)
+            cases hl : lookup.get? l.lit with
+            | some i =>
+                have hp : LitTable.internPack ⟨lits, lookup, neg, boolIdx⟩ l =
+                    (⟨i, l.lit⟩, ⟨lits, lookup, neg, boolIdx⟩) := by
+                  unfold LitTable.internPack LitTable.intern
+                  rw [if_neg h, hb, hl]
+                rw [internPackFold, hp]
+                exact ih (acc.push ⟨i, l.lit⟩) lits lookup neg boolIdx
+            | none =>
+                have hp : LitTable.internPack ⟨lits, lookup, neg, boolIdx⟩ l =
+                    (⟨lits.size, l.lit⟩,
+                      ⟨lits.push l.lit, lookup.insert l.lit lits.size, neg.push 0,
+                        setBoolIdx boolIdx l.lit lits.size⟩) := by
+                  unfold LitTable.internPack LitTable.intern
+                  rw [if_neg h, hb, hl]
+                rw [internPackFold, hp]
+                exact ih (acc.push ⟨lits.size, l.lit⟩) (lits.push l.lit)
+                  (lookup.insert l.lit lits.size) (neg.push 0) (setBoolIdx boolIdx l.lit lits.size)
 
 /-- Tail-recursive runtime twin of `internPacks`. -/
 def LitTable.internPacksFast (T : LitTable) (ls : Array PLit) :
     Array PLit × LitTable :=
-  internPackListFast ls.toList #[] T.lits T.lookup T.neg
+  internPackListFast ls.toList #[] T.lits T.lookup T.neg T.boolIdx
 
 /-- The fast hinted array fold is the reference one. -/
 theorem LitTable.internPacksFast_eq (T : LitTable) (ls : Array PLit) :
     T.internPacksFast ls = T.internPacks ls := by
   unfold internPacksFast internPacks
-  exact LitTable.internPackListFast_eq ls.toList #[] T.lits T.lookup T.neg
+  exact LitTable.internPackListFast_eq ls.toList #[] T.lits T.lookup T.neg T.boolIdx
 
 /-! ## Evaluation bridge -/
 

@@ -544,10 +544,11 @@ def optimizeStreamCoreStatsLoop {α : Type} (o : SearchConfig) (fuel : Nat)
       | (.sat a, st) =>
           match hv : a[spec.slot]? with
           | some (.int v) =>
-              emit (f a) >>= fun _ =>
+              let out := f a
+              emit out >>= fun _ =>
                 optimizeStreamCoreStatsLoop o fuel p0 spec f emit (some a) (some v) >>= fun r =>
                   pure (⟨(a, v) :: r.1.sols, r.1.complete, r.1.lastBound⟩,
-                    f a :: r.2.1, st.add r.2.2)
+                    out :: r.2.1, st.add r.2.2)
           | _ => pure (⟨[], false, bo⟩, [], st)
 termination_by prev bo => meas p0 spec bo
 decreasing_by
@@ -572,10 +573,11 @@ def optimizeStreamCoreStatsLoopPrepared {α : Type} (o : SearchConfig) (fuel : N
       | (.sat a, st) =>
           match hv : a[spec.slot]? with
           | some (.int v) =>
-              emit (f a) >>= fun _ =>
+              let out := f a
+              emit out >>= fun _ =>
                 optimizeStreamCoreStatsLoopPrepared o fuel p0 spec doms h0 f emit (some a) (some v) >>= fun r =>
                   pure (⟨(a, v) :: r.1.sols, r.1.complete, r.1.lastBound⟩,
-                    f a :: r.2.1, st.add r.2.2)
+                    out :: r.2.1, st.add r.2.2)
           | _ => pure (⟨[], false, bo⟩, [], st)
 termination_by prev bo => meas p0 spec bo
 decreasing_by
@@ -936,9 +938,9 @@ def optimizeStreamCoreStats (o : SearchConfig) (m : Model) (emit : Store → IO 
         match hdoms : convertDomains (presolveProblem o p).domains with
         | some doms =>
             optimizeStreamCoreStatsLoopPrepared o coreFuel p spec doms hdoms
-              (fun a => p.toStore a) emit none none
+              p.toStore emit none none
         | none =>
-            optimizeStreamCoreStatsLoop o coreFuel p spec (fun a => p.toStore a) emit none none
+            optimizeStreamCoreStatsLoop o coreFuel p spec p.toStore emit none none
       let t2 ← IO.monoMsNow
       if o.stats then
         IO.eprintln s!"leanfzn: timing: compile_ms={t1 - t0} search_ms={t2 - t1}"

@@ -402,7 +402,7 @@ theorem linLePropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : Int)
   by_cases hlen : coeffs.length = is.length
   · have hsize : coeffs.toArray.size = is.toArray.size := by simpa using hlen
     have hWF' : ViewWF view is.toArray :=
-      viewWF_of_vars_eq (by simp [linLePropWith]) hWF
+      viewWF_of_vars_eq (by simp) hWF
     exact linLePropWith_prune_lit_none p T coeffs is b view hmem hsize hWF' hrun hq
   · rw [linLePropWith_run_fix_of_size_ne p T coeffs is b view hmem hlen] at hrun
     cases hrun
@@ -414,7 +414,7 @@ theorem linEqPropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : Int)
   by_cases hlen : coeffs.length = is.length
   · have hsize : coeffs.toArray.size = is.toArray.size := by simpa using hlen
     have hWFfull : ViewWF view (dcSlotsFull (DomConstraint.linEq coeffs is b)).toArray :=
-      viewWF_of_vars_eq (by simp [linEqPropWith]) hWF
+      viewWF_of_vars_eq (by simp) hWF
     have hWF' : ViewWF view is.toArray :=
       hWFfull.mono (by
         intro s hs
@@ -430,7 +430,7 @@ theorem linNePropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : Int)
   by_cases hlen : coeffs.length = is.length
   · have hsize : coeffs.toArray.size = is.toArray.size := by simpa using hlen
     have hWFfull : ViewWF view (dcSlotsFull (DomConstraint.linNe coeffs is b)).toArray :=
-      viewWF_of_vars_eq (by simp [linNePropWith]) hWF
+      viewWF_of_vars_eq (by simp) hWF
     have hWF' : ViewWF view is.toArray :=
       hWFfull.mono (by
         intro s hs
@@ -442,8 +442,12 @@ theorem linNePropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : Int)
         unfold linNePropWith
         dsimp only
         rw [dif_pos hsize]
+        unfold linNeRun
+        dsimp only
         split
-        · split <;> rfl
+        · split
+          · rfl
+          · simp [hg]
         · rfl
       rw [hfix] at hrun
       cases hrun
@@ -459,7 +463,7 @@ theorem linEqReifPropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : In
   by_cases hlen : coeffs.length = is.length
   · have hsize : coeffs.toArray.size = is.toArray.size := by simpa using hlen
     have hWFfull : ViewWF view (dcSlotsFull (DomConstraint.linEqReif coeffs is b r)).toArray :=
-      viewWF_of_vars_eq (by simp [linEqReifPropWith]) hWF
+      viewWF_of_vars_eq (by simp) hWF
     have hWF' : ViewWF view is.toArray :=
       hWFfull.mono (by
         intro s hs
@@ -471,10 +475,7 @@ theorem linEqReifPropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : In
       have hfix : (linEqReifPropWith p T coeffs is b r hmem).run view = .fix := by
         unfold linEqReifPropWith
         dsimp only
-        rw [dif_pos hsize]
-        split
-        · rfl
-        · rw [dif_neg hs]
+        rw [dif_pos hsize, dif_neg hs]
       rw [hfix] at hrun
       cases hrun
     have hguard : viewIntKindB view is.toArray = true := by
@@ -483,10 +484,14 @@ theorem linEqReifPropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : In
       have hfix : (linEqReifPropWith p T coeffs is b r hmem).run view = .fix := by
         unfold linEqReifPropWith
         dsimp only
-        rw [dif_pos hsize]
+        rw [dif_pos hsize, dif_pos hslots]
+        unfold linEqReifRun
+        dsimp only
         split
         · rfl
-        · rw [dif_pos hslots, dif_neg hg]
+        · split
+          · rfl
+          · simp [hg]
       rw [hfix] at hrun
       cases hrun
     exact linEqReifPropWith_prune_lit_none p T coeffs is b r view hmem hsize
@@ -501,7 +506,7 @@ theorem linLeReifPropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : In
   by_cases hlen : coeffs.length = is.length
   · have hsize : coeffs.toArray.size = is.toArray.size := by simpa using hlen
     have hWFfull : ViewWF view (dcSlotsFull (DomConstraint.linLeReif coeffs is b r)).toArray :=
-      viewWF_of_vars_eq (by simp [linLeReifPropWith]) hWF
+      viewWF_of_vars_eq (by simp) hWF
     have hWF' : ViewWF view is.toArray :=
       hWFfull.mono (by
         intro s hs
@@ -513,14 +518,7 @@ theorem linLeReifPropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : In
       have hfix : (linLeReifPropWith p T coeffs is b r hmem).run view = .fix := by
         unfold linLeReifPropWith
         dsimp only
-        rw [dif_pos hsize]
-        split
-        · rfl
-        · split
-          · rfl
-          · split
-            · rfl
-            · simp [dif_neg hs]
+        rw [dif_pos hsize, dif_neg hs]
       rw [hfix] at hrun
       cases hrun
     have hguard : viewIntKindB view is.toArray = true := by
@@ -529,14 +527,14 @@ theorem linLeReifPropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : In
       have hfix : (linLeReifPropWith p T coeffs is b r hmem).run view = .fix := by
         unfold linLeReifPropWith
         dsimp only
-        rw [dif_pos hsize]
+        rw [dif_pos hsize, dif_pos hslots]
+        unfold linLeReifRun
+        dsimp only
         split
         · rfl
         · split
           · rfl
-          · split
-            · rfl
-            · simp [dif_pos hslots, dif_neg hg]
+          · simp [hg]
       rw [hfix] at hrun
       cases hrun
     exact linLeReifPropWith_prune_lit_none p T coeffs is b r view hmem hsize
@@ -551,7 +549,7 @@ theorem linNeReifPropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : In
   by_cases hlen : coeffs.length = is.length
   · have hsize : coeffs.toArray.size = is.toArray.size := by simpa using hlen
     have hWFfull : ViewWF view (dcSlotsFull (DomConstraint.linNeReif coeffs is b r)).toArray :=
-      viewWF_of_vars_eq (by simp [linNeReifPropWith]) hWF
+      viewWF_of_vars_eq (by simp) hWF
     have hWF' : ViewWF view is.toArray :=
       hWFfull.mono (by
         intro s hs
@@ -563,10 +561,7 @@ theorem linNeReifPropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : In
       have hfix : (linNeReifPropWith p T coeffs is b r hmem).run view = .fix := by
         unfold linNeReifPropWith
         dsimp only
-        rw [dif_pos hsize]
-        split
-        · rfl
-        · rw [dif_neg hs]
+        rw [dif_pos hsize, dif_neg hs]
       rw [hfix] at hrun
       cases hrun
     have hguard : viewIntKindB view is.toArray = true := by
@@ -575,10 +570,14 @@ theorem linNeReifPropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : In
       have hfix : (linNeReifPropWith p T coeffs is b r hmem).run view = .fix := by
         unfold linNeReifPropWith
         dsimp only
-        rw [dif_pos hsize]
+        rw [dif_pos hsize, dif_pos hslots]
+        unfold linNeReifRun
+        dsimp only
         split
         · rfl
-        · rw [dif_pos hslots, dif_neg hg]
+        · split
+          · rfl
+          · simp [hg]
       rw [hfix] at hrun
       cases hrun
     exact linNeReifPropWith_prune_lit_none p T coeffs is b r view hmem hsize
@@ -665,41 +664,60 @@ theorem boolClausePropWith_pruneSound (ps ns : List Nat)
     (hmem : DomConstraint.boolClauseSlot ps ns ∈ p.constraints) :
     (boolClausePropWith p T ps ns hmem).PruneSound := by
   intro view psArr hWF hrun q hq
-  unfold boolClausePropWith at hrun
+  unfold boolClausePropWith boolClauseRun at hrun
   dsimp only at hrun
-  by_cases hhit : (boolClauseScan view (boolClauseLits ps ns)).hit = true
-  · simp only [hhit] at hrun
-    cases hrun
-  · have hhitf : (boolClauseScan view (boolClauseLits ps ns)).hit = false := by
-      simpa using hhit
-    by_cases hcount0 : (boolClauseScan view (boolClauseLits ps ns)).count = 0
-    · simp only [hhitf, hcount0] at hrun
+  cases hcode : boolClauseScanCode view.doms ps.toArray ns.toArray with
+  | zero =>
+      rw [hcode] at hrun
       cases hrun
-    · by_cases hcount1 : (boolClauseScan view (boolClauseLits ps ns)).count = 1
-      · cases hunit : (boolClauseScan view (boolClauseLits ps ns)).unit with
-        | none =>
-          simp only [hhitf, hcount0, hcount1, hunit] at hrun
+  | succ m =>
+      cases m with
+      | zero =>
+          rw [hcode] at hrun
           cases hrun
-        | some u =>
-          simp only [hhitf, hcount0, hcount1, hunit] at hrun
-          cases hrun
-          simp at hq
-          obtain rfl := hq
-          obtain ⟨u', hu', humem, hueval, hother⟩ :=
-            boolClausePropWith_prune_lit_none p T ps ns hmem view hhitf hcount1
-          have huu : u' = u := by
-            rw [hu'] at hunit
-            exact Option.some.inj hunit
-          subst huu
-          refine ⟨?_, ?_⟩
-          · simpa [pLit, atomSlot_eq_slot] using hueval
-          · intro l hl hne
-            have hl' : l ∈ (boolClauseLits ps ns).toList := by
-              simpa [EClause.ofLiterals, EClause.ofLits, LitTable.decodeClause,
-                LitTable.decode, pLit] using hl
-            simpa [atomSlot_eq_slot] using hother l hl' hne
-      · simp only [hhitf, hcount0, hcount1] at hrun
-        cases hrun
+      | succ k =>
+          rw [hcode] at hrun
+          dsimp only at hrun
+          split at hrun
+          · rename_i hk
+            cases hrun
+            have hqeq : q = ((EClause.ofLiterals p T
+                (ps.toArray.map (fun s => posBool s true) ++
+                 ns.toArray.map (fun s => posBool s false)).toList
+                (boolClauseLits_entailed p ps ns hmem)).lits[k]'hk,
+              EClause.ofLiterals p T
+                (ps.toArray.map (fun s => posBool s true) ++
+                 ns.toArray.map (fun s => posBool s false)).toList
+                (boolClauseLits_entailed p ps ns hmem)) := by
+              simpa using hq
+            subst hqeq
+            obtain ⟨hhitf, hcount1, hklt, hunit⟩ :=
+              (boolClauseScanCode_spec view ps ns).2.1 k hcode
+            obtain ⟨u', hu', humem, hueval, hother⟩ :=
+              boolClausePropWith_prune_lit_none p T ps ns hmem view hhitf hcount1
+            have huu : u' = (boolClauseLits ps ns)[k]'hklt := by
+              rw [hu'] at hunit
+              exact Option.some.inj hunit
+            subst huu
+            dsimp only
+            have hec_get :
+                (EClause.ofLiterals p T
+                  (ps.toArray.map (fun s => posBool s true) ++
+                   ns.toArray.map (fun s => posBool s false)).toList
+                  (boolClauseLits_entailed p ps ns hmem)).lits[k]'hk =
+                  pLit ((boolClauseLits ps ns)[k]'hklt) := by
+              simp only [EClause.ofLiterals, EClause.ofLits, Array.getElem_map,
+                Array.toArray_toList]
+              rfl
+            rw [hec_get]
+            refine ⟨?_, ?_⟩
+            · simpa [pLit, atomSlot_eq_slot] using hueval
+            · intro l hl hne
+              have hl' : l ∈ (boolClauseLits ps ns).toList := by
+                simpa [EClause.ofLiterals, EClause.ofLits, LitTable.decodeClause,
+                  LitTable.decode, pLit, boolClauseLits] using hl
+              simpa [atomSlot_eq_slot] using hother l hl' hne
+          · cases hrun
 
 /-! ## Helper: another `curF` source exists when position `p` is not one -/
 

@@ -17,57 +17,57 @@ theorem insertPending_reasons {st : EngineState p T} (item : Pending) :
     (insertPending st item).1.reasons = st.reasons := by
   unfold insertPending
   dsimp only
-  repeat' (first | split | simp [canonLit_reasons, canonNegLit_reasons, canonClause_reasons, trailPush_reasons, emitSlot_reasons])
+  repeat' (first | split | simp [canonPack_reasons, canonNegLit_reasons, canonClause_reasons, trailPush_reasons, emitSlot_reasons])
 
 theorem insertPending_props {st : EngineState p T} (item : Pending) :
     (insertPending st item).1.props = st.props := by
   unfold insertPending
   dsimp only
-  repeat' (first | split | simp [canonLit_props, canonNegLit_props, canonClause_props, trailPush_props, emitSlot_props])
+  repeat' (first | split | simp [canonPack_props, canonNegLit_props, canonClause_props, trailPush_props, emitSlot_props])
 
 theorem insertPending_subs {st : EngineState p T} (item : Pending) :
     (insertPending st item).1.subs = st.subs := by
   unfold insertPending
   dsimp only
-  repeat' (first | split | simp [canonLit_subs, canonNegLit_subs, canonClause_subs, trailPush_subs, emitSlot_subs])
+  repeat' (first | split | simp [canonPack_subs, canonNegLit_subs, canonClause_subs, trailPush_subs, emitSlot_subs])
 
 theorem insertPending_level {st : EngineState p T} (item : Pending) :
     (insertPending st item).1.level = st.level := by
   unfold insertPending
   dsimp only
-  repeat' (first | split | simp [canonLit_level, canonNegLit_level, canonClause_level, trailPush_level, emitSlot_level])
+  repeat' (first | split | simp [canonPack_level, canonNegLit_level, canonClause_level, trailPush_level, emitSlot_level])
 
 theorem insertPending_levelStart {st : EngineState p T} (item : Pending) :
     (insertPending st item).1.levelStart = st.levelStart := by
   unfold insertPending
   dsimp only
-  repeat' (first | split | simp [canonLit_levelStart, canonNegLit_levelStart, canonClause_levelStart, trailPush_levelStart, emitSlot_levelStart])
+  repeat' (first | split | simp [canonPack_levelStart, canonNegLit_levelStart, canonClause_levelStart, trailPush_levelStart, emitSlot_levelStart])
 
 theorem insertPending_db {st : EngineState p T} (item : Pending) :
     (insertPending st item).1.db = st.db := by
   unfold insertPending
   dsimp only
-  repeat' (first | split | simp [canonLit_db, canonNegLit_db, canonClause_db, trailPush_db, emitSlot_db])
+  repeat' (first | split | simp [canonPack_db, canonNegLit_db, canonClause_db, trailPush_db, emitSlot_db])
 
 theorem insertPending_table_append_only {st : EngineState p T} (item : Pending) :
     st.table.lits.toList <+: (insertPending st item).1.table.lits.toList := by
   unfold insertPending
   dsimp only
   split
-  · exact canonLit_table_append_only _ _
+  · exact List.prefix_refl _
   · split
-    · exact (canonLit_table_append_only _ _).trans (canonClause_table_append_only _ _)
-    · exact canonLit_table_append_only _ _
+    · exact canonClause_table_append_only _ _
+    · exact List.prefix_refl _
   · split
     · split
-      · exact (canonLit_table_append_only _ _).trans (canonClause_table_append_only _ _)
-      · exact canonLit_table_append_only _ _
+      · exact canonClause_table_append_only _ _
+      · exact List.prefix_refl _
     · rename_i hz
-      let st1 : EngineState p T := (canonLit st item.lit).2
-      let l : PLit := (canonLit st item.lit).1
-      let slot : Slot := l.slot
-      let d : DomC := st1.doms.getD slot DomC.empty
-      let d' : DomC := d.applyLit l.lit
+      let slot : Slot := item.lit.slot
+      let d : DomC := st.doms.getD slot DomC.empty
+      let d' : DomC := d.applyLit item.lit.lit
+      let st1 : EngineState p T := (canonPack st item.lit).2
+      let l : PLit := (canonPack st item.lit).1
       let e : Entry := { lit := l, level := st1.level, reason := item.reason, slot := slot, prev := d }
       let st2 : EngineState p T := { st1 with
         doms := st1.doms.set! slot d',
@@ -77,7 +77,7 @@ theorem insertPending_table_append_only {st : EngineState p T} (item : Pending) 
       let st4 : EngineState p T := emitSlot st3 slot d d'
       change st.table.lits.toList <+: (canonNegLit st4 l).2.table.lits.toList
       have h01 : st.table.lits.toList <+: st1.table.lits.toList :=
-        canonLit_table_append_only st item.lit
+        canonPack_table_append_only st item.lit
       have h14 : st1.table.lits.toList <+: st4.table.lits.toList := by
         simp [st2, st3, st4, trailPush_table, emitSlot_table]
       exact h01.trans (h14.trans (canonNegLit_table_append_only st4 l))
@@ -87,20 +87,20 @@ theorem insertPending_tableWF {st : EngineState p T} (hT : st.table.TableWF) (it
   unfold insertPending
   dsimp only
   split
-  · exact canonLit_tableWF st item.lit hT
+  · exact hT
   · split
-    · exact canonClause_tableWF _ _ (canonLit_tableWF st item.lit hT)
-    · exact canonLit_tableWF st item.lit hT
+    · exact canonClause_tableWF _ _ hT
+    · exact hT
   · split
     · split
-      · exact canonClause_tableWF _ _ (canonLit_tableWF st item.lit hT)
-      · exact canonLit_tableWF st item.lit hT
+      · exact canonClause_tableWF _ _ hT
+      · exact hT
     · rename_i hz
-      let st1 : EngineState p T := (canonLit st item.lit).2
-      let l : PLit := (canonLit st item.lit).1
-      let slot : Slot := l.slot
-      let d : DomC := st1.doms.getD slot DomC.empty
-      let d' : DomC := d.applyLit l.lit
+      let slot : Slot := item.lit.slot
+      let d : DomC := st.doms.getD slot DomC.empty
+      let d' : DomC := d.applyLit item.lit.lit
+      let st1 : EngineState p T := (canonPack st item.lit).2
+      let l : PLit := (canonPack st item.lit).1
       let e : Entry := { lit := l, level := st1.level, reason := item.reason, slot := slot, prev := d }
       let st2 : EngineState p T := { st1 with
         doms := st1.doms.set! slot d',
@@ -109,7 +109,7 @@ theorem insertPending_tableWF {st : EngineState p T} (hT : st.table.TableWF) (it
       let st3 : EngineState p T := trailPush st2 e
       let st4 : EngineState p T := emitSlot st3 slot d d'
       change (canonNegLit st4 l).2.table.TableWF
-      have h1 : st1.table.TableWF := canonLit_tableWF st item.lit hT
+      have h1 : st1.table.TableWF := canonPack_tableWF st item.lit hT
       have h4 : st4.table.TableWF := by
         simpa [st2, st3, st4, trailPush_table, emitSlot_table] using h1
       exact canonNegLit_tableWF st4 l h4
@@ -119,20 +119,20 @@ theorem insertPending_table_inv {st : EngineState p T} (hT : st.table.Inv) (item
   unfold insertPending
   dsimp only
   split
-  · exact canonLit_table_inv st item.lit hT
+  · exact hT
   · split
-    · exact canonClause_table_inv _ _ (canonLit_table_inv st item.lit hT)
-    · exact canonLit_table_inv st item.lit hT
+    · exact canonClause_table_inv _ _ hT
+    · exact hT
   · split
     · split
-      · exact canonClause_table_inv _ _ (canonLit_table_inv st item.lit hT)
-      · exact canonLit_table_inv st item.lit hT
+      · exact canonClause_table_inv _ _ hT
+      · exact hT
     · rename_i hz
-      let st1 : EngineState p T := (canonLit st item.lit).2
-      let l : PLit := (canonLit st item.lit).1
-      let slot : Slot := l.slot
-      let d : DomC := st1.doms.getD slot DomC.empty
-      let d' : DomC := d.applyLit l.lit
+      let slot : Slot := item.lit.slot
+      let d : DomC := st.doms.getD slot DomC.empty
+      let d' : DomC := d.applyLit item.lit.lit
+      let st1 : EngineState p T := (canonPack st item.lit).2
+      let l : PLit := (canonPack st item.lit).1
       let e : Entry := { lit := l, level := st1.level, reason := item.reason, slot := slot, prev := d }
       let st2 : EngineState p T := { st1 with
         doms := st1.doms.set! slot d',
@@ -141,36 +141,34 @@ theorem insertPending_table_inv {st : EngineState p T} (hT : st.table.Inv) (item
       let st3 : EngineState p T := trailPush st2 e
       let st4 : EngineState p T := emitSlot st3 slot d d'
       change (canonNegLit st4 l).2.table.Inv
-      have h1 : st1.table.Inv := canonLit_table_inv st item.lit hT
+      have h1 : st1.table.Inv := canonPack_table_inv st item.lit hT
       have h4 : st4.table.Inv := by
         simpa [st2, st3, st4, trailPush_table, emitSlot_table] using h1
       have hwf1 : st1.table.WF l := by
-        simpa [st1, l] using canonLit_wf st item.lit hT.table_wf
+        simpa [st1, l] using canonPack_wf st item.lit hT.table_wf
       have hwf4 : st4.table.WF l := by
         simpa [st2, st3, st4, trailPush_table, emitSlot_table] using hwf1
       exact canonNegLit_table_inv st4 l h4 hwf4
 
 theorem insertPending_trail_push {st : EngineState p T} (item : Pending)
-    (h1 : ((canonLit st item.lit).2.doms.getD (canonLit st item.lit).1.slot DomC.empty).evalLit
-      (canonLit st item.lit).1.lit = none)
-    (h2 : (((canonLit st item.lit).2.doms.getD (canonLit st item.lit).1.slot DomC.empty).applyLit
-      (canonLit st item.lit).1.lit).isEmpty = false) :
+    (h1 : (st.doms.getD item.lit.slot DomC.empty).evalLit item.lit.lit = none)
+    (h2 : ((st.doms.getD item.lit.slot DomC.empty).applyLit item.lit.lit).isEmpty = false) :
     ∃ e : Entry, (insertPending st item).1.trail = st.trail.push e ∧
       e.slot = item.lit.slot ∧
       e.prev = st.doms.getD item.lit.slot DomC.empty ∧
       e.level = st.level ∧
-      e.lit = (canonLit st item.lit).1 ∧
+      e.lit = (canonPack st item.lit).1 ∧
       e.reason = item.reason ∧
       (insertPending st item).1.trail.size = st.trail.size + 1 := by
   unfold insertPending
   dsimp only
   rw [h1]
   simp only [h2]
-  let st1 : EngineState p T := (canonLit st item.lit).2
-  let l : PLit := (canonLit st item.lit).1
-  let slot : Slot := l.slot
-  let d : DomC := st1.doms.getD slot DomC.empty
-  let d' : DomC := d.applyLit l.lit
+  let slot : Slot := item.lit.slot
+  let d : DomC := st.doms.getD slot DomC.empty
+  let d' : DomC := d.applyLit item.lit.lit
+  let st1 : EngineState p T := (canonPack st item.lit).2
+  let l : PLit := (canonPack st item.lit).1
   let e : Entry := { lit := l, level := st1.level, reason := item.reason, slot := slot, prev := d }
   let st2 : EngineState p T := { st1 with
     doms := st1.doms.set! slot d',
@@ -187,20 +185,18 @@ theorem insertPending_trail_push {st : EngineState p T} (item : Pending)
     (canonNegLit st4 l).2.trail.size = st.trail.size + 1
   refine ⟨e, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [canonNegLit_trail]
-    simp [st4, st3, st2, st1, e, trailPush, emitSlot_trail, canonLit_trail]
-  · simp [e, slot, l, PLit.slot, canonLit_lit]
-  · simp [e, d, st1, l, slot, PLit.slot, canonLit_doms, canonLit_lit]
-  · simp [e, st1, canonLit_level]
+    simp [st4, st3, st2, st1, e, trailPush, emitSlot_trail, canonPack_trail]
+  · simp [e, slot]
+  · simp [e, d, slot]
+  · simp [e, st1, canonPack_level]
   · simp [e]
   · simp [e]
   · rw [canonNegLit_trail]
-    simp [st4, st3, st2, st1, e, trailPush, emitSlot_trail, canonLit_trail]
+    simp [st4, st3, st2, st1, e, trailPush, emitSlot_trail, canonPack_trail]
 
 theorem insertPending_trail_doms {st : EngineState p T} (item : Pending)
-    (h1 : ((canonLit st item.lit).2.doms.getD (canonLit st item.lit).1.slot DomC.empty).evalLit
-      (canonLit st item.lit).1.lit = none)
-    (h2 : (((canonLit st item.lit).2.doms.getD (canonLit st item.lit).1.slot DomC.empty).applyLit
-      (canonLit st item.lit).1.lit).isEmpty = false) :
+    (h1 : (st.doms.getD item.lit.slot DomC.empty).evalLit item.lit.lit = none)
+    (h2 : ((st.doms.getD item.lit.slot DomC.empty).applyLit item.lit.lit).isEmpty = false) :
     (insertPending st item).1.doms =
       st.doms.set! item.lit.slot
         ((st.doms.getD item.lit.slot DomC.empty).applyLit item.lit.lit) := by
@@ -208,11 +204,11 @@ theorem insertPending_trail_doms {st : EngineState p T} (item : Pending)
   dsimp only
   rw [h1]
   simp only [h2]
-  let st1 : EngineState p T := (canonLit st item.lit).2
-  let l : PLit := (canonLit st item.lit).1
-  let slot : Slot := l.slot
-  let d : DomC := st1.doms.getD slot DomC.empty
-  let d' : DomC := d.applyLit l.lit
+  let slot : Slot := item.lit.slot
+  let d : DomC := st.doms.getD slot DomC.empty
+  let d' : DomC := d.applyLit item.lit.lit
+  let st1 : EngineState p T := (canonPack st item.lit).2
+  let l : PLit := (canonPack st item.lit).1
   let e : Entry := { lit := l, level := st1.level, reason := item.reason, slot := slot, prev := d }
   let st2 : EngineState p T := { st1 with
     doms := st1.doms.set! slot d',
@@ -223,12 +219,12 @@ theorem insertPending_trail_doms {st : EngineState p T} (item : Pending)
   change (canonNegLit st4 l).2.doms =
     st.doms.set! item.lit.slot ((st.doms.getD item.lit.slot DomC.empty).applyLit item.lit.lit)
   rw [canonNegLit_doms]
-  simp [st4, st3, st2, st1, d, d', l, slot, e, PLit.slot, canonLit_doms, canonLit_lit, trailPush_doms, emitSlot_doms]
+  simp [st4, st3, st2, st1, d, d', l, slot, e, canonPack_doms, trailPush_doms, emitSlot_doms]
 
 theorem insertPending_failed {st : EngineState p T} (item : Pending)
     {st' : EngineState p T} {conf : Option (EClause p T)} {neg : Option PLit} {failed : Bool}
     (h : insertPending st item = (st', conf, neg, failed)) (hf : failed = true) :
-    conf = none ∧ reasonClause? (canonLit st item.lit).2 item.reason = none := by
+    conf = none ∧ reasonClause? st item.reason = none := by
   unfold insertPending at h
   dsimp only at h
   repeat' (first | split at h)
@@ -242,13 +238,16 @@ theorem insertPending_neg_lit {st : EngineState p T} (item : Pending)
     nl.lit = item.lit.lit.negate := by
   unfold insertPending at h
   dsimp only at h
-  repeat' (first | split at h)
-  all_goals
-    injection h with hst hrest
-    injection hrest with hconf hrest
-    injection hrest with hneg hfailed
-    cases hneg
-    try rw [canonNegLit_lit, canonLit_lit]
+  split at h
+  · cases h
+  · split at h <;> cases h
+  · split at h
+    · split at h <;> cases h
+    · injection h with _ hrest
+      injection hrest with _ hrest
+      injection hrest with hneg _
+      cases hneg
+      rw [canonNegLit_lit, canonPack_lit]
 
 /-- When `insertPending` pushes a literal and reports its negation, that
 negation is well formed in the resulting intern table. -/
@@ -269,11 +268,11 @@ theorem insertPending_neg_wf {st : EngineState p T} (hT : st.table.Inv) (item : 
       · cases h
     · rename_i hz
       cases h
-      let st1 : EngineState p T := (canonLit st item.lit).2
-      let l : PLit := (canonLit st item.lit).1
-      let slot : Slot := l.slot
-      let d : DomC := st1.doms.getD slot DomC.empty
-      let d' : DomC := d.applyLit l.lit
+      let slot : Slot := item.lit.slot
+      let d : DomC := st.doms.getD slot DomC.empty
+      let d' : DomC := d.applyLit item.lit.lit
+      let st1 : EngineState p T := (canonPack st item.lit).2
+      let l : PLit := (canonPack st item.lit).1
       let e : Entry := { lit := l, level := st1.level, reason := item.reason, slot := slot, prev := d }
       let st2 : EngineState p T := { st1 with
         doms := st1.doms.set! slot d',
@@ -282,11 +281,11 @@ theorem insertPending_neg_wf {st : EngineState p T} (hT : st.table.Inv) (item : 
       let st3 : EngineState p T := trailPush st2 e
       let st4 : EngineState p T := emitSlot st3 slot d d'
       change (canonNegLit st4 l).2.table.WF (canonNegLit st4 l).1
-      have h1 : st1.table.Inv := canonLit_table_inv st item.lit hT
+      have h1 : st1.table.Inv := canonPack_table_inv st item.lit hT
       have h4 : st4.table.Inv := by
         simpa [st2, st3, st4, trailPush_table, emitSlot_table] using h1
       have hwf1 : st1.table.WF l := by
-        simpa [st1, l] using canonLit_wf st item.lit hT.table_wf
+        simpa [st1, l] using canonPack_wf st item.lit hT.table_wf
       have hwf4 : st4.table.WF l := by
         simpa [st2, st3, st4, trailPush_table, emitSlot_table] using hwf1
       exact canonNegLit_wf st4 l h4 hwf4
@@ -294,7 +293,7 @@ theorem insertPending_neg_wf {st : EngineState p T} (hT : st.table.Inv) (item : 
 theorem insertPending_conflict {st : EngineState p T} (item : Pending)
     {st' : EngineState p T} {neg : Option PLit} {failed : Bool} {c : EClause p T}
     (h : insertPending st item = (st', some c, neg, failed)) :
-    ∃ ec, reasonClause? (canonLit st item.lit).2 item.reason = some ec ∧
+    ∃ ec, reasonClause? st item.reason = some ec ∧
       c.lits.size = ec.lits.size ∧
       (∀ (i : Nat) (q : PLit), c.lits[i]? = some q →
         ∃ q0, ec.lits[i]? = some q0 ∧ q.lit = q0.lit) := by
@@ -306,14 +305,13 @@ theorem insertPending_conflict {st : EngineState p T} (item : Pending)
   all_goals exact ⟨_, by assumption, canonClause_lits _ _⟩
 
 theorem insertPending_true_state {st : EngineState p T} (item : Pending)
-    (h1 : ((canonLit st item.lit).2.doms.getD (canonLit st item.lit).1.slot DomC.empty).evalLit
-      (canonLit st item.lit).1.lit = some true) :
+    (h1 : (st.doms.getD item.lit.slot DomC.empty).evalLit item.lit.lit = some true) :
     (insertPending st item).1.doms = st.doms ∧
       (insertPending st item).1.trail = st.trail := by
   unfold insertPending
   dsimp only
   rw [h1]
-  exact ⟨canonLit_doms st item.lit, canonLit_trail st item.lit⟩
+  exact ⟨rfl, rfl⟩
 
 theorem insertPending_conflict_state {st : EngineState p T} (item : Pending)
     {st' : EngineState p T} {neg : Option PLit} {failed : Bool} {c : EClause p T}
@@ -326,8 +324,8 @@ theorem insertPending_conflict_state {st : EngineState p T} (item : Pending)
   all_goals rcases h with ⟨hst, -⟩
   all_goals rw [← hst]
   all_goals first
-    | simp [canonLit_doms, canonLit_trail]
-    | simp [canonClause_doms, canonClause_trail, canonLit_doms, canonLit_trail]
+    | exact ⟨rfl, rfl⟩
+    | simp [canonClause_doms, canonClause_trail]
 
 theorem insertPending_failed_state {st : EngineState p T} (item : Pending)
     {st' : EngineState p T} {conf : Option (EClause p T)} {neg : Option PLit}
@@ -339,7 +337,7 @@ theorem insertPending_failed_state {st : EngineState p T} (item : Pending)
   all_goals simp at h
   all_goals rcases h with ⟨hst, -⟩
   all_goals rw [← hst]
-  all_goals simp [canonLit_doms, canonLit_trail]
+  all_goals exact ⟨rfl, rfl⟩
 
 theorem pushPropPrunes_eq (st : EngineState p T) (pending : Array Pending)
     (ps : Array (PLit × EClause p T)) :
@@ -392,7 +390,7 @@ theorem pushPropStep_ok (st : EngineState p T) (pending : Array Pending) (failed
   dsimp only
   simp only [hf, Bool.false_eq_true, if_false]
   refine ⟨rfl, ?_, ?_, ?_, ?_⟩
-  · rw [canonLit_reasons, Array.toList_push]
+  · rw [Array.toList_push]
     exact List.prefix_append _ _
   · rw [Array.toList_push]
     exact List.prefix_append _ _
@@ -404,7 +402,7 @@ theorem pushPropStep_ok (st : EngineState p T) (pending : Array Pending) (failed
       subst hmem
       exact ⟨_, _, rfl, rfl, Array.getElem?_push_size⟩
   · intro i x h
-    simpa [canonLit_reasons] using Array.getElem?_push_of_getElem? h
+    exact Array.getElem?_push_of_getElem? h
 
 theorem pushPropPrunesOK (st : EngineState p T) (pending : Array Pending)
     (ps : Array (PLit × EClause p T)) :
@@ -723,25 +721,41 @@ theorem frame_propagateLiteral (st : EngineState p T) (nl : PLit) :
     (ClauseDB.propagateLiteral_clauses_size st.db st.doms nl).symm,
     fun h => ClauseDB.propagateLiteral_inv st.db st.doms nl h⟩
 
+theorem frame_canonPack (st : EngineState p T) (l : PLit) :
+    Frame st (canonPack st l).2 :=
+  ⟨(canonPack_props st l).symm, (canonPack_subs st l).symm, (canonPack_level st l).symm,
+    (canonPack_levelStart st l).symm, canonPack_table_append_only st l,
+    canonPack_tableWF st l, by rw [canonPack_reasons]; exact List.prefix_refl _,
+    by rw [canonPack_trail]; exact List.prefix_refl _, fun _ => by rw [canonPack_db],
+    by rw [canonPack_db], fun h => by simpa [canonPack_db] using h⟩
+
+theorem frame_lookupNegLit (st : EngineState p T) (l : PLit) :
+    Frame st (lookupNegLit st l).2 :=
+  ⟨(lookupNegLit_props st l).symm, (lookupNegLit_subs st l).symm, (lookupNegLit_level st l).symm,
+    (lookupNegLit_levelStart st l).symm, lookupNegLit_table_append_only st l,
+    lookupNegLit_tableWF st l, by rw [lookupNegLit_reasons]; exact List.prefix_refl _,
+    by rw [lookupNegLit_trail]; exact List.prefix_refl _, fun _ => by rw [lookupNegLit_db],
+    by rw [lookupNegLit_db], fun h => by simpa [lookupNegLit_db] using h⟩
+
 theorem frame_insertPending (st : EngineState p T) (item : Pending) :
     Frame st (insertPending st item).1 := by
   unfold insertPending
   dsimp only
   split
-  · exact frame_canonLit st item.lit
+  · exact Frame.refl st
   · split
-    · exact (frame_canonLit st item.lit).trans (frame_canonClause _ _)
-    · exact frame_canonLit st item.lit
+    · exact frame_canonClause _ _
+    · exact Frame.refl st
   · split
     · split
-      · exact (frame_canonLit st item.lit).trans (frame_canonClause _ _)
-      · exact frame_canonLit st item.lit
+      · exact frame_canonClause _ _
+      · exact Frame.refl st
     · rename_i hz
-      let st1 : EngineState p T := (canonLit st item.lit).2
-      let l : PLit := (canonLit st item.lit).1
-      let slot : Slot := l.slot
-      let d : DomC := st1.doms.getD slot DomC.empty
-      let d' : DomC := d.applyLit l.lit
+      let slot : Slot := item.lit.slot
+      let d : DomC := st.doms.getD slot DomC.empty
+      let d' : DomC := d.applyLit item.lit.lit
+      let st1 : EngineState p T := (canonPack st item.lit).2
+      let l : PLit := (canonPack st item.lit).1
       let e : Entry := { lit := l, level := st1.level, reason := item.reason, slot := slot, prev := d }
       let st2 : EngineState p T := { st1 with
         doms := st1.doms.set! slot d',
@@ -750,7 +764,7 @@ theorem frame_insertPending (st : EngineState p T) (item : Pending) :
       let st3 : EngineState p T := trailPush st2 e
       let st4 : EngineState p T := emitSlot st3 slot d d'
       change Frame st (canonNegLit st4 l).2
-      exact (frame_canonLit st item.lit).trans
+      exact (frame_canonPack st item.lit).trans
         ((frame_domsStats st1 _ _).trans
           ((frame_trailPush st2 e).trans
             ((frame_emitSlot st3 slot d d').trans (frame_canonNegLit st4 l))))
@@ -761,7 +775,7 @@ theorem pushPropStep_frame (st : EngineState p T) (pending : Array Pending) (fai
   unfold pushPropStep
   dsimp only
   simp only [hf, Bool.false_eq_true, if_false]
-  exact (frame_canonLit st pe.1).trans (frame_reasonsPush _ _)
+  exact frame_reasonsPush _ _
 
 theorem pushPropStep_failed (st : EngineState p T) (pending : Array Pending) (failed : Bool)
     (pe : PLit × EClause p T) (hf : failed = false) :

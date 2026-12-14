@@ -13,10 +13,9 @@ namespace LeanFzn.Engine
 
 def insertPending (st : EngineState p T) (item : Pending) :
     EngineState p T × Option (EClause p T) × Option PLit × Bool :=
-  let (l, st) := canonLit st item.lit
-  let slot := l.slot
+  let slot := item.lit.slot
   let d := st.doms.getD slot DomC.empty
-  match d.evalLit l.lit with
+  match d.evalLit item.lit.lit with
   | some true => (st, none, none, false)
   | some false =>
       match reasonClause? st item.reason with
@@ -25,7 +24,7 @@ def insertPending (st : EngineState p T) (item : Pending) :
           (st, some ec, none, false)
       | none => (st, none, none, true)
   | none =>
-      let d' := d.applyLit l.lit
+      let d' := d.applyLit item.lit.lit
       if d'.isEmpty then
         match reasonClause? st item.reason with
         | some ec =>
@@ -33,6 +32,7 @@ def insertPending (st : EngineState p T) (item : Pending) :
             (st, some ec, none, false)
         | none => (st, none, none, true)
       else
+        let (l, st) := canonPack st item.lit
         let st := { st with
           doms := st.doms.set! slot d'
           stats := { st.stats with
@@ -43,13 +43,10 @@ def insertPending (st : EngineState p T) (item : Pending) :
         let (neg, st) := canonNegLit st l
         (st, none, some neg, false)
 
-/-- Turn a propagator's `prune` array into pending assignments, interning
-each target.  The reason is stored as the propagator built it in the
-transient `reasons` array and referenced as `.reason id`; it is not
-re-interned here.  Most stored reasons are never read, and the readers that
-need table indices re-intern on demand: a conflict reason in
-`insertPending`, and the learned clause in `searchConflict` (analysis only
-uses the stored indices as hints). -/
+/-- Turn a propagator's `prune` array into pending assignments without eagerly
+interning targets or reasons.  `insertPending` checks `d.evalLit` first and
+only interns targets that actually tighten a domain; readers that need table
+indices in reasons re-intern on demand. -/
 def pushPropPrunes (st : EngineState p T) (pending : Array Pending)
     (ps : Array (PLit × EClause p T)) :
     EngineState p T × Array Pending × Bool :=
@@ -57,10 +54,9 @@ def pushPropPrunes (st : EngineState p T) (pending : Array Pending)
     let (st, pend, failed) := acc
     if failed then acc
     else
-      let (l, st) := canonLit st pe.1
       let rid := st.reasons.size
       let st := { st with reasons := st.reasons.push pe.2 }
-      (st, pend.push { lit := l, reason := .reason rid, count := true }, false))
+      (st, pend.push { lit := pe.1, reason := .reason rid, count := true }, false))
     (st, pending, false)
 
 /-- Turn clause-unit prunes into pending assignments.  Clause ids are the
@@ -75,9 +71,8 @@ def pushPropStep (acc : EngineState p T × Array Pending × Bool) (pe : PLit × 
   let (st, pend, failed) := acc
   if failed then acc
   else
-    let (l, st) := canonLit st pe.1
     let rid := st.reasons.size
     let st := { st with reasons := st.reasons.push pe.2 }
-    (st, pend.push { lit := l, reason := .reason rid, count := true }, false)
+    (st, pend.push { lit := pe.1, reason := .reason rid, count := true }, false)
 
 end LeanFzn.Engine

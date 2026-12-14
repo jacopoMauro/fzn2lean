@@ -45,6 +45,18 @@ machine.
 - Moved from `audits/pgo/` to `pgo/` on 2026-11-10; the profile itself is
   unchanged.
 - Created 2026-11-06 on `core-perf` at the D1 base (C4 `fc7b12a`).
+- Refreshed on 2026-12-14 after Wave 1–2 (`S1`–`S15`): regenerated with
+  Lean 4.36.0's Clang 23.1.1 (`-fprofile-generate` +
+  `libclang_rt.profile-x86_64.a`) and merged with `llvm-profdata-23` (LLVM
+  23.1.8) across 10 disjoint training cases at `--conflict-limit=100` (the 7
+  cases below plus `atsp/instance1_0p05.fzn`,
+  `cgt/cgt_3_h39_r0.05_s0.5_3.fzn`, and `tsptw/n20w140.005.fzn`, all disjoint
+  from `audits/cohorts/p0_throughput.tsv` and `audits/release_cohort.tsv`).
+  Interleaved A/B vs the stale 2026-11-06 profile on 8 P0 rows measured
+  **0.962×** (`89.85 s → 86.43 s`, `vrplc` `0.871×`, `cgt` `0.915×`,
+  `black-hole` `0.959×`, `tsptw` `0.971×`, `stripboard` `0.972×`) with 8/8
+  exact counter agreement (`EXACT=True`) and zero profile hash-mismatch
+  warnings.
 - Retained on 2026-11-11: a regeneration on the final M13 tree (same seven
   training cases, LLVM 23 merge) measured 0.9717 regen/stale on the D1
   five-case fixed-limit comparison over 18 paired samples, below the 3% bar

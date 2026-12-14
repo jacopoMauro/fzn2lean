@@ -26,7 +26,7 @@ namespace LeanFzn.Engine
 /-! ## Set-bit scans -/
 
 /-- The one-bit mask at position `k % 64`. -/
-def u64bit (k : Nat) : UInt64 := (1 : UInt64) <<< (UInt64.ofNat (k % 64))
+@[inline] def u64bit (k : Nat) : UInt64 := (1 : UInt64) <<< (UInt64.ofNat (k % 64))
 
 /-- Lowest set bit of a nonzero word.  Uses a 64-bit mask rather than a
     `Nat.testBit` conversion so the bitset endpoints stay on machine words. -/
@@ -353,11 +353,116 @@ theorem highestBit_spec {w : UInt64} (hw : w ≠ 0) :
 
 /-! ## Native fast twins -/
 
+/-- SWAR 64-bit population count returning `UInt8` (guaranteed `< 65`, so
+`.toNat` boxes directly with no overflow check). -/
+@[inline] def swarPop64 (x : UInt64) : UInt8 :=
+  let x := x - ((x >>> (1 : UInt64)) &&& (0x5555555555555555 : UInt64))
+  let x := (x &&& (0x3333333333333333 : UInt64)) +
+    ((x >>> (2 : UInt64)) &&& (0x3333333333333333 : UInt64))
+  let x := (x + (x >>> (4 : UInt64))) &&& (0x0F0F0F0F0F0F0F0F : UInt64)
+  ((x * (0x0101010101010101 : UInt64)) >>> (56 : UInt64)).toUInt8
+
+/-- Bit-smear: fill every bit below the highest set bit of `w` with `1`. -/
+@[inline] def smear64 (w : UInt64) : UInt64 :=
+  let x := w ||| (w >>> (1 : UInt64))
+  let x := x ||| (x >>> (2 : UInt64))
+  let x := x ||| (x >>> (4 : UInt64))
+  let x := x ||| (x >>> (8 : UInt64))
+  let x := x ||| (x >>> (16 : UInt64))
+  x ||| (x >>> (32 : UInt64))
+
+private theorem swarPop64_pow2_sub_one :
+    ∀ k : Fin 64, (swarPop64 (((1 : UInt64) <<< UInt64.ofNat k.val) - 1)).toNat = k.val := by
+  decide
+
+private theorem u64_shr_testBit (x : UInt64) (d : Nat) (hd : d < 64) (j : Nat) :
+    (x >>> UInt64.ofNat d).toNat.testBit j = x.toNat.testBit (j + d) := by
+  rw [UInt64.toNat_shiftRight]
+  have h1 : (UInt64.ofNat d).toNat = d := by
+    rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by change d < 2 ^ 64; omega)]
+  rw [h1, Nat.mod_eq_of_lt hd, Nat.testBit_shiftRight, Nat.add_comm]
+
+private theorem smear_step_high {x : UInt64} {hb d : Nat} (hd : d < 64)
+    (hhigh : ∀ j, hb < j → x.toNat.testBit j = false) :
+    ∀ j, hb < j → (x ||| (x >>> UInt64.ofNat d)).toNat.testBit j = false := by
+  intro j hj
+  rw [UInt64.toNat_or, Nat.testBit_or, u64_shr_testBit x d hd j,
+    hhigh j hj, hhigh (j + d) (by omega)]
+  rfl
+
+private theorem smear_step_low {x : UInt64} {hb d w : Nat} (hd : d < 64) (hdw : d ≤ w)
+    (hlow : ∀ j, j ≤ hb → hb - j < w → x.toNat.testBit j = true) :
+    ∀ j, j ≤ hb → hb - j < w + d → (x ||| (x >>> UInt64.ofNat d)).toNat.testBit j = true := by
+  intro j hj hspan
+  rw [UInt64.toNat_or, Nat.testBit_or, u64_shr_testBit x d hd j]
+  by_cases h1 : hb - j < w
+  · rw [hlow j hj h1]; rfl
+  · rw [hlow (j + d) (by omega) (by omega)]; simp
+
+private theorem smear64_shr1_eq {w : UInt64} {hb : Nat} (hlt : hb < 64)
+    (hbit : w.toNat.testBit hb = true)
+    (hmax : ∀ j, j < 64 → w.toNat.testBit j = true → j ≤ hb) :
+    (smear64 w) >>> (1 : UInt64) = ((1 : UInt64) <<< UInt64.ofNat hb) - 1 := by
+  have hhigh0 : ∀ j, hb < j → w.toNat.testBit j = false := by
+    intro j hj
+    by_cases hj64 : j < 64
+    · cases h : w.toNat.testBit j with
+      | false => rfl
+      | true => have := hmax j hj64 h; omega
+    · have hwlt : w.toNat < 2 ^ 64 := UInt64.toNat_lt_size w
+      exact Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hwlt
+        (Nat.pow_le_pow_right (n := 2) (by decide) (by omega)))
+  have hlow0 : ∀ j, j ≤ hb → hb - j < 1 → w.toNat.testBit j = true := by
+    intro j hj h1
+    have hjeq : j = hb := by omega
+    rw [hjeq]; exact hbit
+  let x1 := w ||| (w >>> (1 : UInt64))
+  have hh1 := smear_step_high (x := w) (d := 1) (by decide) hhigh0
+  have hl1 := smear_step_low (x := w) (d := 1) (w := 1) (by decide) (by decide) hlow0
+  let x2 := x1 ||| (x1 >>> (2 : UInt64))
+  have hh2 := smear_step_high (x := x1) (d := 2) (by decide) hh1
+  have hl2 := smear_step_low (x := x1) (d := 2) (w := 2) (by decide) (by decide) hl1
+  let x3 := x2 ||| (x2 >>> (4 : UInt64))
+  have hh3 := smear_step_high (x := x2) (d := 4) (by decide) hh2
+  have hl3 := smear_step_low (x := x2) (d := 4) (w := 4) (by decide) (by decide) hl2
+  let x4 := x3 ||| (x3 >>> (8 : UInt64))
+  have hh4 := smear_step_high (x := x3) (d := 8) (by decide) hh3
+  have hl4 := smear_step_low (x := x3) (d := 8) (w := 8) (by decide) (by decide) hl3
+  let x5 := x4 ||| (x4 >>> (16 : UInt64))
+  have hh5 := smear_step_high (x := x4) (d := 16) (by decide) hh4
+  have hl5 := smear_step_low (x := x4) (d := 16) (w := 16) (by decide) (by decide) hl4
+  have hh6 := smear_step_high (x := x5) (d := 32) (by decide) hh5
+  have hl6 := smear_step_low (x := x5) (d := 32) (w := 32) (by decide) (by decide) hl5
+  apply UInt64.toNat_inj.mp
+  apply Nat.eq_of_testBit_eq
+  intro j
+  have hrhs : (((1 : UInt64) <<< UInt64.ofNat hb) - 1).toNat = 2 ^ hb - 1 := by
+    have hpow : ((1 : UInt64) <<< UInt64.ofNat hb).toNat = 2 ^ hb := by
+      rw [UInt64.toNat_shiftLeft, UInt64.toNat_one]
+      have hof : (UInt64.ofNat hb).toNat = hb := by
+        rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by change hb < 2 ^ 64; omega)]
+      rw [hof, Nat.mod_eq_of_lt hlt, Nat.one_shiftLeft]
+      exact Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide) hlt)
+    rw [UInt64.toNat_sub, hpow, UInt64.toNat_one]
+    have hlt64 : 2 ^ hb < 2 ^ 64 := Nat.pow_lt_pow_right (by decide) hlt
+    have h1le : 1 ≤ 2 ^ hb := Nat.one_le_two_pow
+    change (2 ^ 64 - 1 + 2 ^ hb) % 2 ^ 64 = 2 ^ hb - 1
+    have hrew : 2 ^ 64 - 1 + 2 ^ hb = (2 ^ hb - 1) + 2 ^ 64 := by omega
+    rw [hrew, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+  rw [hrhs, Nat.testBit_two_pow_sub_one]
+  change ((x5 ||| (x5 >>> UInt64.ofNat 32)) >>> UInt64.ofNat 1).toNat.testBit j = decide (j < hb)
+  rw [u64_shr_testBit _ 1 (by decide) j]
+  by_cases hj : j < hb
+  · simp only [hj, decide_true]
+    exact hl6 (j + 1) (by omega) (by omega)
+  · simp only [hj, decide_false]
+    exact hh6 (j + 1) (by omega)
+
 @[inline] def highestBitFast (w : UInt64) : Nat :=
-  (UInt64.log2 w).toNat
+  (swarPop64 ((smear64 w) >>> (1 : UInt64))).toNat
 
 @[inline] def lowestBitFast (w : UInt64) : Nat :=
-  if w == 0 then 0 else (UInt64.log2 (w &&& (-w))).toNat
+  if w == 0 then 0 else (swarPop64 ((w &&& (-w)) - 1)).toNat
 
 private theorem testBit_two_pow_lt (k j : Nat) (h : j < k) :
     (2 ^ k).testBit j = false := by
@@ -367,38 +472,19 @@ private theorem testBit_two_pow_lt (k j : Nat) (h : j < k) :
 theorem highestBitFast_eq (w : UInt64) : highestBit w = highestBitFast w := by
   by_cases hw : w = 0
   · subst hw
-    have hlog : (UInt64.log2 0).toNat = 0 := by decide
-    simp [highestBit, highestBitFast, hlog]
+    decide
   · unfold highestBitFast
-    have hspec := highestBit_spec (w := w) hw
-    obtain ⟨hlt, hbit, hmax⟩ := hspec
-    rw [show (UInt64.log2 w).toNat = Nat.log2 w.toNat from rfl]
-    refine ((Nat.log2_eq_iff (n := w.toNat) (k := highestBit w) (by
-      exact (uint64_ne_zero_iff_toNat_ne_zero w).mp hw)).mpr ?_).symm
-    constructor
-    · exact Nat.ge_two_pow_of_testBit hbit
-    · refine Nat.lt_pow_two_of_testBit w.toNat (n := highestBit w + 1) ?_
-      intro i hi
-      by_cases hi64 : i < 64
-      · cases h : w.toNat.testBit i with
-        | false => rfl
-        | true =>
-            have := hmax i hi64 h
-            omega
-      · have hnlt : w.toNat < 2 ^ i := by
-          have hle : 64 ≤ i := by omega
-          exact Nat.lt_of_lt_of_le (UInt64.toNat_lt_size w)
-            (Nat.pow_le_pow_right (n := 2) (by decide) hle)
-        exact Nat.testBit_lt_two_pow hnlt
+    obtain ⟨hlt, hbit, hmax⟩ := highestBit_spec (w := w) hw
+    rw [smear64_shr1_eq hlt hbit hmax]
+    exact (swarPop64_pow2_sub_one ⟨highestBit w, hlt⟩).symm
 
 /-- The low-bit mask `w &&& -w` is `2 ^ lowestBit w` in `Nat`. -/
 theorem lowestBitFast_eq (w : UInt64) : lowestBit w = lowestBitFast w := by
   by_cases hw : w = 0
   · subst hw
-    simp [lowestBit, lowestBitFast]
+    decide
   · unfold lowestBitFast
-    rw [if_neg (by simp [hw])]
-    rw [show (UInt64.log2 (w &&& -w)).toNat = Nat.log2 (w &&& -w).toNat from rfl]
+    rw [ite_eq_right (by simp [hw])]
     have hspec := lowestBit_spec (w := w) hw
     obtain ⟨hlt, hbit, hmin⟩ := hspec
     let n := w.toNat
@@ -490,14 +576,48 @@ theorem lowestBitFast_eq (w : UInt64) : lowestBit w = lowestBitFast w := by
         have hlt64 : n &&& (2 ^ 64 - n) < 2 ^ 64 :=
           Nat.and_lt_two_pow n (by omega)
         exact Nat.lt_of_lt_of_le hlt64 (Nat.pow_le_pow_right (n := 2) (by decide) (by omega))
-    have hm0 : (w &&& -w).toNat ≠ 0 := by
-      intro hz
-      rw [hz] at hbit_lb
-      simp at hbit_lb
-    refine ((Nat.log2_eq_iff (n := (w &&& -w).toNat) (k := lb) hm0).mpr ?_).symm
-    exact ⟨Nat.ge_two_pow_of_testBit hbit_lb,
-      Nat.lt_pow_two_of_testBit (w &&& -w).toNat (n := lb + 1)
-        (fun j hj => hbit_high j hj)⟩
+    have hpow : ((1 : UInt64) <<< UInt64.ofNat lb).toNat = 2 ^ lb := by
+      rw [UInt64.toNat_shiftLeft, UInt64.toNat_one]
+      have hof : (UInt64.ofNat lb).toNat = lb := by
+        rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by change lb < 2 ^ 64; omega)]
+      rw [hof, Nat.mod_eq_of_lt hlt, Nat.one_shiftLeft]
+      exact Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide) hlt)
+    have hlowbit : w &&& (-w) = (1 : UInt64) <<< UInt64.ofNat lb := by
+      apply UInt64.toNat_inj.mp
+      rw [hpow]
+      apply Nat.eq_of_testBit_eq
+      intro j
+      rw [Nat.testBit_two_pow]
+      by_cases hj : j < lb
+      · rw [hbit_m j (by omega), hbits_n j, if_pos (by omega), testBit_two_pow_lt lb j hj]
+        simp [show lb ≠ j by omega]
+      · by_cases hje : j = lb
+        · subst hje; rw [hbit_lb]; simp
+        · rw [hbit_high j (by omega)]
+          simp [show lb ≠ j by omega]
+    rw [hlowbit]
+    exact (swarPop64_pow2_sub_one ⟨lb, hlt⟩).symm
+
+@[inline] def u64bitFast (k : Nat) : UInt64 := (1 : UInt64) <<< UInt64.ofNat k
+
+theorem u64bitFast_eq (k : Nat) : u64bit k = u64bitFast k := by
+  apply UInt64.toNat_inj.mp
+  unfold u64bit u64bitFast
+  rw [UInt64.toNat_shiftLeft, UInt64.toNat_shiftLeft, UInt64.toNat_one]
+  have hmod1 : (UInt64.ofNat (k % 64)).toNat % 64 = k % 64 := by
+    rw [UInt64.toNat_ofNat']
+    have hlt : k % 64 < 64 := Nat.mod_lt k (by omega)
+    have hsz : k % 64 < UInt64.size := by change k % 64 < 2 ^ 64; omega
+    rw [Nat.mod_eq_of_lt hsz, Nat.mod_eq_of_lt hlt]
+  have hmod2 : (UInt64.ofNat k).toNat % 64 = k % 64 := by
+    rw [UInt64.toNat_ofNat']
+    change (k % 2 ^ 64) % 64 = k % 64
+    exact Nat.mod_mod_of_dvd k (by decide : 64 ∣ 2 ^ 64)
+  rw [hmod1, hmod2]
+
+@[csimp] theorem u64bit_eq_fast : @u64bit = @u64bitFast := by
+  funext k
+  exact u64bitFast_eq k
 
 @[csimp] theorem lowestBit_eq_fast : @lowestBit = @lowestBitFast := by
   funext w

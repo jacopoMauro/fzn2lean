@@ -73,6 +73,247 @@ def intCandidatesBitsetGo (base : Int) (words : Array UInt64) :
 def intCandidatesBitset (lo : Int) (words : Array UInt64) : List Int :=
   (intCandidatesBitsetGo lo words words.size 0 []).reverse
 
+private theorem lowestBit_clear_lt {w : UInt64} (hw : w ≠ 0) :
+    (w &&& (w - 1)).toNat < w.toNat := by
+  have hpos : 0 < w.toNat := Nat.pos_of_ne_zero ((uint64_ne_zero_iff_toNat_ne_zero w).mp hw)
+  have hsub : (w - 1).toNat = w.toNat - 1 := by
+    rw [UInt64.toNat_sub_of_le]
+    · rfl
+    · exact UInt64.le_iff_toNat_le.mpr (by change 1 ≤ w.toNat; omega)
+  rw [UInt64.toNat_and, hsub]
+  have hle : w.toNat &&& (w.toNat - 1) ≤ w.toNat - 1 := Nat.and_le_right
+  omega
+
+private theorem lowestBit_clear_testBit {w : UInt64} (hw : w ≠ 0) {j : Nat} (hj : j < 64) :
+    (w &&& (w - 1)).toNat.testBit j =
+      if j ≤ lowestBit w then false else w.toNat.testBit j := by
+  obtain ⟨hlt, hbit, hmin⟩ := lowestBit_spec (w := w) hw
+  let n := w.toNat
+  let lb := lowestBit w
+  have hn0 : 0 < n := Nat.pos_of_ne_zero ((uint64_ne_zero_iff_toNat_ne_zero w).mp hw)
+  have hsub : (w - 1).toNat = n - 1 := by
+    rw [UInt64.toNat_sub_of_le]
+    · rfl
+    · exact UInt64.le_iff_toNat_le.mpr (by change 1 ≤ w.toNat; omega)
+  have hmask : n &&& (2 ^ (lb + 1) - 1) = 2 ^ lb := by
+    apply Nat.eq_of_testBit_eq
+    intro k
+    rw [Nat.testBit_and, Nat.testBit_two_pow_sub_one, Nat.testBit_two_pow]
+    by_cases hk : k < lb
+    · have hnk : n.testBit k = false := by
+        cases h : n.testBit k with
+        | false => rfl
+        | true => have := hmin k (by omega) h; omega
+      simp [hk, hnk, show ¬ lb = k by omega]
+    · by_cases hke : k = lb
+      · subst hke; simp [n, lb, hbit]
+      · simp [show ¬ k < lb + 1 by omega, show ¬ lb = k by omega]
+  have hmod : n % 2 ^ (lb + 1) = 2 ^ lb := by
+    rw [← Nat.and_two_pow_sub_one_eq_mod]; exact hmask
+  let A := 2 ^ (lb + 1) * (n / 2 ^ (lb + 1))
+  have hn_eq : n = A + 2 ^ lb := by
+    have h := Nat.div_add_mod n (2 ^ (lb + 1))
+    rw [hmod] at h; exact h.symm
+  have hn1_eq : n - 1 = A + (2 ^ lb - 1) := by
+    have ht : 1 ≤ 2 ^ lb := Nat.one_le_two_pow
+    omega
+  have hbits_n : n.testBit j =
+      if j < lb + 1 then (2 ^ lb).testBit j
+      else (n / 2 ^ (lb + 1)).testBit (j - (lb + 1)) := by
+    have h := Nat.testBit_two_pow_mul_add (n / 2 ^ (lb + 1))
+      (b := 2 ^ lb) (i := lb + 1) (by rw [Nat.pow_succ]; omega) j
+    calc n.testBit j = (A + 2 ^ lb).testBit j := by rw [hn_eq]
+      _ = _ := h
+  have hbits_n1 : (n - 1).testBit j =
+      if j < lb + 1 then (2 ^ lb - 1).testBit j
+      else (n / 2 ^ (lb + 1)).testBit (j - (lb + 1)) := by
+    have h := Nat.testBit_two_pow_mul_add (n / 2 ^ (lb + 1))
+      (b := 2 ^ lb - 1) (i := lb + 1) (by rw [Nat.pow_succ]; omega) j
+    calc (n - 1).testBit j = (A + (2 ^ lb - 1)).testBit j := by rw [hn1_eq]
+      _ = _ := h
+  rw [UInt64.toNat_and, hsub, Nat.testBit_and]
+  change (n.testBit j && (n - 1).testBit j) = if j ≤ lb then false else n.testBit j
+  by_cases hjle : j ≤ lb
+  · simp only [hjle, ↓reduceIte]
+    rw [hbits_n, hbits_n1, if_pos (by omega), if_pos (by omega)]
+    rw [Nat.testBit_two_pow, Nat.testBit_two_pow_sub_one]
+    by_cases hje : j = lb
+    · subst hje; simp
+    · simp [show ¬ lb = j by omega]
+  · simp only [hjle, ↓reduceIte]
+    rw [hbits_n, hbits_n1, if_neg (by omega), if_neg (by omega)]
+    cases (n / 2 ^ (lb + 1)).testBit (j - (lb + 1)) <;> rfl
+
+/-- Sparse set-bit scan of one 64-bit word using `lowestBit` and `w &&& (w - 1)`
+    (zero iterations on zero words, one iteration per set bit). -/
+def intCandidatesWordFast (base : Int) (w : UInt64) (acc : List Int) : List Int :=
+  if h : w == 0 then acc
+  else
+    let b := lowestBit w
+    intCandidatesWordFast base (w &&& (w - 1)) ((base + (b : Int)) :: acc)
+termination_by w.toNat
+decreasing_by
+  exact lowestBit_clear_lt (by intro heq; simp [heq] at h)
+
+private theorem intCandidatesWordGo_zero (base : Int) :
+    ∀ fuel i acc, intCandidatesWordGo base 0 fuel i acc = acc := by
+  intro fuel
+  induction fuel with
+  | zero => intro i acc; rfl
+  | succ fuel ih =>
+      intro i acc
+      rw [intCandidatesWordGo.eq_2]
+      have hz : ((0 : UInt64) &&& u64bit i) = 0 := by
+        apply UInt64.toNat_inj.mp; simp
+      simp [hz, ih]
+
+private theorem intCandidatesWordGo_skip (base : Int) (w : UInt64) :
+    ∀ k i lb acc, lb - i = k → i ≤ lb → lb ≤ 64 →
+      (∀ j, i ≤ j → j < lb → w.toNat.testBit j = false) →
+      intCandidatesWordGo base w (64 - i) i acc =
+        intCandidatesWordGo base w (64 - lb) lb acc := by
+  intro k
+  induction k with
+  | zero =>
+      intro i lb acc hk hle _ _
+      have heq : i = lb := by omega
+      subst heq; rfl
+  | succ k ih =>
+      intro i lb acc hk hle h64 hzero
+      have hi : i < 64 := by omega
+      have hsub : 64 - i = (64 - (i + 1)) + 1 := by omega
+      rw [hsub, intCandidatesWordGo.eq_2]
+      have hbit : ((w &&& u64bit i) != 0) = false := by
+        cases hb : ((w &&& u64bit i) != 0) with
+        | false => rfl
+        | true =>
+            have ht := (uint64_and_u64bit_ne_zero_iff w hi).mp hb
+            have hf := hzero i (Nat.le_refl i) (by omega)
+            rw [hf] at ht; cases ht
+      rw [if_neg (by simp [hbit])]
+      exact ih (i + 1) lb acc (by omega) (by omega) h64 (fun j hj1 hj2 => hzero j (by omega) hj2)
+
+private theorem intCandidatesWordGo_congr (base : Int) (w1 w2 : UInt64) :
+    ∀ k i acc, 64 - i = k → i ≤ 64 →
+      (∀ j, i ≤ j → j < 64 → w1.toNat.testBit j = w2.toNat.testBit j) →
+      intCandidatesWordGo base w1 (64 - i) i acc =
+        intCandidatesWordGo base w2 (64 - i) i acc := by
+  intro k
+  induction k with
+  | zero =>
+      intro i acc hk _ _
+      rw [hk]; rfl
+  | succ k ih =>
+      intro i acc hk h64 hagree
+      have hi : i < 64 := by omega
+      have hsub : 64 - i = (64 - (i + 1)) + 1 := by omega
+      rw [hsub, intCandidatesWordGo.eq_2, intCandidatesWordGo.eq_2]
+      have hbit : ((w1 &&& u64bit i) != 0) = ((w2 &&& u64bit i) != 0) := by
+        cases h1 : ((w1 &&& u64bit i) != 0) with
+        | true =>
+            have ht1 := (uint64_and_u64bit_ne_zero_iff w1 hi).mp h1
+            rw [hagree i (Nat.le_refl i) hi] at ht1
+            exact ((uint64_and_u64bit_ne_zero_iff w2 hi).mpr ht1).symm
+        | false =>
+            cases h2 : ((w2 &&& u64bit i) != 0) with
+            | false => rfl
+            | true =>
+                have ht2 := (uint64_and_u64bit_ne_zero_iff w2 hi).mp h2
+                rw [← hagree i (Nat.le_refl i) hi] at ht2
+                have h1t := (uint64_and_u64bit_ne_zero_iff w1 hi).mpr ht2
+                rw [h1t] at h1; cases h1
+      rw [hbit]
+      split
+      · exact ih (i + 1) _ (by omega) (by omega) (fun j hj1 hj2 => hagree j (by omega) hj2)
+      · exact ih (i + 1) _ (by omega) (by omega) (fun j hj1 hj2 => hagree j (by omega) hj2)
+
+private theorem intCandidatesWordGo_eq_fast_aux (base : Int) :
+    ∀ (m : Nat) (w : UInt64) (i : Nat) (acc : List Int),
+      w.toNat = m → i ≤ 64 →
+      (∀ j, j < i → w.toNat.testBit j = false) →
+      intCandidatesWordGo base w (64 - i) i acc = intCandidatesWordFast base w acc := by
+  intro m
+  induction m using Nat.strongRecOn with
+  | _ m ih =>
+      intro w i acc hm hi hzero
+      by_cases hw : w = 0
+      · subst hw
+        rw [intCandidatesWordFast, dif_pos (by rfl), intCandidatesWordGo_zero]
+      · have hne : (w == 0) = false := beq_false_of_ne hw
+        obtain ⟨hlb64, hlbBit, hlbMin⟩ := lowestBit_spec (w := w) hw
+        have hilb : i ≤ lowestBit w := by
+          apply Classical.byContradiction
+          intro hlt
+          have := hzero (lowestBit w) (by omega)
+          rw [this] at hlbBit; cases hlbBit
+        rw [intCandidatesWordGo_skip base w (lowestBit w - i) i (lowestBit w) acc rfl hilb (by omega)
+          (fun j _ hj2 => by
+            cases hb : w.toNat.testBit j with
+            | false => rfl
+            | true => have := hlbMin j (by omega) hb; omega)]
+        have hsub : 64 - lowestBit w = (64 - (lowestBit w + 1)) + 1 := by omega
+        rw [hsub, intCandidatesWordGo.eq_2]
+        have hbit : ((w &&& u64bit (lowestBit w)) != 0) = true :=
+          (uint64_and_u64bit_ne_zero_iff w hlb64).mpr hlbBit
+        rw [if_pos hbit]
+        rw [intCandidatesWordGo_congr base w (w &&& (w - 1)) (64 - (lowestBit w + 1))
+          (lowestBit w + 1) _ rfl (by omega) (fun j hj1 hj2 => by
+            rw [lowestBit_clear_testBit hw hj2, if_neg (by omega)])]
+        rw [ih (w &&& (w - 1)).toNat (by rw [← hm]; exact lowestBit_clear_lt hw)
+          (w &&& (w - 1)) (lowestBit w + 1) _ rfl (by omega) (fun j hj => by
+            rw [lowestBit_clear_testBit hw (by omega), if_pos (by omega)])]
+        conv => rhs; rw [intCandidatesWordFast, dif_neg (by simp [hne])]
+
+theorem intCandidatesWordGo_eq_fast (base : Int) (w : UInt64) (acc : List Int) :
+    intCandidatesWordGo base w 64 0 acc = intCandidatesWordFast base w acc :=
+  intCandidatesWordGo_eq_fast_aux base w.toNat w 0 acc rfl (by omega) (fun _ hj => by omega)
+
+/-- Fast bit-set candidate scan: direct indexed array loop, skips zero words,
+    and walks set bits via `lowestBit` + `w &&& (w - 1)`. -/
+def intCandidatesBitsetFastGo (base : Int) (words : Array UInt64) (wi : Nat)
+    (acc : List Int) : List Int :=
+  if h : wi < words.size then
+    let w := words[wi]
+    let acc' := if w == 0 then acc
+      else intCandidatesWordFast (base + ((wi * 64 : Nat) : Int)) w acc
+    intCandidatesBitsetFastGo base words (wi + 1) acc'
+  else acc
+termination_by words.size - wi
+
+def intCandidatesBitsetFast (lo : Int) (words : Array UInt64) : List Int :=
+  (intCandidatesBitsetFastGo lo words 0 []).reverse
+
+private theorem intCandidatesBitsetGo_eq_fastGo (base : Int) (words : Array UInt64) :
+    ∀ k wi acc, words.size - wi = k →
+      intCandidatesBitsetGo base words k wi acc =
+        intCandidatesBitsetFastGo base words wi acc := by
+  intro k
+  induction k with
+  | zero =>
+      intro wi acc hk
+      rw [intCandidatesBitsetGo.eq_1, intCandidatesBitsetFastGo, dite_eq_right (by omega)]
+  | succ k ih =>
+      intro wi acc hk
+      have hwi : wi < words.size := by omega
+      rw [intCandidatesBitsetGo.eq_2, intCandidatesBitsetFastGo, dite_eq_left hwi]
+      simp only [Array.getElem?_eq_getElem hwi]
+      rw [intCandidatesWordGo_eq_fast]
+      by_cases hw : words[wi] = 0
+      · have hwb : (words[wi] == 0) = true := by simp [hw]
+        have hz : intCandidatesWordFast (base + ((wi * 64 : Nat) : Int)) words[wi] acc = acc := by
+          rw [hw, intCandidatesWordFast, dif_pos (by rfl)]
+        simp only [hwb, ↓reduceIte, hz]
+        exact ih (wi + 1) acc (by omega)
+      · have hwb : (words[wi] == 0) = false := beq_false_of_ne hw
+        simp only [hwb, Bool.false_eq_true, ↓reduceIte]
+        exact ih (wi + 1) _ (by omega)
+
+@[csimp] theorem intCandidatesBitset_eq_fast :
+    @intCandidatesBitset = @intCandidatesBitsetFast := by
+  funext lo words
+  unfold intCandidatesBitset intCandidatesBitsetFast
+  rw [intCandidatesBitsetGo_eq_fastGo lo words words.size 0 [] (by omega)]
+
 /-- Integer members of the hull of `d`, capped at 4097 values.  Bit-set
 domains walk their set bits directly; the other representations keep the
 hull scan. -/
@@ -89,6 +330,305 @@ def intCandidates (d : DomC) : List Int :=
           if hi - lo + 1 > 4097 then []
           else intCandidatesAux d lo (List.range (hi - lo + 1).toNat)
       | _, _ => []
+
+/-! ### Zero-list direct candidate scans (`S13`)
+
+`domCandidatesAny` and `domCandidatesFilterMap` walk `.bitset` set bits and
+`.bounds` intervals directly without materializing an intermediate `List Int`
+from `intCandidates`.  Marked `@[specialize]` so call sites compile to tight,
+closure-free loops with zero `lean_apply_1` overhead. -/
+
+@[specialize] def domWordAny (f : Int → Bool) (base : Int) (w : UInt64) : Bool :=
+  if h : w == 0 then false
+  else
+    let b := lowestBit w
+    if f (base + (b : Int)) then true
+    else domWordAny f base (w &&& (w - 1))
+termination_by w.toNat
+decreasing_by
+  exact lowestBit_clear_lt (by intro heq; simp [heq] at h)
+
+private theorem domWordAny_eq (f : Int → Bool) (base : Int) :
+    ∀ (m : Nat) (w : UInt64) (acc : List Int), w.toNat = m →
+      (intCandidatesWordFast base w acc).any f = (domWordAny f base w || acc.any f) := by
+  intro m
+  induction m using Nat.strongRecOn with
+  | _ m ih =>
+      intro w acc hm
+      rw [intCandidatesWordFast.eq_1, domWordAny.eq_1]
+      by_cases hw : (w == 0) = true
+      · simp [hw]
+      · simp only [hw, Bool.false_eq_true, ↓reduceDIte]
+        have hne : w ≠ 0 := fun h => hw (by simp [h])
+        have hlt : (w &&& (w - 1)).toNat < m := by rw [← hm]; exact lowestBit_clear_lt hne
+        rw [ih _ hlt (w &&& (w - 1)) _ rfl]
+        simp only [List.any_cons]
+        cases f (base + (lowestBit w : Int)) <;> cases domWordAny f base (w &&& (w - 1)) <;>
+          cases acc.any f <;> rfl
+
+@[specialize] def domBitsetAny (f : Int → Bool) (base : Int) (words : Array UInt64)
+    (wi : Nat) : Bool :=
+  if h : wi < words.size then
+    let w := words[wi]
+    if w != 0 && domWordAny f (base + ((wi * 64 : Nat) : Int)) w then true
+    else domBitsetAny f base words (wi + 1)
+  else false
+termination_by words.size - wi
+
+private theorem domBitsetAny_eq (f : Int → Bool) (base : Int) (words : Array UInt64) :
+    ∀ (k wi : Nat) (acc : List Int), words.size - wi = k →
+      (intCandidatesBitsetFastGo base words wi acc).any f =
+        (domBitsetAny f base words wi || acc.any f) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | _ k ih =>
+      intro wi acc hk
+      rw [intCandidatesBitsetFastGo.eq_1, domBitsetAny.eq_1]
+      by_cases hwi : wi < words.size
+      · simp only [hwi, ↓reduceDIte]
+        by_cases hw : words[wi] = 0
+        · have hwb : (words[wi] == 0) = true := by simp [hw]
+          have hne : (words[wi] != 0) = false := by simp [hw]
+          simp only [hwb, hne, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+          exact ih (words.size - (wi + 1)) (by omega) (wi + 1) acc rfl
+        · have hwb : (words[wi] == 0) = false := beq_false_of_ne hw
+          have hne : (words[wi] != 0) = true := by simp [bne, hwb]
+          simp only [hwb, hne, Bool.true_and, Bool.false_eq_true, ↓reduceIte]
+          rw [ih (words.size - (wi + 1)) (by omega) (wi + 1) _ rfl]
+          rw [domWordAny_eq f (base + ((wi * 64 : Nat) : Int)) _ words[wi] acc rfl]
+          cases domWordAny f (base + ((wi * 64 : Nat) : Int)) words[wi] <;>
+            cases domBitsetAny f base words (wi + 1) <;> cases acc.any f <;> rfl
+      · simp [hwi]
+
+@[specialize] def domBoundsAny (f : Int → Bool) (lo : Int) (n i : Nat) : Bool :=
+  if _h : i < n then
+    if f (lo + (i : Int)) then true
+    else domBoundsAny f lo n (i + 1)
+  else false
+termination_by n - i
+
+private theorem domBoundsAny_eq (f : Int → Bool) (lo hi : Int) (n : Nat)
+    (hn : (n : Int) ≤ hi - lo + 1) :
+    ∀ (k i : Nat), n - i = k →
+      (intCandidatesAux (.bounds lo hi) lo (List.range' i (n - i))).any f =
+        domBoundsAny f lo n i := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | _ k ih =>
+      intro i hk
+      rw [domBoundsAny.eq_1]
+      by_cases hi' : i < n
+      · simp only [hi', ↓reduceDIte]
+        have hsub : n - i = (n - (i + 1)) + 1 := by omega
+        rw [hsub, List.range'_succ, intCandidatesAux]
+        have hmem : (DomC.bounds lo hi).mem (.int (lo + (i : Int))) = true := by
+          simp only [DomC.mem, Bool.and_eq_true, decide_eq_true_eq]; omega
+        simp only [hmem, ↓reduceIte, List.any_cons]
+        rw [ih (n - (i + 1)) (by omega) (i + 1) rfl]
+        cases f (lo + (i : Int)) <;> rfl
+      · simp only [hi', ↓reduceDIte]
+        have hz : n - i = 0 := by omega
+        rw [hz, List.range'_zero, intCandidatesAux, List.any_nil]
+
+/-- Zero-list `(intCandidates d).any f` with precomputed bounds `(a, b)`. -/
+@[specialize] def domCandidatesAnyWith (d : DomC) (a b : Int) (f : Int → Bool) : Bool :=
+  if b - a + 1 > 4097 then false
+  else
+    match d with
+    | .bitset lo words => domBitsetAny f lo words 0
+    | .bounds lo hi =>
+        if hi < lo then false else domBoundsAny f lo (hi - lo + 1).toNat 0
+    | _ => (intCandidatesAux d a (List.range (b - a + 1).toNat)).any f
+
+theorem domCandidatesAnyWith_eq {d : DomC} {a b : Int}
+    (hlo : d.lo? = some a) (hhi : d.hi? = some b) (f : Int → Bool) :
+    domCandidatesAnyWith d a b f = (intCandidates d).any f := by
+  unfold domCandidatesAnyWith intCandidates
+  cases d with
+  | bitset lo words =>
+      simp only [hlo, hhi]
+      by_cases hcap : b - a + 1 > 4097
+      · simp [hcap]
+      · simp only [hcap, ↓reduceIte]
+        rw [intCandidatesBitset_eq_fast]
+        unfold intCandidatesBitsetFast
+        rw [List.any_reverse, domBitsetAny_eq f lo words words.size 0 [] (by omega)]
+        simp
+  | bounds lo hi =>
+      simp only [hlo, hhi]
+      by_cases hcap : b - a + 1 > 4097
+      · simp [hcap]
+      · simp only [hcap, ↓reduceIte]
+        by_cases hlt : hi < lo
+        · simp [DomC.lo?, hlt] at hlo
+        · simp [DomC.lo?, DomC.hi?, hlt] at hlo hhi
+          subst hlo; subst hhi
+          simp only [hlt, ↓reduceIte]
+          have hr : List.range (hi - lo + 1).toNat = List.range' 0 ((hi - lo + 1).toNat - 0) := by
+            rw [Nat.sub_zero, List.range_eq_range']
+          rw [hr]
+          exact (domBoundsAny_eq f lo hi (hi - lo + 1).toNat (by omega) (hi - lo + 1).toNat 0 rfl).symm
+  | bool bits =>
+      simp only [hlo, hhi]
+      by_cases hcap : b - a + 1 > 4097 <;> simp [hcap]
+  | boundsHoles lo hi holes =>
+      simp only [hlo, hhi]
+      by_cases hcap : b - a + 1 > 4097 <;> simp [hcap]
+  | sparse values =>
+      simp only [hlo, hhi]
+      by_cases hcap : b - a + 1 > 4097 <;> simp [hcap]
+
+@[specialize] def domWordFilterMap {α : Type} (f : Int → Option α)
+    (base : Int) (w : UInt64) (acc : List α) : List α :=
+  if h : w == 0 then acc
+  else
+    let b := lowestBit w
+    let acc' := match f (base + (b : Int)) with
+      | some x => x :: acc
+      | none => acc
+    domWordFilterMap f base (w &&& (w - 1)) acc'
+termination_by w.toNat
+decreasing_by
+  exact lowestBit_clear_lt (by intro heq; simp [heq] at h)
+
+private theorem domWordFilterMap_eq {α : Type} (f : Int → Option α) (base : Int) :
+    ∀ (m : Nat) (w : UInt64) (xs : List Int), w.toNat = m →
+      domWordFilterMap f base w (xs.filterMap f) =
+        (intCandidatesWordFast base w xs).filterMap f := by
+  intro m
+  induction m using Nat.strongRecOn with
+  | _ m ih =>
+      intro w xs hm
+      rw [domWordFilterMap.eq_1, intCandidatesWordFast.eq_1]
+      by_cases hw : (w == 0) = true
+      · simp [hw]
+      · simp only [hw, Bool.false_eq_true, ↓reduceDIte]
+        have hne : w ≠ 0 := fun h => hw (by simp [h])
+        have hlt : (w &&& (w - 1)).toNat < m := by rw [← hm]; exact lowestBit_clear_lt hne
+        have hstep : (match f (base + (lowestBit w : Int)) with
+            | some x => x :: xs.filterMap f
+            | none => xs.filterMap f) =
+            ((base + (lowestBit w : Int)) :: xs).filterMap f := by
+          rw [List.filterMap_cons]
+          cases f (base + (lowestBit w : Int)) <;> rfl
+        rw [hstep]
+        exact ih _ hlt (w &&& (w - 1)) _ rfl
+
+@[specialize] def domBitsetFilterMap {α : Type} (f : Int → Option α)
+    (base : Int) (words : Array UInt64) (wi : Nat) (acc : List α) : List α :=
+  if h : wi < words.size then
+    let w := words[wi]
+    let acc' := if w == 0 then acc
+      else domWordFilterMap f (base + ((wi * 64 : Nat) : Int)) w acc
+    domBitsetFilterMap f base words (wi + 1) acc'
+  else acc
+termination_by words.size - wi
+
+private theorem domBitsetFilterMap_eq {α : Type} (f : Int → Option α)
+    (base : Int) (words : Array UInt64) :
+    ∀ (k wi : Nat) (xs : List Int), words.size - wi = k →
+      domBitsetFilterMap f base words wi (xs.filterMap f) =
+        (intCandidatesBitsetFastGo base words wi xs).filterMap f := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | _ k ih =>
+      intro wi xs hk
+      rw [domBitsetFilterMap.eq_1, intCandidatesBitsetFastGo.eq_1]
+      by_cases hwi : wi < words.size
+      · simp only [hwi, ↓reduceDIte]
+        by_cases hw : (words[wi] == 0) = true
+        · simp only [hw, ↓reduceIte]
+          exact ih (words.size - (wi + 1)) (by omega) (wi + 1) xs rfl
+        · simp only [hw, Bool.false_eq_true, ↓reduceIte]
+          rw [domWordFilterMap_eq f (base + ((wi * 64 : Nat) : Int)) _ words[wi] xs rfl]
+          exact ih (words.size - (wi + 1)) (by omega) (wi + 1) _ rfl
+      · simp [hwi]
+
+@[specialize] def domBoundsFilterMap {α : Type} (f : Int → Option α)
+    (lo : Int) (n i : Nat) (acc : List α) : List α :=
+  if _h : i < n then
+    let acc' := match f (lo + (i : Int)) with
+      | some x => x :: acc
+      | none => acc
+    domBoundsFilterMap f lo n (i + 1) acc'
+  else acc.reverse
+termination_by n - i
+
+private theorem domBoundsFilterMap_eq {α : Type} (f : Int → Option α) (lo hi : Int) (n : Nat)
+    (hn : (n : Int) ≤ hi - lo + 1) :
+    ∀ (k i : Nat) (acc : List α), n - i = k →
+      domBoundsFilterMap f lo n i acc =
+        acc.reverse ++ (intCandidatesAux (.bounds lo hi) lo (List.range' i (n - i))).filterMap f := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | _ k ih =>
+      intro i acc hk
+      rw [domBoundsFilterMap.eq_1]
+      by_cases hi' : i < n
+      · simp only [hi', ↓reduceDIte]
+        have hsub : n - i = (n - (i + 1)) + 1 := by omega
+        rw [hsub, List.range'_succ, intCandidatesAux]
+        have hmem : (DomC.bounds lo hi).mem (.int (lo + (i : Int))) = true := by
+          simp only [DomC.mem, Bool.and_eq_true, decide_eq_true_eq]; omega
+        simp only [hmem, ↓reduceIte, List.filterMap_cons]
+        rw [ih (n - (i + 1)) (by omega) (i + 1) _ rfl]
+        cases f (lo + (i : Int)) with
+        | none => rfl
+        | some x => simp [List.reverse_cons, List.append_assoc]
+      · simp only [hi', ↓reduceDIte]
+        have hz : n - i = 0 := by omega
+        rw [hz, List.range'_zero, intCandidatesAux, List.filterMap_nil, List.append_nil]
+
+/-- Zero-list `(intCandidates d).filterMap f` with precomputed bounds `(a, b)`. -/
+@[specialize] def domCandidatesFilterMapWith {α : Type} (d : DomC) (a b : Int)
+    (f : Int → Option α) : List α :=
+  if b - a + 1 > 4097 then []
+  else
+    match d with
+    | .bitset lo words => (domBitsetFilterMap f lo words 0 []).reverse
+    | .bounds lo hi =>
+        if hi < lo then [] else domBoundsFilterMap f lo (hi - lo + 1).toNat 0 []
+    | _ => (intCandidatesAux d a (List.range (b - a + 1).toNat)).filterMap f
+
+theorem domCandidatesFilterMapWith_eq {α : Type} {d : DomC} {a b : Int}
+    (hlo : d.lo? = some a) (hhi : d.hi? = some b) (f : Int → Option α) :
+    domCandidatesFilterMapWith d a b f = (intCandidates d).filterMap f := by
+  unfold domCandidatesFilterMapWith intCandidates
+  cases d with
+  | bitset lo words =>
+      simp only [hlo, hhi]
+      by_cases hcap : b - a + 1 > 4097
+      · simp [hcap]
+      · simp only [hcap, ↓reduceIte]
+        rw [intCandidatesBitset_eq_fast]
+        unfold intCandidatesBitsetFast
+        have hgo := domBitsetFilterMap_eq f lo words words.size 0 [] (by omega)
+        simp only [List.filterMap_nil] at hgo
+        rw [hgo, List.filterMap_reverse]
+  | bounds lo hi =>
+      simp only [hlo, hhi]
+      by_cases hcap : b - a + 1 > 4097
+      · simp [hcap]
+      · simp only [hcap, ↓reduceIte]
+        by_cases hlt : hi < lo
+        · simp [DomC.lo?, hlt] at hlo
+        · simp [DomC.lo?, DomC.hi?, hlt] at hlo hhi
+          subst hlo; subst hhi
+          simp only [hlt, ↓reduceIte]
+          have hr : List.range (hi - lo + 1).toNat = List.range' 0 ((hi - lo + 1).toNat - 0) := by
+            rw [Nat.sub_zero, List.range_eq_range']
+          rw [hr]
+          have hgo := domBoundsFilterMap_eq f lo hi (hi - lo + 1).toNat (by omega) (hi - lo + 1).toNat 0 [] rfl
+          simpa using hgo
+  | bool bits =>
+      simp only [hlo, hhi]
+      by_cases hcap : b - a + 1 > 4097 <;> simp [hcap]
+  | boundsHoles lo hi holes =>
+      simp only [hlo, hhi]
+      by_cases hcap : b - a + 1 > 4097 <;> simp [hcap]
+  | sparse values =>
+      simp only [hlo, hhi]
+      by_cases hcap : b - a + 1 > 4097 <;> simp [hcap]
 
 theorem mem_intCandidatesAux {d : DomC} {lo : Int} {ns : List Nat} {v : Int}
     (h : v ∈ intCandidatesAux d lo ns) : d.mem (.int v) = true := by
@@ -206,16 +746,22 @@ theorem mem_intCandidates {d : DomC} {v : Int}
 domain being pruned. -/
 def safePrunes (d : DomC) (ps : List (Literal × Clause)) :
     List (Literal × Clause) :=
-  if ps.length < d.size then ps else []
+  match ps with
+  | [] => []
+  | _ => if ps.length < d.size then ps else []
 
 /-- Stripping the safety guard from a prune batch. -/
 theorem mem_safePrunes {d : DomC} {ps : List (Literal × Clause)}
     {l : Literal} {reason : Clause}
     (h : (l, reason) ∈ safePrunes d ps) : (l, reason) ∈ ps := by
   unfold safePrunes at h
-  split at h
-  · exact h
-  · simp at h
+  cases ps with
+  | nil => simp at h
+  | cons p ps' =>
+      dsimp only at h
+      split at h
+      · exact h
+      · simp at h
 
 /-- When an integer value is absent from `memIntView`, the literal
 `x ≠ v` evaluates to `false` on the compact domain. -/
@@ -448,6 +994,312 @@ def aieHullPrunes (di dk : DomC) (xs : List Int) (i k : Nat) :
           safePrunes dk
             (if xs.length ≤ 16 ∧ 0 < vps.length then vps else bps ++ vps)
 
+/-- Single-pass table-image summary `(cnt, minVal, maxVal)` over `xa[lo .. lo + n - 1]`,
+avoiding `List.range` and `aieEntriesA` list materialization. -/
+private def aieImageSummaryGo (xa : Array Value) (lo : Int) (n i cnt : Nat)
+    (m M : Int) : Nat × Int × Int :=
+  if _h : i < n then
+    match valuesGet1A xa (lo + Int.ofNat i) with
+    | some (.int v) =>
+        if cnt == 0 then
+          aieImageSummaryGo xa lo n (i + 1) 1 v v
+        else
+          aieImageSummaryGo xa lo n (i + 1) (cnt + 1) (if v < m then v else m) (if M < v then v else M)
+    | _ => aieImageSummaryGo xa lo n (i + 1) cnt m M
+  else (cnt, m, M)
+termination_by n - i
+
+private theorem aieImageSummaryGo_spec (xa : Array Value) (lo : Int) (n : Nat) :
+    ∀ (k i cnt : Nat) (m M : Int), n - i = k → (cnt > 0 → m ≤ M) →
+      let es := (List.range' i (n - i)).filterMap fun t =>
+        match valuesGet1A xa (lo + Int.ofNat t) with
+        | some (.int v) => some v
+        | _ => none
+      let r := aieImageSummaryGo xa lo n i cnt m M
+      r.1 = cnt + es.length ∧
+      (r.1 = 0 → cnt = 0 ∧ es = []) ∧
+      (r.1 > 0 →
+        (cnt = 0 → es.min? = some r.2.1 ∧ es.max? = some r.2.2) ∧
+        (cnt > 0 →
+          (match es.min? with | none => r.2.1 = m | some em => r.2.1 = min m em) ∧
+          (match es.max? with | none => r.2.2 = M | some eM => r.2.2 = max M eM))) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | _ k ih =>
+      intro i cnt m M hk hle
+      rw [aieImageSummaryGo.eq_1]
+      by_cases hi : i < n
+      · simp only [hi, ↓reduceDIte]
+        have hsub : n - i = (n - (i + 1)) + 1 := by omega
+        have hstep_none :
+            (match valuesGet1A xa (lo + Int.ofNat i) with
+             | some (.int v) => some v
+             | _ => none) = none →
+            ((List.range' i (n - i)).filterMap fun t =>
+              match valuesGet1A xa (lo + Int.ofNat t) with
+              | some (.int v) => some v
+              | _ => none) =
+            ((List.range' (i + 1) (n - (i + 1))).filterMap fun t =>
+              match valuesGet1A xa (lo + Int.ofNat t) with
+              | some (.int v) => some v
+              | _ => none) := by
+          intro hf
+          rw [hsub, List.range'_succ, List.filterMap_cons, hf]
+        cases hv : valuesGet1A xa (lo + Int.ofNat i) with
+        | none =>
+            have hf : (match valuesGet1A xa (lo + Int.ofNat i) with | some (.int v) => some v | _ => none) = none := by
+              rw [hv]
+            have hrec := ih (n - (i + 1)) (by omega) (i + 1) cnt m M rfl hle
+            dsimp only at hrec ⊢
+            change _ ∧ _ ∧ _
+            rw [hstep_none hf]
+            exact hrec
+        | some val =>
+            cases val with
+            | int v =>
+                have hes_eq : ((List.range' i (n - i)).filterMap fun t =>
+                    match valuesGet1A xa (lo + Int.ofNat t) with
+                    | some (.int v) => some v
+                    | _ => none) =
+                    v :: ((List.range' (i + 1) (n - (i + 1))).filterMap fun t =>
+                      match valuesGet1A xa (lo + Int.ofNat t) with
+                      | some (.int v) => some v
+                      | _ => none) := by
+                  rw [hsub, List.range'_succ, List.filterMap_cons, hv]
+                by_cases hc0 : cnt = 0
+                · subst hc0
+                  simp only [beq_self_eq_true, ↓reduceIte]
+                  have hrec := ih (n - (i + 1)) (by omega) (i + 1) 1 v v rfl (fun _ => Int.le_refl v)
+                  dsimp only at hrec ⊢
+                  change _ ∧ _ ∧ _
+                  rw [hes_eq]
+                  have hrec1 := hrec.1
+                  have hgt : (aieImageSummaryGo xa lo n (i + 1) 1 v v).1 > 0 := by omega
+                  refine ⟨by rw [List.length_cons]; omega, by intro h0; omega, ?_⟩
+                  intro _
+                  refine ⟨fun _ => ?_, fun h => by omega⟩
+                  obtain ⟨hmin, hmax⟩ := (hrec.2.2 hgt).2 (by omega)
+                  cases htl : ((List.range' (i + 1) (n - (i + 1))).filterMap fun t =>
+                      match valuesGet1A xa (lo + Int.ofNat t) with
+                      | some (.int v) => some v
+                      | _ => none) with
+                  | nil =>
+                      simp only [htl, List.min?_nil, List.max?_nil] at hmin hmax
+                      simp [hmin, hmax]
+                  | cons u us =>
+                      rw [htl] at hmin hmax
+                      cases hm' : (u :: us).min? with
+                      | none => simp at hm'
+                      | some em =>
+                          cases hM' : (u :: us).max? with
+                          | none => simp at hM'
+                          | some eM =>
+                              rw [hm'] at hmin; rw [hM'] at hmax
+                              simp only [List.min?_cons, List.max?_cons, hm', hM', Option.elim]
+                              exact ⟨congrArg some hmin.symm, congrArg some hmax.symm⟩
+                · have hcb : (cnt == 0) = false := beq_false_of_ne hc0
+                  simp only [hcb, Bool.false_eq_true, ↓reduceIte]
+                  have hle' : (if v < m then v else m) ≤ (if M < v then v else M) := by
+                    have := hle (by omega); split <;> split <;> omega
+                  have hrec := ih (n - (i + 1)) (by omega) (i + 1) (cnt + 1)
+                    (if v < m then v else m) (if M < v then v else M) rfl (fun _ => hle')
+                  dsimp only at hrec ⊢
+                  change _ ∧ _ ∧ _
+                  rw [hes_eq]
+                  have hrec1 := hrec.1
+                  have hgt : (aieImageSummaryGo xa lo n (i + 1) (cnt + 1) (if v < m then v else m) (if M < v then v else M)).1 > 0 := by omega
+                  refine ⟨by rw [List.length_cons]; omega, by intro h0; omega, ?_⟩
+                  intro _
+                  refine ⟨fun h => absurd h hc0, fun _ => ?_⟩
+                  obtain ⟨hmin, hmax⟩ := (hrec.2.2 hgt).2 (by omega)
+                  cases htl : ((List.range' (i + 1) (n - (i + 1))).filterMap fun t =>
+                      match valuesGet1A xa (lo + Int.ofNat t) with
+                      | some (.int v) => some v
+                      | _ => none) with
+                  | nil =>
+                      simp only [htl, List.min?_nil, List.max?_nil] at hmin hmax
+                      simp only [List.min?_cons, List.max?_cons, List.min?_nil, List.max?_nil, Option.elim]
+                      exact ⟨by rw [hmin]; split <;> omega,
+                             by rw [hmax]; split <;> omega⟩
+                  | cons u us =>
+                      rw [htl] at hmin hmax
+                      cases hm' : (u :: us).min? with
+                      | none => simp at hm'
+                      | some em =>
+                          cases hM' : (u :: us).max? with
+                          | none => simp at hM'
+                          | some eM =>
+                              rw [hm'] at hmin; rw [hM'] at hmax
+                              simp only [List.min?_cons, List.max?_cons, hm', hM', Option.elim]
+                              exact ⟨by rw [hmin]; split <;> omega,
+                                     by rw [hmax]; split <;> omega⟩
+            | bool _ =>
+                have hf : (match valuesGet1A xa (lo + Int.ofNat i) with | some (.int v) => some v | _ => none) = none := by
+                  rw [hv]
+                have hrec := ih (n - (i + 1)) (by omega) (i + 1) cnt m M rfl hle
+                dsimp only at hrec ⊢
+                change _ ∧ _ ∧ _
+                rw [hstep_none hf]
+                exact hrec
+            | setOfInt _ =>
+                have hf : (match valuesGet1A xa (lo + Int.ofNat i) with | some (.int v) => some v | _ => none) = none := by
+                  rw [hv]
+                have hrec := ih (n - (i + 1)) (by omega) (i + 1) cnt m M rfl hle
+                dsimp only at hrec ⊢
+                change _ ∧ _ ∧ _
+                rw [hstep_none hf]
+                exact hrec
+            | array _ =>
+                have hf : (match valuesGet1A xa (lo + Int.ofNat i) with | some (.int v) => some v | _ => none) = none := by
+                  rw [hv]
+                have hrec := ih (n - (i + 1)) (by omega) (i + 1) cnt m M rfl hle
+                dsimp only at hrec ⊢
+                change _ ∧ _ ∧ _
+                rw [hstep_none hf]
+                exact hrec
+      · simp only [hi, ↓reduceDIte]
+        have hz : n - i = 0 := by omega
+        rw [hz, List.range'_zero, List.filterMap_nil, List.length_nil, Nat.add_zero,
+          List.min?_nil, List.max?_nil]
+        dsimp only
+        exact ⟨rfl, fun h0 => ⟨h0, rfl⟩, fun hgt => ⟨fun h0 => by omega, fun _ => by simp⟩⟩
+
+/-- Build a 192-bit (3-word) presence mask of `aieEntriesA xa lo hi` shifted by `m`. -/
+private def aieImageMaskGo (xa : Array Value) (lo : Int) (n i : Nat) (m : Int)
+    (w0 w1 w2 : UInt64) : UInt64 × UInt64 × UInt64 :=
+  if _h : i < n then
+    match valuesGet1A xa (lo + Int.ofNat i) with
+    | some (.int v) =>
+        let off := (v - m).toNat
+        if off < 64 then
+          aieImageMaskGo xa lo n (i + 1) m (w0 ||| u64bit off) w1 w2
+        else if off < 128 then
+          aieImageMaskGo xa lo n (i + 1) m w0 (w1 ||| u64bit (off - 64)) w2
+        else if off < 192 then
+          aieImageMaskGo xa lo n (i + 1) m w0 w1 (w2 ||| u64bit (off - 128))
+        else
+          aieImageMaskGo xa lo n (i + 1) m w0 w1 w2
+    | _ => aieImageMaskGo xa lo n (i + 1) m w0 w1 w2
+  else (w0, w1, w2)
+termination_by n - i
+
+@[inline] private def aieMaskTest (w0 w1 w2 : UInt64) (off : Nat) : Bool :=
+  if off < 64 then (w0 &&& u64bit off) != 0
+  else if off < 128 then (w1 &&& u64bit (off - 64)) != 0
+  else if off < 192 then (w2 &&& u64bit (off - 128)) != 0
+  else false
+
+private theorem aieMaskTest_or_u64bit (w : UInt64) {a b : Nat} (ha : a < 64) (hb : b < 64) :
+    (((w ||| u64bit a) &&& u64bit b) != 0) =
+      (((w &&& u64bit b) != 0) || decide (a = b)) := by
+  have hiff := uint64_or_u64bit_and_u64bit_ne_zero_iff w ha hb
+  cases hl : (((w ||| u64bit a) &&& u64bit b) != 0) <;>
+    cases hr : ((w &&& u64bit b) != 0) <;>
+    by_cases hab : a = b <;> simp_all
+
+private theorem aieImageMaskGo_test (xa : Array Value) (lo : Int) (n : Nat) (m : Int) :
+    ∀ (k i : Nat) (w0 w1 w2 : UInt64) (val : Int), n - i = k →
+      m ≤ val → val - m < 192 →
+      (∀ t, i ≤ t → t < n → ∀ v, valuesGet1A xa (lo + Int.ofNat t) = some (.int v) → m ≤ v ∧ v - m < 192) →
+      let r := aieImageMaskGo xa lo n i m w0 w1 w2
+      aieMaskTest r.1 r.2.1 r.2.2 (val - m).toNat =
+        (aieMaskTest w0 w1 w2 (val - m).toNat ||
+          ((List.range' i (n - i)).filterMap fun t =>
+            match valuesGet1A xa (lo + Int.ofNat t) with
+            | some (.int v) => some v
+            | _ => none).contains val) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | _ k ih =>
+      intro i w0 w1 w2 val hk hm hlt hbound
+      rw [aieImageMaskGo.eq_1]
+      by_cases hi : i < n
+      · simp only [hi, ↓reduceDIte]
+        have hsub : n - i = (n - (i + 1)) + 1 := by omega
+        have hbound' : ∀ t, i + 1 ≤ t → t < n → ∀ v,
+            valuesGet1A xa (lo + Int.ofNat t) = some (.int v) → m ≤ v ∧ v - m < 192 :=
+          fun t ht1 ht2 v hv => hbound t (by omega) ht2 v hv
+        rw [hsub, List.range'_succ, List.filterMap_cons]
+        cases hv : valuesGet1A xa (lo + Int.ofNat i) with
+        | none =>
+            exact ih (n - (i + 1)) (by omega) (i + 1) w0 w1 w2 val rfl hm hlt hbound'
+        | some v' =>
+            cases v' with
+            | int v =>
+                obtain ⟨hvm, hvlt⟩ := hbound i (Nat.le_refl i) hi v hv
+                have hoff_lt : (v - m).toNat < 192 := by omega
+                have hval_lt : (val - m).toNat < 192 := by omega
+                have htail : (v :: (List.range' (i + 1) (n - (i + 1))).filterMap fun t =>
+                    match valuesGet1A xa (lo + Int.ofNat t) with
+                    | some (.int v) => some v
+                    | _ => none).contains val =
+                    ((val == v) || ((List.range' (i + 1) (n - (i + 1))).filterMap fun t =>
+                      match valuesGet1A xa (lo + Int.ofNat t) with
+                      | some (.int v) => some v
+                      | _ => none).contains val) := by
+                  simp only [List.contains_cons]
+                have hcomm : (val == v) = (v == val) := by
+                  by_cases he : v = val
+                  · subst he; simp
+                  · simp [beq_false_of_ne he, beq_false_of_ne (Ne.symm he)]
+                by_cases h1 : (v - m).toNat < 64
+                · simp only [h1, ↓reduceIte]
+                  rw [ih (n - (i + 1)) (by omega) (i + 1) (w0 ||| u64bit (v - m).toNat) w1 w2 val rfl hm hlt hbound']
+                  rw [htail, hcomm, ← Bool.or_assoc]
+                  congr 1
+                  unfold aieMaskTest
+                  by_cases hb1 : (val - m).toNat < 64
+                  · simp only [hb1, ↓reduceIte, aieMaskTest_or_u64bit w0 h1 hb1]
+                    by_cases he : v = val
+                    · subst he; simp
+                    · have hne : (v - m).toNat ≠ (val - m).toNat := by omega
+                      simp [hne, beq_false_of_ne he]
+                  · have hne : v ≠ val := by omega
+                    simp [hb1, beq_false_of_ne hne]
+                · by_cases h2 : (v - m).toNat < 128
+                  · simp only [h1, h2, ↓reduceIte]
+                    rw [ih (n - (i + 1)) (by omega) (i + 1) w0 (w1 ||| u64bit ((v - m).toNat - 64)) w2 val rfl hm hlt hbound']
+                    rw [htail, hcomm, ← Bool.or_assoc]
+                    congr 1
+                    unfold aieMaskTest
+                    by_cases hb1 : (val - m).toNat < 64
+                    · have hne : v ≠ val := by omega
+                      simp [hb1, beq_false_of_ne hne]
+                    · by_cases hb2 : (val - m).toNat < 128
+                      · simp only [hb1, hb2, ↓reduceIte,
+                          aieMaskTest_or_u64bit w1 (show (v - m).toNat - 64 < 64 by omega)
+                            (show (val - m).toNat - 64 < 64 by omega)]
+                        by_cases he : v = val
+                        · subst he; simp
+                        · have hne : (v - m).toNat - 64 ≠ (val - m).toNat - 64 := by omega
+                          simp [hne, beq_false_of_ne he]
+                      · have hne : v ≠ val := by omega
+                        simp [hb1, hb2, beq_false_of_ne hne]
+                  · simp only [h1, h2, hoff_lt, ↓reduceIte]
+                    rw [ih (n - (i + 1)) (by omega) (i + 1) w0 w1 (w2 ||| u64bit ((v - m).toNat - 128)) val rfl hm hlt hbound']
+                    rw [htail, hcomm, ← Bool.or_assoc]
+                    congr 1
+                    unfold aieMaskTest
+                    by_cases hb1 : (val - m).toNat < 64
+                    · have hne : v ≠ val := by omega
+                      simp [hb1, beq_false_of_ne hne]
+                    · by_cases hb2 : (val - m).toNat < 128
+                      · have hne : v ≠ val := by omega
+                        simp [hb1, hb2, beq_false_of_ne hne]
+                      · simp only [hb1, hb2, hval_lt, ↓reduceIte,
+                          aieMaskTest_or_u64bit w2 (show (v - m).toNat - 128 < 64 by omega)
+                            (show (val - m).toNat - 128 < 64 by omega)]
+                        by_cases he : v = val
+                        · subst he; simp
+                        · have hne : (v - m).toNat - 128 ≠ (val - m).toNat - 128 := by omega
+                          simp [hne, beq_false_of_ne he]
+            | bool _ => exact ih (n - (i + 1)) (by omega) (i + 1) w0 w1 w2 val rfl hm hlt hbound'
+            | setOfInt _ => exact ih (n - (i + 1)) (by omega) (i + 1) w0 w1 w2 val rfl hm hlt hbound'
+            | array _ => exact ih (n - (i + 1)) (by omega) (i + 1) w0 w1 w2 val rfl hm hlt hbound'
+      · simp only [hi, ↓reduceDIte]
+        have hz : n - i = 0 := by omega
+        simp [hz]
+
 /-- `aieHullBase` with the table array hoisted. -/
 def aieHullBaseA (xa : Array Value) (di : DomC) :
     Option (Int × Int × Int × Int × List Int) :=
@@ -484,6 +1336,143 @@ theorem aieHullPrunesA_eq (xs : List Int) (di dk : DomC) (i k : Nat) :
       aieHullPrunes di dk xs i k := by
   unfold aieHullPrunesA aieHullPrunes
   simp only [aieHullBaseA_eq, aieHullBoundsPrunesA_eq]
+
+/-- Zero-list `aieHullPrunes` with hoisted `(xa, len, span)` and precomputed
+index/result bounds `(dilo, dihi)` / `(dklo, dkhi)`. -/
+def aieHullPrunesDirect (xa : Array Value) (len : Nat) (span : Int)
+    (di dk : DomC) (dilo dihi dklo dkhi : Int) (i k : Nat) :
+    List (Literal × Clause) :=
+  match dk.fixedValue with
+  | some _ => []
+  | none =>
+      if dihi - dilo + 1 ≤ 0 || 256 < dihi - dilo + 1 then []
+      else
+        let n := (dihi - dilo + 1).toNat
+        let sum := aieImageSummaryGo xa dilo n 0 0 0 0
+        let cnt := sum.1
+        if cnt == 0 then []
+        else
+          let m := sum.2.1
+          let M := sum.2.2
+          let vps :=
+            if 64 < cnt || 192 < dk.size || 192 < M - m + 1 then []
+            else
+              let mask := aieImageMaskGo xa dilo n 0 m 0 0 0
+              let w0 := mask.1; let w1 := mask.2.1; let w2 := mask.2.2
+              safePrunes dk (domCandidatesFilterMapWith dk dklo dkhi fun w =>
+                if w < m || M < w then none
+                else if aieMaskTest w0 w1 w2 (w - m).toNat then none
+                else if dk.evalLit (posNe k w) = none then
+                  some (posNe k w, [posNe k w, posLe i (dilo - 1), negLe i dihi])
+                else none)
+          let bps := aieHullBoundsPrunesA len span di dilo dihi m M dk i k
+          safePrunes dk
+            (if len ≤ 16 ∧ 0 < vps.length then vps else bps ++ vps)
+
+theorem aieHullPrunesDirect_eq (xs : List Int) (di dk : DomC) (dilo dihi dklo dkhi : Int)
+    (hdilo : di.lo? = some dilo) (hdihi : di.hi? = some dihi)
+    (hdklo : dk.lo? = some dklo) (hdkhi : dk.hi? = some dkhi)
+    (i k : Nat) :
+    aieHullPrunesDirect (xs.map Value.int).toArray xs.length (aieTableSpan xs)
+        di dk dilo dihi dklo dkhi i k =
+      aieHullPrunesA (xs.map Value.int).toArray xs.length (aieTableSpan xs) di dk i k := by
+  unfold aieHullPrunesDirect aieHullPrunesA aieHullBaseA
+  cases hfk : dk.fixedValue with
+  | some _ => rfl
+  | none =>
+      simp only [hdilo, hdihi, Option.bind_some]
+      by_cases hwid : (decide (dihi - dilo + 1 ≤ 0) || decide (256 < dihi - dilo + 1)) = true
+      · simp [hwid]
+      · simp only [hwid, Bool.false_eq_true, ↓reduceIte]
+        have hr : List.range (dihi - dilo + 1).toNat =
+            List.range' 0 ((dihi - dilo + 1).toNat - 0) := by
+          rw [Nat.sub_zero, List.range_eq_range']
+        have hspec := aieImageSummaryGo_spec (xs.map Value.int).toArray dilo
+          (dihi - dilo + 1).toNat (dihi - dilo + 1).toNat 0 0 0 0 (by omega) (fun h => by omega)
+        dsimp only at hspec
+        have hes_eq : ((List.range' 0 ((dihi - dilo + 1).toNat - 0)).filterMap fun t =>
+            match valuesGet1A (xs.map Value.int).toArray (dilo + Int.ofNat t) with
+            | some (.int v) => some v
+            | _ => none) = aieEntriesA (xs.map Value.int).toArray dilo dihi := by
+          unfold aieEntriesA; rw [← hr]
+        rw [hes_eq] at hspec
+        by_cases hc0 : ((aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).1 == 0) = true
+        · simp only [hc0, ↓reduceIte]
+          have hnil := (hspec.2.1 (beq_iff_eq.mp hc0)).2
+          simp [hnil]
+        · simp only [hc0, Bool.false_eq_true, ↓reduceIte]
+          have hgt : (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).1 > 0 := by
+            have hne := mt beq_iff_eq.mpr hc0; omega
+          obtain ⟨hmin, hmax⟩ := (hspec.2.2 hgt).1 rfl
+          have hlen : (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).1 =
+              (aieEntriesA (xs.map Value.int).toArray dilo dihi).length := by
+            have := hspec.1; omega
+          simp only [hmin, hmax, Option.bind_some, Option.map_some, hlen]
+          congr 1
+          have hvps :
+              (if 64 < (aieEntriesA (xs.map Value.int).toArray dilo dihi).length || 192 < dk.size ||
+                  192 < (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.2 -
+                    (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.1 + 1 then []
+                else
+                  let mask := aieImageMaskGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0
+                    (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.1 0 0 0
+                  safePrunes dk (domCandidatesFilterMapWith dk dklo dkhi fun w =>
+                    if w < (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.1 ||
+                        (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.2 < w then none
+                    else if aieMaskTest mask.1 mask.2.1 mask.2.2
+                        (w - (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.1).toNat then none
+                    else if dk.evalLit (posNe k w) = none then
+                      some (posNe k w, [posNe k w, posLe i (dilo - 1), negLe i dihi])
+                    else none)) =
+              aieHullValuePrunes dilo dihi
+                (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.1
+                (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.2
+                (aieEntriesA (xs.map Value.int).toArray dilo dihi) dk i k := by
+            unfold aieHullValuePrunes aieHullValueCandidates
+            by_cases hguard : (decide (64 < (aieEntriesA (xs.map Value.int).toArray dilo dihi).length) ||
+                decide (192 < dk.size) ||
+                decide (192 < (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.2 -
+                  (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.1 + 1)) = true
+            · simp [hguard]
+            · simp only [hguard, Bool.false_eq_true, ↓reduceIte]
+              have hspan192 : (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.2 -
+                  (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.1 + 1 ≤ 192 := by
+                simp only [Bool.or_eq_true, decide_eq_true_eq] at hguard; omega
+              rw [domCandidatesFilterMapWith_eq hdklo hdkhi]
+              congr 1; congr 1
+              funext w
+              by_cases hw : (decide (w < (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.1) ||
+                  decide ((aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.2 < w)) = true
+              · simp [hw]
+              · simp only [hw, Bool.false_eq_true, ↓reduceIte]
+                have hwm : (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.1 ≤ w ∧
+                    w ≤ (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.2 := by
+                  simp only [Bool.or_eq_true, decide_eq_true_eq] at hw; omega
+                have hmask := aieImageMaskGo_test (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat
+                  (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.1
+                  (dihi - dilo + 1).toNat 0 0 0 0 w (by omega) hwm.1 (by omega) (fun t _ ht v hv => by
+                    have hmem : v ∈ aieEntriesA (xs.map Value.int).toArray dilo dihi := by
+                      unfold aieEntriesA
+                      rw [List.mem_filterMap]
+                      exact ⟨t, List.mem_range.mpr ht, by
+                        change (match valuesGet1A (xs.map Value.int).toArray (dilo + Int.ofNat t) with
+                          | some (.int v) => some v | _ => none) = some v
+                        rw [hv]⟩
+                    have h1 := aieEntries_min_le hmin hmem
+                    have h2 := aieEntries_le_max hmax hmem
+                    omega)
+                dsimp only at hmask
+                rw [hes_eq] at hmask
+                have hz0 : aieMaskTest 0 0 0 (w - (aieImageSummaryGo (xs.map Value.int).toArray dilo (dihi - dilo + 1).toNat 0 0 0 0).2.1).toNat = false := by
+                  unfold aieMaskTest
+                  split
+                  · simp
+                  · split
+                    · simp
+                    · split <;> simp
+                rw [hz0, Bool.false_or] at hmask
+                rw [hmask]
+          rw [hvps]
 
 /-- The base computation exposes the hull endpoints, image bounds, and
 entry list it used. -/
@@ -880,39 +1869,138 @@ theorem aieWipeoutA_eq (xs : List Int) (di dk : DomC) (i k : Nat) :
   unfold aieWipeoutA aieWipeout
   simp only [aieWipeoutOKA_eq, aieWipeoutClauseA_eq]
 
-/-- `aieOut` with the hoisted table array. -/
+/-- `aieOut` with the hoisted table array and zero-list direct scans. -/
 def aieOutA (xa : Array Value) (len : Nat) (span : Int) (xs : List Int)
     (di dk : DomC) (i k : Nat) : AieOut :=
-  match intPairBounds di dk with
-  | none => .fix
-  | some _ =>
+  match di.boundsFast, dk.boundsFast with
+  | some (dilo, dihi), some (dklo, dkhi) =>
       match di.fixedValue with
       | some (.int idx) =>
           match valuesGet1A xa idx with
           | none => .conflict [posNe i idx]
           | some (.int v) =>
-              if dk.memIntView v then
+              if dk.memIntViewFast v then
                 let ps := aieFixedPrunes dk i k idx v
                 if ps.isEmpty then .fix else .prune ps
               else .conflict [posNe i idx, negNe k v]
           | some _ => .fix
       | some _ => .fix
       | none =>
-          if aieHasGoodA xa di dk then
-            let ps := aieBadIndexPrunesA xa di dk i k ++
-              aieHullPrunesA xa len span di dk i k
+          if domCandidatesAnyWith di dilo dihi (fun v =>
+              match valuesGet1A xa v with
+              | some (.int w) => dk.memIntViewFast w
+              | _ => false) then
+            let bad :=
+              if 1 < di.size then
+                domCandidatesFilterMapWith di dilo dihi fun v =>
+                  match valuesGet1A xa v with
+                  | none => some (posNe i v, [posNe i v])
+                  | some (.int w) =>
+                      if dk.memIntViewFast w then none
+                      else some (posNe i v, [posNe i v, negNe k w])
+                  | some _ => none
+              else []
+            let hull := aieHullPrunesDirect xa len span di dk dilo dihi dklo dkhi i k
+            let ps := if bad.isEmpty then hull else if hull.isEmpty then bad else bad ++ hull
             if ps.isEmpty then .fix else .prune ps
           else
             match aieWipeoutA xa xs di dk i k with
             | some ls => .conflict ls
             | none => .fix
+  | _, _ => .fix
 
 theorem aieOutA_eq (xs : List Int) (di dk : DomC) (i k : Nat) :
     aieOutA (xs.map Value.int).toArray xs.length (aieTableSpan xs) xs di dk i k =
       aieOut di dk xs i k := by
-  unfold aieOutA aieOut
-  simp only [aieHasGoodA_eq, aieBadIndexPrunesA_eq, aieHullPrunesA_eq,
-    aieWipeoutA_eq, valuesGet1A_toArray]
+  unfold aieOutA aieOut intPairBounds
+  rw [DomC.boundsFast_eq di, DomC.boundsFast_eq dk]
+  cases hdilo : di.lo? with
+  | none => rfl
+  | some dilo =>
+      cases hdihi : di.hi? with
+      | none => rfl
+      | some dihi =>
+          cases hdklo : dk.lo? with
+          | none => rfl
+          | some dklo =>
+              cases hdkhi : dk.hi? with
+              | none => rfl
+              | some dkhi =>
+                  dsimp only
+                  cases hfi : di.fixedValue with
+                  | some val =>
+                      cases val with
+                      | int idx =>
+                          simp only [valuesGet1A_toArray]
+                          cases valuesGet1 (xs.map Value.int) idx with
+                          | none => rfl
+                          | some v' =>
+                              cases v' with
+                              | int v => dsimp only; rw [← DomC.memIntViewFast_eq]
+                              | _ => rfl
+                      | _ => rfl
+                  | none =>
+                      have hgood :
+                          domCandidatesAnyWith di dilo dihi (fun v =>
+                            match valuesGet1A (xs.map Value.int).toArray v with
+                            | some (.int w) => dk.memIntViewFast w
+                            | _ => false) = aieHasGood di dk xs := by
+                        rw [domCandidatesAnyWith_eq hdilo hdihi, ← aieHasGoodA_eq xs di dk]
+                        unfold aieHasGoodA
+                        congr 1; funext v
+                        cases valuesGet1A (xs.map Value.int).toArray v with
+                        | none => rfl
+                        | some val =>
+                            cases val with
+                            | int w => exact (DomC.memIntViewFast_eq dk w).symm
+                            | _ => rfl
+                      rw [hgood]
+                      by_cases hg : aieHasGood di dk xs = true
+                      · simp only [hg, ↓reduceIte]
+                        have hbad :
+                            (if 1 < di.size then
+                              domCandidatesFilterMapWith di dilo dihi fun v =>
+                                match valuesGet1A (xs.map Value.int).toArray v with
+                                | none => some (posNe i v, [posNe i v])
+                                | some (.int w) =>
+                                    if dk.memIntViewFast w then none
+                                    else some (posNe i v, [posNe i v, negNe k w])
+                                | some _ => none
+                            else []) = aieBadIndexPrunes di dk xs i k := by
+                          rw [← aieBadIndexPrunesA_eq xs di dk i k]
+                          unfold aieBadIndexPrunesA
+                          by_cases hsz : 1 < di.size
+                          · simp only [hsz, ↓reduceIte]
+                            rw [domCandidatesFilterMapWith_eq hdilo hdihi]
+                            congr 1; funext v
+                            cases valuesGet1A (xs.map Value.int).toArray v with
+                            | none => rfl
+                            | some val =>
+                                cases val with
+                                | int w => simp [← DomC.memIntViewFast_eq]
+                                | _ => rfl
+                          · simp only [hsz, ↓reduceIte]
+                            symm
+                            exact List.filterMap_eq_nil_iff.mpr fun v _ => by
+                              cases valuesGet1A (xs.map Value.int).toArray v with
+                              | none => rfl
+                              | some val =>
+                                  cases val with
+                                  | int w => by_cases hm : dk.memIntView w = true <;> simp [hm]
+                                  | _ => rfl
+                        have hhull :
+                            aieHullPrunesDirect (xs.map Value.int).toArray xs.length (aieTableSpan xs)
+                              di dk dilo dihi dklo dkhi i k = aieHullPrunes di dk xs i k := by
+                          rw [aieHullPrunesDirect_eq xs di dk dilo dihi dklo dkhi hdilo hdihi hdklo hdkhi,
+                              aieHullPrunesA_eq]
+                        rw [hbad, hhull]
+                        have hcat : (if (aieBadIndexPrunes di dk xs i k).isEmpty then aieHullPrunes di dk xs i k
+                            else if (aieHullPrunes di dk xs i k).isEmpty then aieBadIndexPrunes di dk xs i k
+                            else aieBadIndexPrunes di dk xs i k ++ aieHullPrunes di dk xs i k) =
+                            aieBadIndexPrunes di dk xs i k ++ aieHullPrunes di dk xs i k := by
+                          cases aieBadIndexPrunes di dk xs i k <;> cases aieHullPrunes di dk xs i k <;> simp
+                        rw [hcat]
+                      · simp only [hg, Bool.false_eq_true, ↓reduceIte, aieWipeoutA_eq]
 
 /-- Runtime twin of `aieOut` used by compiled code only. -/
 def aieOutFast (di dk : DomC) (xs : List Int) (i k : Nat) : AieOut :=
@@ -1951,6 +3039,42 @@ theorem avieEntryA_eq (is : List Nat) (idx : Int) :
   unfold avieEntryA avieEntry
   rw [List.getElem?_toArray]
 
+/-- Fixed value of a compact domain derived from already computed hull bounds,
+avoiding redundant `lo?`/`hi?` scans in `avieOutOfFA`. -/
+@[inline] def fixedValueOf (d : DomC) (b : Option (Int × Int)) : Option Value :=
+  match d with
+  | .bool bits =>
+      match bits &&& 3 with
+      | 1 => some (.bool false)
+      | 2 => some (.bool true)
+      | _ => none
+  | _ =>
+      match b with
+      | some (lo, hi) => if lo == hi then some (.int lo) else none
+      | none => none
+
+theorem fixedValueOf_eq (d : DomC) : fixedValueOf d (intBounds d) = d.fixedValue := by
+  cases d with
+  | bool bits => rfl
+  | bounds lo hi =>
+      unfold fixedValueOf intBounds DomC.fixedValue DomC.lo? DomC.hi?
+      by_cases hlt : hi < lo
+      · have hne : (lo == hi) = false := beq_false_of_ne (by omega)
+        simp [hlt, hne]
+      · simp [hlt]
+  | bitset lo words =>
+      unfold fixedValueOf intBounds DomC.fixedValue
+      dsimp only
+      cases DomC.lo? (.bitset lo words) <;> cases DomC.hi? (.bitset lo words) <;> rfl
+  | boundsHoles lo hi holes =>
+      unfold fixedValueOf intBounds DomC.fixedValue
+      dsimp only
+      cases DomC.lo? (.boundsHoles lo hi holes) <;> cases DomC.hi? (.boundsHoles lo hi holes) <;> rfl
+  | sparse values =>
+      unfold fixedValueOf intBounds DomC.fixedValue DomC.lo? DomC.hi?
+      dsimp only
+      cases arrayHead? values <;> cases arrayLast? values <;> rfl
+
 /-- The integer value of a domain when its integer view is fixed,
 derived from already computed hull bounds and the domain kind. -/
 def intFixedOf (d : DomC) (b : Option (Int × Int)) : Option Int :=
@@ -2111,6 +3235,167 @@ theorem avieBadIndexPairFA_eq (doms : Array DomC) (is : List Nat)
   | some j =>
       exact avieBadIndexPairOfFA_eq i k j dk (doms.getD j DomC.empty) idx
 
+theorem intBounds_eq_boundsFast (d : DomC) : intBounds d = d.boundsFast :=
+  (DomC.boundsFast_eq d).symm
+
+/-- Zero-box unsupported-index check once `dj`'s bounds `(jlo, jhi)` are known. -/
+@[inline] def avieBadIndexPairFromBounds (i k j : Nat) (dk dj : DomC)
+    (klo khi : Int) (fk : Option Value) (idx jlo jhi : Int) (isInt : Bool) :
+    Option (Literal × Clause) :=
+  if jhi < klo then
+    some (posNe i idx, [posNe i idx, negLe j jhi, posLe k (klo - 1)])
+  else if khi < jlo then
+    some (posNe i idx, [posNe i idx, negLe k khi, posLe j (jlo - 1)])
+  else if isInt && jlo == jhi then
+    if dk.memIntViewFast jlo then none
+    else some (posNe i idx, [posNe i idx, posNe j jlo, negNe k jlo])
+  else
+    match fk with
+    | some (.int w) =>
+        if dj.memIntViewFast w then none
+        else some (posNe i idx, [posNe i idx, posNe k w, negNe j w])
+    | _ => none
+
+/-- Zero-box `avieBadIndexPairOfFA`: matches `dj` directly without allocating
+`Option (Int × Int)` or `Option Int`. -/
+def avieBadIndexPairOfDirect (i k j : Nat) (dk dj : DomC)
+    (klo khi : Int) (fk : Option Value) (idx : Int) :
+    Option (Literal × Clause) :=
+  match dj with
+  | .bool bits =>
+      match bits &&& 3 with
+      | 1 => avieBadIndexPairFromBounds i k j dk dj klo khi fk idx 0 0 false
+      | 2 => avieBadIndexPairFromBounds i k j dk dj klo khi fk idx 1 1 false
+      | 3 => avieBadIndexPairFromBounds i k j dk dj klo khi fk idx 0 1 false
+      | _ => none
+  | .bounds jlo jhi =>
+      if jhi < jlo then none
+      else avieBadIndexPairFromBounds i k j dk dj klo khi fk idx jlo jhi true
+  | .bitset lo words =>
+      if h1 : words.size = 1 then
+        let w := words[0]'(by omega)
+        if w == 0 then none
+        else
+          avieBadIndexPairFromBounds i k j dk dj klo khi fk idx
+            (lo + ((lowestBit w : Nat) : Int)) (lo + ((highestBit w : Nat) : Int)) true
+      else
+        let fi := bitsetFirstNZ words 0
+        if hfi : fi < words.size then
+          let li := bitsetLastNZ words words.size
+          if hli : li < words.size then
+            avieBadIndexPairFromBounds i k j dk dj klo khi fk idx
+              (lo + ((fi * 64 + lowestBit (words[fi]'hfi) : Nat) : Int))
+              (lo + ((li * 64 + highestBit (words[li]'hli) : Nat) : Int)) true
+          else none
+        else none
+  | .boundsHoles lo hi holes =>
+      match DomC.lo? (.boundsHoles lo hi holes), DomC.hi? (.boundsHoles lo hi holes) with
+      | some jlo, some jhi => avieBadIndexPairFromBounds i k j dk dj klo khi fk idx jlo jhi true
+      | _, _ => none
+  | .sparse values =>
+      if h : 0 < values.size then
+        avieBadIndexPairFromBounds i k j dk dj klo khi fk idx values[0] values[values.size - 1] true
+      else none
+
+private theorem avieBadIndexPairFromBounds_eq (i k j : Nat) (dk dj : DomC)
+    (klo khi : Int) (fk : Option Value) (idx jlo jhi : Int) :
+    avieBadIndexPairFromBounds i k j dk dj klo khi fk idx jlo jhi dj.intKindB =
+      (if jhi < klo then
+        some (posNe i idx, [posNe i idx, negLe j jhi, posLe k (klo - 1)])
+       else if khi < jlo then
+        some (posNe i idx, [posNe i idx, negLe k khi, posLe j (jlo - 1)])
+       else
+        match intFixedOf dj (some (jlo, jhi)) with
+        | some w =>
+            if dk.memIntView w then none
+            else some (posNe i idx, [posNe i idx, posNe j w, negNe k w])
+        | none => avieBadIndexPinValFA i k j dk dj fk idx) := by
+  unfold avieBadIndexPairFromBounds intFixedOf avieBadIndexPinValFA
+  by_cases h1 : jhi < klo
+  · simp [h1]
+  · simp only [h1, ↓reduceIte]
+    by_cases h2 : khi < jlo
+    · simp [h2]
+    · simp only [h2, ↓reduceIte]
+      by_cases h3 : (dj.intKindB && (jlo == jhi)) = true
+      · simp only [h3, ↓reduceIte, ← DomC.memIntViewFast_eq]
+      · simp only [h3, Bool.false_eq_true, ↓reduceIte]
+        cases fk with
+        | none => rfl
+        | some v =>
+            cases v with
+            | int w => simp [← DomC.memIntViewFast_eq]
+            | _ => rfl
+
+theorem avieBadIndexPairOfDirect_eq (i k j : Nat) (dk dj : DomC)
+    (klo khi : Int) (fk : Option Value) (idx : Int) :
+    avieBadIndexPairOfDirect i k j dk dj klo khi fk idx =
+      avieBadIndexPairOfFA i k j dk dj (some (klo, khi)) fk idx := by
+  unfold avieBadIndexPairOfDirect avieBadIndexPairOfFA
+  rw [intBounds_eq_boundsFast dj]
+  cases dj with
+  | bool bits =>
+      unfold DomC.boundsFast
+      dsimp only
+      have hk : (DomC.bool bits).intKindB = false := rfl
+      have hcases : bits &&& 3 = 0 ∨ bits &&& 3 = 1 ∨ bits &&& 3 = 2 ∨ bits &&& 3 = 3 := by
+        revert bits; decide
+      rcases hcases with h | h | h | h <;> rw [h]
+      · rfl
+      · simpa [hk] using avieBadIndexPairFromBounds_eq i k j dk (.bool bits) klo khi fk idx 0 0
+      · simpa [hk] using avieBadIndexPairFromBounds_eq i k j dk (.bool bits) klo khi fk idx 1 1
+      · simpa [hk] using avieBadIndexPairFromBounds_eq i k j dk (.bool bits) klo khi fk idx 0 1
+  | bounds jlo jhi =>
+      dsimp only
+      unfold DomC.boundsFast
+      have hk : (DomC.bounds jlo jhi).intKindB = true := rfl
+      by_cases h : jhi < jlo
+      · simp [h]
+      · simp only [h, ↓reduceIte]
+        simpa [hk] using avieBadIndexPairFromBounds_eq i k j dk (.bounds jlo jhi) klo khi fk idx jlo jhi
+  | bitset lo words =>
+      dsimp only
+      unfold DomC.boundsFast
+      have hk : (DomC.bitset lo words).intKindB = true := rfl
+      by_cases h1 : words.size = 1
+      · simp only [h1, ↓reduceDIte]
+        by_cases hw : (words[0]'(by omega) == 0) = true
+        · simp [hw]
+        · simp only [hw, Bool.false_eq_true, ↓reduceIte]
+          simpa [hk] using avieBadIndexPairFromBounds_eq i k j dk (.bitset lo words) klo khi fk idx
+            (lo + ((lowestBit (words[0]'(by omega)) : Nat) : Int))
+            (lo + ((highestBit (words[0]'(by omega)) : Nat) : Int))
+      · simp only [h1, ↓reduceDIte]
+        by_cases hfi : bitsetFirstNZ words 0 < words.size
+        · simp only [hfi, ↓reduceDIte]
+          by_cases hli : bitsetLastNZ words words.size < words.size
+          · simp only [hli, ↓reduceDIte]
+            simpa [hk] using avieBadIndexPairFromBounds_eq i k j dk (.bitset lo words) klo khi fk idx
+              (lo + ((bitsetFirstNZ words 0 * 64 + lowestBit (words[bitsetFirstNZ words 0]'hfi) : Nat) : Int))
+              (lo + ((bitsetLastNZ words words.size * 64 + highestBit (words[bitsetLastNZ words words.size]'hli) : Nat) : Int))
+          · simp [hli]
+        · simp [hfi]
+  | boundsHoles lo hi holes =>
+      unfold DomC.boundsFast
+      dsimp only
+      have hk : (DomC.boundsHoles lo hi holes).intKindB = true := rfl
+      cases DomC.lo? (.boundsHoles lo hi holes) with
+      | none => rfl
+      | some jlo =>
+          cases DomC.hi? (.boundsHoles lo hi holes) with
+          | none => rfl
+          | some jhi =>
+              simpa [hk] using avieBadIndexPairFromBounds_eq i k j dk (.boundsHoles lo hi holes) klo khi fk idx jlo jhi
+  | sparse values =>
+      dsimp only
+      unfold DomC.boundsFast
+      have hk : (DomC.sparse values).intKindB = true := rfl
+      by_cases h : 0 < values.size
+      · simp only [h, ↓reduceDIte]
+        simpa [hk] using avieBadIndexPairFromBounds_eq i k j dk (.sparse values) klo khi fk idx
+          values[0] values[values.size - 1]
+      · simp [h]
+
 /-- `avieIndexPrunes` with the array table and hoisted result data. -/
 def avieIndexPrunesFA (doms : Array DomC) (isa : Array Nat) (i k : Nat)
     (di dk : DomC) (bk : Option (Int × Int)) (fk : Option Value) :
@@ -2127,19 +3412,2180 @@ theorem avieIndexPrunesFA_eq (doms : Array DomC) (is : List Nat)
   funext idx
   exact avieBadIndexPairFA_eq doms is i k dk idx
 
+/-- Zero-list, zero-box `avieIndexPrunesFA` using `domCandidatesFilterMapWith`
+and unpacked `(dilo, dihi)` / `(klo, khi)`. -/
+def avieIndexPrunesDirect (doms : Array DomC) (isa : Array Nat) (i k : Nat)
+    (di dk : DomC) (dilo dihi klo khi : Int) (fk : Option Value) :
+    List (Literal × Clause) :=
+  domCandidatesFilterMapWith di dilo dihi fun idx =>
+    match avieEntryA isa idx with
+    | none => some (posNe i idx, [posNe i idx])
+    | some j => avieBadIndexPairOfDirect i k j dk (doms.getD j DomC.empty) klo khi fk idx
+
+theorem avieIndexPrunesDirect_eq (doms : Array DomC) (is : List Nat)
+    (i k : Nat) (di dk : DomC) (dilo dihi klo khi : Int)
+    (hbi : intBounds di = some (dilo, dihi)) (hbk : intBounds dk = some (klo, khi)) :
+    avieIndexPrunesDirect doms is.toArray i k di dk dilo dihi klo khi dk.fixedValue =
+      avieIndexPrunes doms is i k di dk := by
+  rw [← avieIndexPrunesFA_eq doms is i k di dk, hbk]
+  obtain ⟨hdilo, hdihi⟩ := intBounds_some_iff.mp hbi
+  unfold avieIndexPrunesDirect avieIndexPrunesFA avieBadIndexPairFA
+  rw [domCandidatesFilterMapWith_eq hdilo hdihi]
+  congr 1; funext idx
+  cases avieEntryA is.toArray idx with
+  | none => rfl
+  | some j => exact avieBadIndexPairOfDirect_eq i k j dk (doms.getD j DomC.empty) klo khi dk.fixedValue idx
+
+/-! ### Bitset-window `avieNoSuppPrunesFA`
+
+Instead of scanning every table slot `j ∈ is` for every candidate value
+`w ∈ intCandidates dk` (`O(|dom(k)| × |is|)`), maintain the bitmask of
+currently-unsupported values of `dk` over `[klo, khi]` (1 `UInt64` register
+when `span ≤ 64`, or a small in-place `Array UInt64` of `≤ 65` words when
+`span ≤ 4097`).  Each table slot clears its supported values via O(1) bitwise
+word operations, exiting immediately as soon as all values are covered. -/
+
+/-- Bitmask with the lowest `min len 64` bits set. -/
+@[inline] def lowMask (len : Nat) : UInt64 :=
+  if 64 ≤ len then ~~~(0 : UInt64)
+  else ((1 : UInt64) <<< UInt64.ofNat len) - 1
+
+/-- Bitmask with bits `a .. b` inclusive set (for `a ≤ b < 64`). -/
+@[inline] def rangeMask (a b : Nat) : UInt64 :=
+  lowMask (b - a + 1) <<< UInt64.ofNat a
+
+/-- 64-bit window of `(.bounds jlo jhi).memIntView (wbase + r)` for `0 ≤ r < 64`. -/
+@[inline] def boundsWindowWord (jlo jhi wbase : Int) : UInt64 :=
+  if jhi < jlo || jhi < wbase || wbase + 63 < jlo then 0
+  else
+    let a := if jlo ≤ wbase then 0 else (jlo - wbase).toNat
+    let b := if wbase + 63 ≤ jhi then 63 else (jhi - wbase).toNat
+    rangeMask a b
+
+/-- 64-bit window of `(.bitset jlo jwords).memIntView (wbase + r)` for `0 ≤ r < 64`. -/
+@[inline] def bitsetWindowWord (jlo : Int) (jwords : Array UInt64) (wbase : Int) : UInt64 :=
+  let off := wbase - jlo
+  if 0 ≤ off then
+    let start := off.toNat
+    let q := start / 64
+    let r := start % 64
+    if r == 0 then jwords.getD q 0
+    else (jwords.getD q 0 >>> UInt64.ofNat r) |||
+      (jwords.getD (q + 1) 0 <<< UInt64.ofNat (64 - r))
+  else if off + 64 ≤ 0 then 0
+  else
+    let shift := (-off).toNat
+    jwords.getD 0 0 <<< UInt64.ofNat shift
+
+/-- 64-bit window of `(.bool bits).memIntView (wbase + r)` for `0 ≤ r < 64`. -/
+@[inline] def boolWindowWord (bits : UInt8) (wbase : Int) : UInt64 :=
+  let m0 : UInt64 :=
+    if wbase ≤ 0 && 0 ≤ wbase + 63 && (bits &&& 1) != 0 then u64bit (-wbase).toNat else 0
+  let m1 : UInt64 :=
+    if wbase ≤ 1 && 1 ≤ wbase + 63 && (bits &&& 2) != 0 then u64bit (1 - wbase).toNat else 0
+  m0 ||| m1
+
+/-- Sparse fallback: clear from `cur` every bit whose value is in `dj.memIntViewFast`. -/
+def clearRemByMemGo (dj : DomC) (wbase : Int) (cur acc : UInt64) : UInt64 :=
+  if h : cur == 0 then acc
+  else
+    let b := lowestBit cur
+    let acc' := if dj.memIntViewFast (wbase + (b : Int)) then acc else (acc ||| u64bit b)
+    clearRemByMemGo dj wbase (cur &&& (cur - 1)) acc'
+termination_by cur.toNat
+decreasing_by
+  exact lowestBit_clear_lt (by intro heq; simp [heq] at h)
+
+/-- Clear from `rem` all values in `[wbase, wbase + 63]` supported by `dj`. -/
+@[inline] def clearRemWord (dj : DomC) (wbase : Int) (rem : UInt64) : UInt64 :=
+  match dj with
+  | .bounds jlo jhi => rem &&& ~~~(boundsWindowWord jlo jhi wbase)
+  | .bitset jlo jwords => rem &&& ~~~(bitsetWindowWord jlo jwords wbase)
+  | .bool bits => rem &&& ~~~(boolWindowWord bits wbase)
+  | _ => clearRemByMemGo dj wbase rem 0
+
+/-- Fallback word initialization for `.boundsHoles`/`.sparse` result domains. -/
+def initRemByMemGo (dk : DomC) (wbase : Int) (i len : Nat) (acc : UInt64) : UInt64 :=
+  if h : i < len then
+    let acc' := if dk.memIntViewFast (wbase + (i : Int)) then acc ||| u64bit i else acc
+    initRemByMemGo dk wbase (i + 1) len acc'
+  else acc
+termination_by len - i
+
+/-- Initialize one 64-bit word of unsupported candidates of non-Boolean `dk`
+    over `[wbase, wbase + len - 1]` (with `len ≤ 64`). -/
+@[inline] def initRemWord (dk : DomC) (wbase : Int) (len : Nat) : UInt64 :=
+  let mask := lowMask len
+  match dk with
+  | .bounds lo hi => mask &&& boundsWindowWord lo hi wbase
+  | .bitset lo words => mask &&& bitsetWindowWord lo words wbase
+  | _ => initRemByMemGo dk wbase 0 len 0
+
+/-- Initialize the multi-word remaining mask for `[klo, klo + span - 1]`. -/
+def initRemMultiGo (dk : DomC) (klo : Int) (span nwords wi : Nat)
+    (acc : Array UInt64) : Array UInt64 :=
+  if h : wi < nwords then
+    let off := wi * 64
+    let len := min 64 (span - off)
+    let w := initRemWord dk (klo + (off : Int)) len
+    initRemMultiGo dk klo span nwords (wi + 1) (acc.push w)
+  else acc
+termination_by nwords - wi
+
+def initRemMulti (dk : DomC) (klo : Int) (span : Nat) : Array UInt64 :=
+  let nwords := (span + 63) / 64
+  initRemMultiGo dk klo span nwords 0 (Array.mkEmpty nwords)
+
+/-- Clear supported values across `isa` for the 1-word (`span ≤ 64`) case,
+    exiting as soon as `rem == 0`. -/
+def clearRem1WordGo (doms : Array DomC) (isa : Array Nat) (klo : Int)
+    (idx : Nat) (rem : UInt64) : UInt64 :=
+  if rem == 0 then 0
+  else if h : idx < isa.size then
+    let rem' := clearRemWord (doms.getD isa[idx] DomC.empty) klo rem
+    clearRem1WordGo doms isa klo (idx + 1) rem'
+  else rem
+termination_by isa.size - idx
+
+/-- Count nonzero words in `rem` starting at `i`. -/
+def countNZGo (rem : Array UInt64) (i acc : Nat) : Nat :=
+  if h : i < rem.size then
+    countNZGo rem (i + 1) (if rem[i] == 0 then acc else acc + 1)
+  else acc
+termination_by rem.size - i
+
+/-- Clear supported values of `dj` over words `[wi, min stop rem.size)` while
+    maintaining the exact count `live` of nonzero words in `rem`. -/
+def clearRemRangeGo (dj : DomC) (klo : Int) (wi stop : Nat)
+    (rem : Array UInt64) (live : Nat) : Array UInt64 × Nat :=
+  if live == 0 then (rem, 0)
+  else if h1 : wi < stop then
+    if h2 : wi < rem.size then
+      let w := rem[wi]
+      if w == 0 then
+        clearRemRangeGo dj klo (wi + 1) stop rem live
+      else
+        let w' := clearRemWord dj (klo + ((wi * 64 : Nat) : Int)) w
+        if w' == w then
+          clearRemRangeGo dj klo (wi + 1) stop rem live
+        else
+          let live' := if w' == 0 then live - 1 else live
+          clearRemRangeGo dj klo (wi + 1) stop (rem.set wi w') live'
+    else (rem, live)
+  else (rem, live)
+termination_by stop - wi
+
+/-- Specialized range pass for `.bounds jlo jhi` avoiding per-word `DomC` dispatch
+    and fast-clearing fully-covered words to `0`. -/
+def clearRemBoundsRangeGo (jlo jhi klo : Int) (wi stop : Nat)
+    (rem : Array UInt64) (live : Nat) : Array UInt64 × Nat :=
+  if live == 0 then (rem, 0)
+  else if h1 : wi < stop then
+    if h2 : wi < rem.size then
+      let w := rem[wi]
+      if w == 0 then
+        clearRemBoundsRangeGo jlo jhi klo (wi + 1) stop rem live
+      else
+        let wbase := klo + ((wi * 64 : Nat) : Int)
+        let w' :=
+          if jlo ≤ wbase && wbase + 63 ≤ jhi then 0
+          else w &&& ~~~(boundsWindowWord jlo jhi wbase)
+        if w' == w then
+          clearRemBoundsRangeGo jlo jhi klo (wi + 1) stop rem live
+        else
+          let live' := if w' == 0 then live - 1 else live
+          clearRemBoundsRangeGo jlo jhi klo (wi + 1) stop (rem.set wi w') live'
+    else (rem, live)
+  else (rem, live)
+termination_by stop - wi
+
+/-- Specialized range pass for aligned `.bitset jlo jwords` (`jlo == klo`):
+    zero `Int` arithmetic, zero bit-shifts, direct wordwise `w &&& ~~~jwords[wi]`. -/
+def clearRemBitsetAlignedGo (jwords : Array UInt64) (wi stop : Nat)
+    (rem : Array UInt64) (live : Nat) : Array UInt64 × Nat :=
+  if live == 0 then (rem, 0)
+  else if h1 : wi < stop then
+    if h2 : wi < rem.size then
+      if h3 : wi < jwords.size then
+        let w := rem[wi]
+        if w == 0 then
+          clearRemBitsetAlignedGo jwords (wi + 1) stop rem live
+        else
+          let jw := jwords[wi]
+          let w' := w &&& ~~~jw
+          if w' == w then
+            clearRemBitsetAlignedGo jwords (wi + 1) stop rem live
+          else
+            let live' := if w' == 0 then live - 1 else live
+            clearRemBitsetAlignedGo jwords (wi + 1) stop (rem.set wi w') live'
+      else (rem, live)
+    else (rem, live)
+  else (rem, live)
+termination_by stop - wi
+
+/-- Range-clipped single-slot multi-word pass: skips non-overlapping slots in O(1)
+    and visits only words overlapping `dj`'s support. -/
+@[inline] def clearRemMultiSlot (dj : DomC) (klo : Int)
+    (rem : Array UInt64) (live : Nat) : Array UInt64 × Nat :=
+  match dj with
+  | .bounds jlo jhi =>
+      if jhi < jlo || jhi < klo then (rem, live)
+      else
+        let startWi := if jlo ≤ klo then 0 else ((jlo - klo).toNat) / 64
+        if rem.size ≤ startWi then (rem, live)
+        else
+          let stopWi := min rem.size (((jhi - klo).toNat) / 64 + 1)
+          clearRemBoundsRangeGo jlo jhi klo startWi stopWi rem live
+  | .bitset jlo jwords =>
+      if jwords.isEmpty then (rem, live)
+      else if jlo == klo then
+        let stopWi := min rem.size jwords.size
+        clearRemBitsetAlignedGo jwords 0 stopWi rem live
+      else if jlo + ((jwords.size * 64 : Nat) : Int) ≤ klo then (rem, live)
+      else
+        let startWi := if jlo ≤ klo then 0 else ((jlo - klo).toNat) / 64
+        if rem.size ≤ startWi then (rem, live)
+        else
+          let stopWi := min rem.size
+            (((jlo + ((jwords.size * 64 : Nat) : Int) - 1 - klo).toNat) / 64 + 1)
+          clearRemRangeGo dj klo startWi stopWi rem live
+  | .bool bits =>
+      if (bits &&& 3) == 0 || 1 < klo then (rem, live)
+      else
+        let startWi := if 0 ≤ klo then 0 else ((0 - klo).toNat) / 64
+        if rem.size ≤ startWi then (rem, live)
+        else
+          let stopWi := min rem.size (((1 - klo).toNat) / 64 + 1)
+          clearRemRangeGo dj klo startWi stopWi rem live
+  | _ => clearRemRangeGo dj klo 0 rem.size rem live
+
+/-- Clear supported values across `isa` for the multi-word (`64 < span ≤ 4097`) case,
+    exiting immediately once `live == 0` (every word is `0`). -/
+def clearRemMultiGo (doms : Array DomC) (isa : Array Nat) (klo : Int)
+    (idx : Nat) (rem : Array UInt64) (live : Nat) : Array UInt64 :=
+  if live == 0 then #[]
+  else if h : idx < isa.size then
+    let dj := doms.getD isa[idx] DomC.empty
+    let res := clearRemMultiSlot dj klo rem live
+    clearRemMultiGo doms isa klo (idx + 1) res.1 res.2
+  else rem
+termination_by isa.size - idx
+
+/-- Build `is.map (fun j => negNe j w)` backward directly from `isa`. -/
+def avieNegNeReasonGo (isa : Array Nat) (w : Int) :
+    (i : Nat) → i ≤ isa.size → List Literal → List Literal
+  | 0, _, acc => acc
+  | j + 1, h, acc =>
+      avieNegNeReasonGo isa w j (by omega) (negNe (isa[j]'(by omega)) w :: acc)
+
+/-- Emit unsupported-value prunes for the set bits of one word (accumulated in reverse). -/
+def emitWordPrunesGo (isa : Array Nat) (k : Nat) (wbase : Int) (rem : UInt64)
+    (acc : List (Literal × Clause)) : List (Literal × Clause) :=
+  if h : rem == 0 then acc
+  else
+    let b := lowestBit rem
+    let w := wbase + (b : Int)
+    let pr := (posNe k w, posNe k w :: avieNegNeReasonGo isa w isa.size (Nat.le_refl _) [])
+    emitWordPrunesGo isa k wbase (rem &&& (rem - 1)) (pr :: acc)
+termination_by rem.toNat
+decreasing_by
+  exact lowestBit_clear_lt (by intro heq; simp [heq] at h)
+
+/-- Emit unsupported-value prunes across all words of `rem` (accumulated in reverse). -/
+def emitMultiPrunesGo (isa : Array Nat) (k : Nat) (klo : Int) (rem : Array UInt64)
+    (wi : Nat) (acc : List (Literal × Clause)) : List (Literal × Clause) :=
+  if h : wi < rem.size then
+    let w := rem[wi]
+    let acc' := if w == 0 then acc
+      else emitWordPrunesGo isa k (klo + ((wi * 64 : Nat) : Int)) w acc
+    emitMultiPrunesGo isa k klo rem (wi + 1) acc'
+  else acc
+termination_by rem.size - wi
+
+/-- Bitset-window fast twin of `avieNoSuppPrunes`. -/
+def avieNoSuppPrunesFA (doms : Array DomC) (isa : Array Nat) (k : Nat)
+    (dk : DomC) (bk : Option (Int × Int)) (fk : Option Value) :
+    List (Literal × Clause) :=
+  match fk with
+  | some _ => []
+  | none =>
+      match dk with
+      | .bool _ => []
+      | _ =>
+          match bk with
+          | none => []
+          | some (klo, khi) =>
+              if khi - klo + 1 > 4097 || khi < klo then []
+              else
+                let span := (khi - klo + 1).toNat
+                if span ≤ 64 then
+                  let rem0 := initRemWord dk klo span
+                  let rem := clearRem1WordGo doms isa klo 0 rem0
+                  if rem == 0 then []
+                  else (emitWordPrunesGo isa k klo rem []).reverse
+                else
+                  let rem0 := initRemMulti dk klo span
+                  let live0 := countNZGo rem0 0 0
+                  let rem := clearRemMultiGo doms isa klo 0 rem0 live0
+                  if rem.isEmpty then []
+                  else (emitMultiPrunesGo isa k klo rem 0 []).reverse
+
+/-! #### Bitwise proofs for `avieNoSuppPrunesFA` -/
+
+private theorem uint64_shiftLeft_testBit (x : UInt64) {s r : Nat}
+    (hs : s < 64) (hr : r < 64) :
+    (x <<< UInt64.ofNat s).toNat.testBit r =
+      if r < s then false else x.toNat.testBit (r - s) := by
+  rw [UInt64.toNat_shiftLeft]
+  have hof : (UInt64.ofNat s).toNat % 64 = s := by
+    rw [UInt64.toNat_ofNat']
+    have hlt : s < UInt64.size := by change s < 2 ^ 64; omega
+    rw [Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt hs]
+  rw [hof]
+  change ((x.toNat <<< s) % 2 ^ 64).testBit r = _
+  rw [Nat.testBit_mod_two_pow, decide_eq_true hr, Bool.true_and, Nat.testBit_shiftLeft]
+  by_cases hrs : r < s
+  · simp [hrs, show ¬ s ≤ r by omega]
+  · simp [hrs, show s ≤ r by omega]
+
+private theorem uint64_shiftRight_testBit (x : UInt64) {s r : Nat}
+    (hs : s < 64) (hr : r < 64) :
+    (x >>> UInt64.ofNat s).toNat.testBit r =
+      if r + s < 64 then x.toNat.testBit (r + s) else false := by
+  rw [UInt64.toNat_shiftRight]
+  have hof : (UInt64.ofNat s).toNat % 64 = s := by
+    rw [UInt64.toNat_ofNat']
+    have hlt : s < UInt64.size := by change s < 2 ^ 64; omega
+    rw [Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt hs]
+  rw [hof, Nat.testBit_shiftRight]
+  by_cases hlt : r + s < 64
+  · rw [if_pos hlt, Nat.add_comm]
+  · simp only [hlt, ↓reduceIte]
+    apply Nat.testBit_lt_two_pow
+    have hx : x.toNat < 2 ^ 64 := UInt64.toNat_lt_size x
+    exact Nat.lt_of_lt_of_le hx (Nat.pow_le_pow_right (by decide : 0 < 2) (by omega))
+
+private theorem uint64_complement_testBit (y : UInt64) {r : Nat} (hr : r < 64) :
+    (~~~y).toNat.testBit r = !(y.toNat.testBit r) := by
+  have hto : (~~~y).toNat = 2 ^ 64 - 1 - y.toNat := by
+    have hbv : (~~~y).toBitVec = ~~~y.toBitVec := rfl
+    change (~~~y).toBitVec.toNat = _
+    rw [hbv, BitVec.toNat_not]
+    rfl
+  rw [hto]
+  have hsub : 2 ^ 64 - 1 - y.toNat = 2 ^ 64 - (y.toNat + 1) := by omega
+  rw [hsub]
+  have hy : y.toNat < 2 ^ 64 := UInt64.toNat_lt_size y
+  have h := Nat.testBit_two_pow_sub_succ (n := 64) (x := y.toNat) hy r
+  rw [h]
+  simp [hr]
+
+private theorem uint64_and_not_testBit (x y : UInt64) {r : Nat} (hr : r < 64) :
+    (x &&& ~~~y).toNat.testBit r = (x.toNat.testBit r && !(y.toNat.testBit r)) := by
+  rw [UInt64.toNat_and, Nat.testBit_and, uint64_complement_testBit y hr]
+
+private theorem lowMask_testBit (len : Nat) {r : Nat} (hr : r < 64) :
+    (lowMask len).toNat.testBit r = decide (r < len) := by
+  unfold lowMask
+  by_cases h64 : 64 ≤ len
+  · simp only [h64, ↓reduceIte]
+    rw [uint64_complement_testBit 0 hr]
+    simp [show r < len by omega]
+  · simp only [h64, ↓reduceIte]
+    have hlen : len < 64 := by omega
+    have hpow : ((1 : UInt64) <<< UInt64.ofNat len).toNat = 2 ^ len := by
+      rw [UInt64.toNat_shiftLeft, UInt64.toNat_one]
+      have hof : (UInt64.ofNat len).toNat % 64 = len := by
+        rw [UInt64.toNat_ofNat']
+        have hlt : len < UInt64.size := by change len < 2 ^ 64; omega
+        rw [Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt hlen]
+      rw [hof, Nat.one_shiftLeft]
+      exact Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide : 1 < 2) hlen)
+    have h1le : 1 ≤ ((1 : UInt64) <<< UInt64.ofNat len).toNat := by
+      rw [hpow]; exact Nat.one_le_two_pow
+    have hsub : (((1 : UInt64) <<< UInt64.ofNat len) - 1).toNat = 2 ^ len - 1 := by
+      rw [UInt64.toNat_sub_of_le]
+      · rw [hpow]; rfl
+      · exact UInt64.le_iff_toNat_le.mpr (by simpa using h1le)
+    rw [hsub, Nat.testBit_two_pow_sub_one]
+
+private theorem rangeMask_testBit {a b r : Nat} (hab : a ≤ b) (hb : b < 64) (hr : r < 64) :
+    (rangeMask a b).toNat.testBit r = decide (a ≤ r ∧ r ≤ b) := by
+  unfold rangeMask
+  rw [uint64_shiftLeft_testBit _ (by omega) hr]
+  by_cases hra : r < a
+  · simp [hra, show ¬ (a ≤ r ∧ r ≤ b) by omega]
+  · simp only [hra, ↓reduceIte]
+    rw [lowMask_testBit _ (by omega)]
+    by_cases hrb : r ≤ b <;> simp [show a ≤ r by omega, hrb, show (r - a < b - a + 1) ↔ r ≤ b by omega]
+
+private theorem boundsWindowWord_testBit (jlo jhi wbase : Int) {r : Nat} (hr : r < 64) :
+    (boundsWindowWord jlo jhi wbase).toNat.testBit r =
+      (DomC.bounds jlo jhi).memIntView (wbase + (r : Int)) := by
+  unfold boundsWindowWord
+  change _ = (decide (jlo ≤ wbase + (r : Int)) && decide (wbase + (r : Int) ≤ jhi))
+  by_cases hout : (jhi < jlo || jhi < wbase || wbase + 63 < jlo) = true
+  · simp only [hout, ↓reduceIte]
+    simp only [Bool.or_eq_true, decide_eq_true_eq] at hout
+    have hfalse : ¬ (jlo ≤ wbase + (r : Int) ∧ wbase + (r : Int) ≤ jhi) := by omega
+    by_cases h1 : jlo ≤ wbase + (r : Int)
+    · have h2 : ¬ wbase + (r : Int) ≤ jhi := by omega
+      simp [h1, h2]
+    · simp [h1]
+  · simp only [hout, Bool.false_eq_true, ↓reduceIte]
+    simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hout
+    let a := if jlo ≤ wbase then 0 else (jlo - wbase).toNat
+    let b := if wbase + 63 ≤ jhi then 63 else (jhi - wbase).toNat
+    have ha_le_b : a ≤ b := by dsimp only [a, b]; split <;> split <;> omega
+    have hb64 : b < 64 := by dsimp only [b]; split <;> omega
+    rw [rangeMask_testBit ha_le_b hb64 hr]
+    have hiff : (a ≤ r ∧ r ≤ b) ↔ (jlo ≤ wbase + (r : Int) ∧ wbase + (r : Int) ≤ jhi) := by
+      dsimp only [a, b]; split <;> split <;> omega
+    by_cases h1 : jlo ≤ wbase + (r : Int) ∧ wbase + (r : Int) ≤ jhi
+    · simp [hiff.mpr h1, h1.1, h1.2]
+    · have hn : ¬ (a ≤ r ∧ r ≤ b) := fun h => h1 (hiff.mp h)
+      by_cases hlo : jlo ≤ wbase + (r : Int)
+      · have hhi : ¬ wbase + (r : Int) ≤ jhi := fun hh => h1 ⟨hlo, hh⟩
+        simp [hn, hlo, hhi]
+      · simp [hn, hlo]
+
+private theorem bitsetMem_getD_eq (jwords : Array UInt64) (q k : Nat) (hk : k < 64) :
+    (jwords.getD q 0).toNat.testBit k = bitsetMem jwords (q * 64 + k) := by
+  have hdiv : (q * 64 + k) / 64 = q := by omega
+  have hmod : (q * 64 + k) % 64 = k := by omega
+  by_cases hq : q < jwords.size
+  · have hget : jwords.getD q 0 = jwords[q] := by simp [Array.getD, hq]
+    rw [hget]
+    cases hb : (jwords[q]).toNat.testBit k with
+    | true =>
+        symm; rw [bitsetMem_eq_true_iff]
+        exact ⟨jwords[q], by rw [hdiv, Array.getElem?_eq_getElem hq], by rw [hmod]; exact hb⟩
+    | false =>
+        symm; rw [bitsetMem_eq_false_iff]
+        intro w hw
+        rw [hdiv, Array.getElem?_eq_getElem hq] at hw
+        obtain rfl := Option.some.inj hw
+        rwa [hmod]
+  · have hget : jwords.getD q 0 = 0 := by simp [Array.getD, hq]
+    rw [hget]
+    simp only [UInt64.toNat_zero, Nat.zero_testBit]
+    symm; rw [bitsetMem_eq_false_iff]
+    intro w hw
+    rw [hdiv, Array.getElem?_eq_none (by omega)] at hw
+    cases hw
+
+private theorem bitsetWindowWord_testBit (jlo : Int) (jwords : Array UInt64) (wbase : Int)
+    {b : Nat} (hb : b < 64) :
+    (bitsetWindowWord jlo jwords wbase).toNat.testBit b =
+      (DomC.bitset jlo jwords).memIntView (wbase + (b : Int)) := by
+  unfold bitsetWindowWord
+  change _ = (if wbase + (b : Int) - jlo < 0 then false
+    else bitsetMem jwords (wbase + (b : Int) - jlo).toNat)
+  by_cases hoff : 0 ≤ wbase - jlo
+  · simp only [hoff, ↓reduceIte]
+    have hnn : ¬ wbase + (b : Int) - jlo < 0 := by omega
+    rw [ite_eq_right hnn]
+    let start := (wbase - jlo).toNat
+    have hto : (wbase + (b : Int) - jlo).toNat = start + b := by dsimp [start]; omega
+    rw [hto]
+    let q := start / 64
+    let r := start % 64
+    have hqr : q * 64 + r = start := by dsimp [q, r]; omega
+    by_cases hr0 : r = 0
+    · have hrb : ((wbase - jlo).toNat % 64 == 0) = true := by simpa [r, start] using hr0
+      simp only [hrb, ↓reduceIte]
+      have hs : start + b = q * 64 + b := by omega
+      rw [hs, bitsetMem_getD_eq jwords q b hb]
+    · have hrb : ((wbase - jlo).toNat % 64 == 0) = false := beq_false_of_ne hr0
+      simp only [hrb, Bool.false_eq_true, ↓reduceIte]
+      have hr64 : r < 64 := Nat.mod_lt _ (by omega)
+      have h64r : 64 - r < 64 := by omega
+      rw [UInt64.toNat_or, Nat.testBit_or,
+        uint64_shiftRight_testBit _ hr64 hb,
+        uint64_shiftLeft_testBit _ h64r hb]
+      by_cases hbr : b + r < 64
+      · have hblt : b < 64 - r := by omega
+        simp only [hbr, hblt, ↓reduceIte, Bool.or_false]
+        have hs : start + b = q * 64 + (b + r) := by omega
+        rw [hs, bitsetMem_getD_eq jwords q (b + r) hbr]
+      · have hblt : ¬ b < 64 - r := by omega
+        simp only [hbr, hblt, ↓reduceIte, Bool.false_or]
+        have hidx : b - (64 - r) < 64 := by omega
+        have hs : start + b = (q + 1) * 64 + (b - (64 - r)) := by omega
+        rw [hs, bitsetMem_getD_eq jwords (q + 1) (b - (64 - r)) hidx]
+  · simp only [hoff, ↓reduceIte]
+    by_cases hfar : wbase - jlo + 64 ≤ 0
+    · simp only [hfar, ↓reduceIte]
+      have hneg : wbase + (b : Int) - jlo < 0 := by omega
+      rw [if_pos hneg]; simp
+    · simp only [hfar, ↓reduceIte]
+      let shift := (-(wbase - jlo)).toNat
+      have hsh64 : shift < 64 := by dsimp [shift]; omega
+      rw [uint64_shiftLeft_testBit _ hsh64 hb]
+      by_cases hbs : b < shift
+      · simp only [hbs, ↓reduceIte]
+        have hneg : wbase + (b : Int) - jlo < 0 := by dsimp [shift] at hbs; omega
+        rw [if_pos hneg]
+      · simp only [hbs, ↓reduceIte]
+        have hnn : ¬ wbase + (b : Int) - jlo < 0 := by dsimp [shift] at hbs; omega
+        rw [if_neg hnn]
+        have hto : (wbase + (b : Int) - jlo).toNat = 0 * 64 + (b - shift) := by
+          dsimp [shift] at hbs ⊢; omega
+        rw [hto, bitsetMem_getD_eq jwords 0 (b - shift) (by omega)]
+
+private theorem boolWindowWord_testBit (bits : UInt8) (wbase : Int) {r : Nat} (hr : r < 64) :
+    (boolWindowWord bits wbase).toNat.testBit r =
+      (DomC.bool bits).memIntView (wbase + (r : Int)) := by
+  unfold boolWindowWord
+  rw [DomC.memIntViewFast_eq]
+  unfold DomC.memIntViewFast
+  rw [UInt64.toNat_or, Nat.testBit_or]
+  have hm0 : (if wbase ≤ 0 && 0 ≤ wbase + 63 && (bits &&& 1) != 0
+      then u64bit (-wbase).toNat else 0).toNat.testBit r =
+      (decide (wbase + (r : Int) = 0) && ((bits &&& 1) != 0)) := by
+    by_cases hc : (wbase ≤ 0 && 0 ≤ wbase + 63 && (bits &&& 1) != 0) = true
+    · simp only [hc, ↓reduceIte]
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      have hlt : (-wbase).toNat < 64 := by omega
+      rw [u64bit_toNat hlt, Nat.testBit_two_pow]
+      by_cases heq : wbase + (r : Int) = 0
+      · simp [heq, hc.2, show (-wbase).toNat = r by omega]
+      · simp [heq, show (-wbase).toNat ≠ r by omega]
+    · simp only [hc, Bool.false_eq_true, ↓reduceIte, UInt64.toNat_zero, Nat.zero_testBit]
+      by_cases heq : wbase + (r : Int) = 0
+      · have hb1 : ((bits &&& 1) != 0) = false := by
+          cases h : ((bits &&& 1) != 0) with
+          | false => rfl
+          | true =>
+              exfalso; apply hc
+              simp [h, show wbase ≤ 0 by omega, show (0 : Int) ≤ wbase + 63 by omega]
+        simp [heq, hb1]
+      · simp [heq]
+  have hm1 : (if wbase ≤ 1 && 1 ≤ wbase + 63 && (bits &&& 2) != 0
+      then u64bit (1 - wbase).toNat else 0).toNat.testBit r =
+      (decide (wbase + (r : Int) = 1) && ((bits &&& 2) != 0)) := by
+    by_cases hc : (wbase ≤ 1 && 1 ≤ wbase + 63 && (bits &&& 2) != 0) = true
+    · simp only [hc, ↓reduceIte]
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      have hlt : (1 - wbase).toNat < 64 := by omega
+      rw [u64bit_toNat hlt, Nat.testBit_two_pow]
+      by_cases heq : wbase + (r : Int) = 1
+      · simp [heq, hc.2, show (1 - wbase).toNat = r by omega]
+      · simp [heq, show (1 - wbase).toNat ≠ r by omega]
+    · simp only [hc, Bool.false_eq_true, ↓reduceIte, UInt64.toNat_zero, Nat.zero_testBit]
+      by_cases heq : wbase + (r : Int) = 1
+      · have hb2 : ((bits &&& 2) != 0) = false := by
+          cases h : ((bits &&& 2) != 0) with
+          | false => rfl
+          | true =>
+              exfalso; apply hc
+              simp [h, show wbase ≤ 1 by omega, show (1 : Int) ≤ wbase + 63 by omega]
+        simp [heq, hb2]
+      · simp [heq]
+  rw [hm0, hm1]
+  by_cases h0 : wbase + (r : Int) = 0
+  · have h1 : wbase + (r : Int) ≠ 1 := by omega
+    simp [h0, h1]
+  · by_cases h1 : wbase + (r : Int) = 1
+    · simp [h0, h1]
+    · simp [h0, h1]
+
+private theorem clearRemByMemGo_testBit (dj : DomC) (wbase : Int) :
+    ∀ (m : Nat) (cur acc : UInt64), cur.toNat = m →
+      ∀ b, b < 64 →
+        (clearRemByMemGo dj wbase cur acc).toNat.testBit b =
+          (acc.toNat.testBit b || (cur.toNat.testBit b && !(dj.memIntView (wbase + (b : Int))))) := by
+  intro m
+  induction m using Nat.strongRecOn with
+  | _ m ih =>
+      intro cur acc hm b hb
+      by_cases hcur : cur = 0
+      · subst hcur
+        rw [clearRemByMemGo, dif_pos (by rfl)]
+        simp
+      · have hne : (cur == 0) = false := beq_false_of_ne hcur
+        rw [clearRemByMemGo, dif_neg (by simp [hne])]
+        dsimp only
+        rw [ih (cur &&& (cur - 1)).toNat (by rw [← hm]; exact lowestBit_clear_lt hcur)
+          (cur &&& (cur - 1)) _ rfl b hb]
+        rw [lowestBit_clear_testBit hcur hb]
+        obtain ⟨hlb64, hlbBit, hlbMin⟩ := lowestBit_spec (w := cur) hcur
+        rw [← DomC.memIntViewFast_eq]
+        by_cases hblb : b = lowestBit cur
+        · subst hblb
+          simp only [Nat.le_refl, ↓reduceIte, Bool.false_and, Bool.or_false, hlbBit, Bool.true_and]
+          cases hm' : dj.memIntView (wbase + (lowestBit cur : Int)) with
+          | true => simp
+          | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte, UInt64.toNat_or, Nat.testBit_or,
+                u64bit_toNat hlb64, Nat.testBit_two_pow, decide_true, Bool.or_true, Bool.not_false]
+        · have hnotbit : (u64bit (lowestBit cur)).toNat.testBit b = false := by
+            rw [u64bit_toNat hlb64, Nat.testBit_two_pow]
+            simp [show lowestBit cur ≠ b by omega]
+          have hacc' : (if dj.memIntView (wbase + (lowestBit cur : Int)) = true then acc
+              else acc ||| u64bit (lowestBit cur)).toNat.testBit b = acc.toNat.testBit b := by
+            split
+            · rfl
+            · rw [UInt64.toNat_or, Nat.testBit_or, hnotbit, Bool.or_false]
+          rw [hacc']
+          by_cases hle : b ≤ lowestBit cur
+          · have hlt : b < lowestBit cur := by omega
+            have hcf : cur.toNat.testBit b = false := by
+              cases hc : cur.toNat.testBit b with
+              | false => rfl
+              | true => have := hlbMin b hb hc; omega
+            simp [hle, hcf]
+          · simp [hle]
+
+private theorem clearRemWord_testBit (dj : DomC) (wbase : Int) (rem : UInt64)
+    {b : Nat} (hb : b < 64) :
+    (clearRemWord dj wbase rem).toNat.testBit b =
+      (rem.toNat.testBit b && !(dj.memIntView (wbase + (b : Int)))) := by
+  cases dj with
+  | bounds jlo jhi =>
+      unfold clearRemWord
+      rw [uint64_and_not_testBit _ _ hb, boundsWindowWord_testBit jlo jhi wbase hb]
+  | bitset jlo jwords =>
+      unfold clearRemWord
+      rw [uint64_and_not_testBit _ _ hb, bitsetWindowWord_testBit jlo jwords wbase hb]
+  | bool bits =>
+      unfold clearRemWord
+      rw [uint64_and_not_testBit _ _ hb, boolWindowWord_testBit bits wbase hb]
+  | boundsHoles jlo jhi holes =>
+      unfold clearRemWord
+      rw [clearRemByMemGo_testBit _ wbase rem.toNat rem 0 rfl b hb]
+      simp
+  | sparse values =>
+      unfold clearRemWord
+      rw [clearRemByMemGo_testBit _ wbase rem.toNat rem 0 rfl b hb]
+      simp
+
+private theorem initRemByMemGo_testBit (dk : DomC) (wbase : Int) (len : Nat) (hlen : len ≤ 64) :
+    ∀ k i acc, len - i = k → i ≤ len →
+      ∀ b, b < 64 →
+        (initRemByMemGo dk wbase i len acc).toNat.testBit b =
+          (acc.toNat.testBit b ||
+            (decide (i ≤ b ∧ b < len) && dk.memIntView (wbase + (b : Int)))) := by
+  intro k
+  induction k with
+  | zero =>
+      intro i acc hk hle b hb
+      rw [initRemByMemGo, dite_eq_right (by omega)]
+      simp [show ¬ (i ≤ b ∧ b < len) by omega]
+  | succ k ih =>
+      intro i acc hk hle b hb
+      have hi : i < len := by omega
+      have hi64 : i < 64 := by omega
+      rw [initRemByMemGo, dite_eq_left hi]
+      dsimp only
+      rw [ih (i + 1) _ (by omega) (by omega) b hb, ← DomC.memIntViewFast_eq]
+      by_cases hbi : b = i
+      · subst hbi
+        simp only [show ¬ (b + 1 ≤ b ∧ b < len) by omega, decide_false, Bool.false_and,
+          Bool.or_false, show b ≤ b ∧ b < len by omega, decide_true, Bool.true_and]
+        cases hm : dk.memIntView (wbase + (b : Int)) with
+        | false => simp
+        | true =>
+            simp [UInt64.toNat_or, Nat.testBit_or, u64bit_toNat hi64, Nat.testBit_two_pow]
+      · have hnot : (u64bit i).toNat.testBit b = false := by
+          rw [u64bit_toNat hi64, Nat.testBit_two_pow]
+          simp [show i ≠ b by omega]
+        have hacc' : (if dk.memIntView (wbase + (i : Int)) = true then acc ||| u64bit i
+            else acc).toNat.testBit b = acc.toNat.testBit b := by
+          split
+          · rw [UInt64.toNat_or, Nat.testBit_or, hnot, Bool.or_false]
+          · rfl
+        rw [hacc']
+        have hiff : (i + 1 ≤ b ∧ b < len) ↔ (i ≤ b ∧ b < len) := by omega
+        by_cases hc : i ≤ b ∧ b < len
+        · simp [hc, hiff.mpr hc]
+        · simp [hc, show ¬ (i + 1 ≤ b ∧ b < len) from fun h => hc (hiff.mp h)]
+
+private theorem initRemWord_testBit {dk : DomC} (hnb : ∀ bits, dk ≠ .bool bits)
+    (wbase : Int) {len : Nat} (hlen : len ≤ 64) {b : Nat} (hb : b < 64) :
+    (initRemWord dk wbase len).toNat.testBit b =
+      (decide (b < len) && dk.mem (.int (wbase + (b : Int)))) := by
+  have hmv : dk.memIntView (wbase + (b : Int)) = dk.mem (.int (wbase + (b : Int))) := by
+    cases dk with
+    | bool bits => exact (hnb bits rfl).elim
+    | bounds _ _ => rfl
+    | bitset _ _ => rfl
+    | boundsHoles _ _ _ => rfl
+    | sparse _ => rfl
+  rw [← hmv]
+  cases dk with
+  | bool bits => exact (hnb bits rfl).elim
+  | bounds lo hi =>
+      unfold initRemWord
+      rw [UInt64.toNat_and, Nat.testBit_and, lowMask_testBit len hb,
+        boundsWindowWord_testBit lo hi wbase hb]
+  | bitset lo words =>
+      unfold initRemWord
+      rw [UInt64.toNat_and, Nat.testBit_and, lowMask_testBit len hb,
+        bitsetWindowWord_testBit lo words wbase hb]
+  | boundsHoles lo hi holes =>
+      unfold initRemWord
+      rw [initRemByMemGo_testBit _ wbase len hlen len 0 0 (by omega) (by omega) b hb]
+      simp
+  | sparse values =>
+      unfold initRemWord
+      rw [initRemByMemGo_testBit _ wbase len hlen len 0 0 (by omega) (by omega) b hb]
+      simp
+
+private theorem initRemMultiGo_spec {dk : DomC} (hnb : ∀ bits, dk ≠ .bool bits)
+    (klo : Int) (span nwords : Nat) (hcov : span ≤ nwords * 64) :
+    ∀ k wi (acc : Array UInt64), nwords - wi = k → wi ≤ nwords → (hsz : acc.size = wi) →
+      (∀ q (hq : q < wi), ∀ b, b < 64 →
+        (acc[q]'(hsz ▸ hq)).toNat.testBit b =
+          (decide (q * 64 + b < span) && dk.mem (.int (klo + ((q * 64 + b : Nat) : Int))))) →
+      ∃ hres : (initRemMultiGo dk klo span nwords wi acc).size = nwords,
+      (∀ q (hq : q < nwords), ∀ b, b < 64 →
+        ((initRemMultiGo dk klo span nwords wi acc)[q]'(hres.symm ▸ hq)).toNat.testBit b =
+          (decide (q * 64 + b < span) && dk.mem (.int (klo + ((q * 64 + b : Nat) : Int))))) := by
+  intro k
+  induction k with
+  | zero =>
+      intro wi acc hk hle hsz hinv
+      have hwi : wi = nwords := by omega
+      have hdone : initRemMultiGo dk klo span nwords wi acc = acc := by
+        rw [initRemMultiGo, dite_eq_right (by omega)]
+      refine ⟨by rw [hdone]; omega, fun q hq b hb => ?_⟩
+      simp only [hdone]
+      exact hinv q (by omega) b hb
+  | succ k ih =>
+      intro wi acc hk hle hsz hinv
+      have hwi : wi < nwords := by omega
+      have hstep : initRemMultiGo dk klo span nwords wi acc =
+          initRemMultiGo dk klo span nwords (wi + 1)
+            (acc.push (initRemWord dk (klo + ((wi * 64 : Nat) : Int)) (min 64 (span - wi * 64)))) := by
+        rw [initRemMultiGo, dite_eq_left hwi]
+      simp only [hstep]
+      have hsz' : (acc.push (initRemWord dk (klo + ((wi * 64 : Nat) : Int))
+          (min 64 (span - wi * 64)))).size = wi + 1 := by simp [hsz]
+      have hinv' : ∀ q (hq : q < wi + 1), ∀ b, b < 64 →
+          ((acc.push (initRemWord dk (klo + ((wi * 64 : Nat) : Int))
+            (min 64 (span - wi * 64))))[q]'(hsz'.symm ▸ hq)).toNat.testBit b =
+          (decide (q * 64 + b < span) && dk.mem (.int (klo + ((q * 64 + b : Nat) : Int)))) := by
+        intro q hq b hb
+        by_cases hqwi : q < wi
+        · rw [Array.getElem_push_lt (by omega)]
+          exact hinv q hqwi b hb
+        · have hqe : q = wi := by omega
+          subst hqe
+          have hget : (acc.push (initRemWord dk (klo + ((q * 64 : Nat) : Int))
+              (min 64 (span - q * 64))))[q]'(hsz'.symm ▸ hq) =
+              initRemWord dk (klo + ((q * 64 : Nat) : Int)) (min 64 (span - q * 64)) := by
+            have hidx : q = acc.size := by omega
+            subst hidx
+            exact Array.getElem_push_eq
+          rw [hget, initRemWord_testBit hnb _ (Nat.min_le_left _ _) hb]
+          have hadd : klo + ((q * 64 : Nat) : Int) + (b : Int) =
+              klo + ((q * 64 + b : Nat) : Int) := by omega
+          rw [hadd]
+          have hlt_iff : b < min 64 (span - q * 64) ↔ q * 64 + b < span := by omega
+          by_cases hlt : q * 64 + b < span
+          · simp [hlt, hlt_iff.mpr hlt]
+          · simp [hlt, show ¬ b < min 64 (span - q * 64) from fun h => hlt (hlt_iff.mp h)]
+      exact ih (wi + 1) _ (by omega) (by omega) hsz' hinv'
+
+private theorem bitsetMem_initRemMulti {dk : DomC} (hnb : ∀ bits, dk ≠ .bool bits)
+    (klo : Int) (span n : Nat) :
+    bitsetMem (initRemMulti dk klo span) n =
+      (decide (n < span) && dk.mem (.int (klo + (n : Int)))) := by
+  unfold initRemMulti
+  have hcov : span ≤ (span + 63) / 64 * 64 := by omega
+  obtain ⟨hsz, hbits⟩ := initRemMultiGo_spec hnb klo span ((span + 63) / 64) hcov
+    ((span + 63) / 64) 0 (Array.mkEmpty ((span + 63) / 64)) (by omega) (by omega) (by simp)
+    (fun q hq => by omega)
+  let q := n / 64
+  let b := n % 64
+  have hb : b < 64 := Nat.mod_lt n (by omega)
+  have hqb : q * 64 + b = n := by dsimp [q, b]; omega
+  by_cases hq : q < (span + 63) / 64
+  · have hq' : q < (initRemMultiGo dk klo span ((span + 63) / 64) 0
+        (Array.mkEmpty ((span + 63) / 64))).size := by omega
+    have hget : (initRemMultiGo dk klo span ((span + 63) / 64) 0
+        (Array.mkEmpty ((span + 63) / 64))).getD q 0 =
+        (initRemMultiGo dk klo span ((span + 63) / 64) 0
+        (Array.mkEmpty ((span + 63) / 64)))[q]'(hsz.symm ▸ hq) := by
+      rw [Array.getD, dite_eq_left hq']; rfl
+    rw [← hqb, ← bitsetMem_getD_eq _ q b hb, hget]
+    exact hbits q hq b hb
+  · have hn_ge : ¬ n < span := by dsimp [q] at hq; omega
+    simp only [hn_ge, decide_false, Bool.false_and]
+    rw [bitsetMem_eq_false_iff]
+    intro w hw
+    rw [Array.getElem?_eq_none (by dsimp [q] at hq; omega)] at hw
+    cases hw
+
+private theorem clearRem1WordGo_testBit (doms : Array DomC) (isa : Array Nat) (klo : Int) :
+    ∀ k idx rem, isa.size - idx = k →
+      ∀ b, b < 64 →
+        (clearRem1WordGo doms isa klo idx rem).toNat.testBit b =
+          (rem.toNat.testBit b &&
+            (isa.toList.drop idx).all (fun j => !(doms.getD j DomC.empty).memIntView (klo + (b : Int)))) := by
+  intro k
+  induction k with
+  | zero =>
+      intro idx rem hk b hb
+      have hge : isa.size ≤ idx := by omega
+      have hdrop : isa.toList.drop idx = [] := List.drop_eq_nil_of_le (by simpa using hge)
+      rw [clearRem1WordGo]
+      by_cases hz : rem = 0
+      · subst hz; simp
+      · have hzb : (rem == 0) = false := beq_false_of_ne hz
+        simp [hzb, show ¬ idx < isa.size by omega, hdrop]
+  | succ k ih =>
+      intro idx rem hk b hb
+      have hidx : idx < isa.size := by omega
+      have hdrop : isa.toList.drop idx = isa[idx] :: isa.toList.drop (idx + 1) := by
+        rw [List.drop_eq_getElem_cons (by simpa using hidx)]; simp
+      rw [clearRem1WordGo]
+      by_cases hz : rem = 0
+      · subst hz; simp
+      · have hzb : (rem == 0) = false := beq_false_of_ne hz
+        simp only [hzb, Bool.false_eq_true, ↓reduceIte, hidx, ↓reduceDIte]
+        rw [ih (idx + 1) _ (by omega) b hb, clearRemWord_testBit _ klo rem hb, hdrop,
+          List.all_cons, Bool.and_assoc]
+
+private def liveCount (rem : Array UInt64) : Nat :=
+  (rem.toList.filter (fun w => w != 0)).length
+
+private theorem countNZGo_eq (rem : Array UInt64) :
+    ∀ k i acc, rem.size - i = k →
+      countNZGo rem i acc = acc + ((rem.toList.drop i).filter (fun w => w != 0)).length := by
+  intro k
+  induction k with
+  | zero =>
+      intro i acc hk
+      have hge : rem.size ≤ i := by omega
+      have hdrop : rem.toList.drop i = [] := List.drop_eq_nil_of_le (by simpa using hge)
+      rw [countNZGo, dite_eq_right (by omega), hdrop]; simp
+  | succ k ih =>
+      intro i acc hk
+      have hi : i < rem.size := by omega
+      have hdrop : rem.toList.drop i = rem[i] :: rem.toList.drop (i + 1) := by
+        rw [List.drop_eq_getElem_cons (by simpa using hi)]; simp
+      rw [countNZGo, dite_eq_left hi, hdrop, ih (i + 1) _ (by omega)]
+      by_cases hw : rem[i] = 0
+      · have hb1 : (rem[i] == 0) = true := by simp [hw]
+        have hb2 : (rem[i] != 0) = false := by simp [hw]
+        simp [hb1, hb2]
+      · have hb1 : (rem[i] == 0) = false := beq_false_of_ne hw
+        have hb2 : (rem[i] != 0) = true := by simp [bne, hb1]
+        simp only [hb1, Bool.false_eq_true, ↓reduceIte, List.filter_cons, hb2, List.length_cons]
+        omega
+
+private theorem countNZGo_full (rem : Array UInt64) :
+    countNZGo rem 0 0 = liveCount rem := by
+  simpa [liveCount] using countNZGo_eq rem rem.size 0 0 (by omega)
+
+private theorem liveCount_zero_bitsetMem {rem : Array UInt64}
+    (h0 : liveCount rem = 0) (n : Nat) : bitsetMem rem n = false := by
+  rw [bitsetMem_eq_false_iff]
+  intro w hw
+  have hmem : w ∈ rem.toList := by
+    rw [← Array.getElem?_toList] at hw
+    exact List.mem_of_getElem? hw
+  have hw0 : w = 0 := Classical.byContradiction fun hne => by
+    have hfilt : w ∈ rem.toList.filter (fun x => x != 0) :=
+      List.mem_filter.mpr ⟨hmem, by simp [bne, beq_false_of_ne hne]⟩
+    have hpos : 0 < (rem.toList.filter (fun x => x != 0)).length :=
+      List.length_pos_of_mem hfilt
+    unfold liveCount at h0; omega
+  subst hw0; simp
+
+private theorem list_filter_nz_set :
+    ∀ (l : List UInt64) (wi : Nat) (hwi : wi < l.length) (hne : l[wi] ≠ 0) (w' : UInt64),
+      ((l.set wi w').filter (fun w => w != 0)).length =
+        if w' == 0 then (l.filter (fun w => w != 0)).length - 1
+        else (l.filter (fun w => w != 0)).length
+  | [], wi, hwi, _, _ => by simp at hwi
+  | x :: xs, 0, _, hne, w' => by
+      have hxne : x ≠ 0 := by simpa using hne
+      have hne_b : (x != 0) = true := by simp [bne, beq_false_of_ne hxne]
+      by_cases hw' : w' = 0
+      · have hb1 : (w' == 0) = true := by simp [hw']
+        have hb2 : (w' != 0) = false := by simp [hw']
+        simp [List.set, List.filter_cons, hne_b, hb1, hb2]
+      · have hb1 : (w' == 0) = false := beq_false_of_ne hw'
+        have hb2 : (w' != 0) = true := by simp [bne, hb1]
+        simp [List.set, List.filter_cons, hne_b, hb1, hb2]
+  | x :: xs, wi + 1, hwi, hne, w' => by
+      have hwi' : wi < xs.length := by simpa using hwi
+      have hne' : xs[wi] ≠ 0 := by simpa using hne
+      have ih := list_filter_nz_set xs wi hwi' hne' w'
+      have hpos : 0 < (xs.filter (fun w => w != 0)).length := by
+        have hmem : xs[wi] ∈ xs.filter (fun w => w != 0) :=
+          List.mem_filter.mpr ⟨List.getElem_mem hwi', by simp [bne, beq_false_of_ne hne']⟩
+        exact List.length_pos_of_mem hmem
+      simp only [List.set, List.filter_cons]
+      by_cases hx : (x != 0) = true
+      · simp only [hx, ↓reduceIte, List.length_cons, ih]
+        by_cases hw' : (w' == 0) = true <;> simp [hw'] <;> omega
+      · simp [hx, ih]
+
+private theorem liveCount_set {rem : Array UInt64} {wi : Nat} (hwi : wi < rem.size)
+    (hne : rem[wi] ≠ 0) (w' : UInt64) :
+    liveCount (rem.set wi w') = if w' == 0 then liveCount rem - 1 else liveCount rem := by
+  unfold liveCount
+  rw [Array.toList_set]
+  exact list_filter_nz_set rem.toList wi (by simpa using hwi) (by simpa using hne) w'
+
+private theorem clearRemRangeGo_spec (dj : DomC) (klo : Int) (stop : Nat) :
+    ∀ (k wi : Nat) (rem : Array UInt64) (live : Nat),
+      stop - wi = k → live = liveCount rem →
+      let res := clearRemRangeGo dj klo wi stop rem live
+      res.1.size = rem.size ∧
+      res.2 = liveCount res.1 ∧
+      (∀ n, bitsetMem res.1 n =
+        if wi ≤ n / 64 ∧ n / 64 < stop then
+          bitsetMem rem n && !(dj.memIntView (klo + (n : Int)))
+        else bitsetMem rem n) := by
+  intro k
+  induction k with
+  | zero =>
+      intro wi rem live hk hlive
+      dsimp only
+      rw [clearRemRangeGo]
+      by_cases hl0 : live = 0
+      · subst hl0
+        simp only [beq_self_eq_true, ↓reduceIte]
+        refine ⟨by simp, hlive, fun n => ?_⟩
+        have hf := liveCount_zero_bitsetMem hlive.symm n
+        split <;> simp [hf]
+      · have hlb : (live == 0) = false := beq_false_of_ne hl0
+        simp only [hlb, Bool.false_eq_true, ↓reduceIte, show ¬ wi < stop by omega, ↓reduceDIte]
+        refine ⟨by simp, hlive, fun n => ?_⟩
+        have hnot : ¬ (wi ≤ n / 64 ∧ n / 64 < stop) := by omega
+        simp [hnot]
+  | succ k ih =>
+      intro wi rem live hk hlive
+      dsimp only
+      have hwi_stop : wi < stop := by omega
+      rw [clearRemRangeGo]
+      by_cases hl0 : live = 0
+      · subst hl0
+        simp only [beq_self_eq_true, ↓reduceIte]
+        refine ⟨by simp, hlive, fun n => ?_⟩
+        have hf := liveCount_zero_bitsetMem hlive.symm n
+        split <;> simp [hf]
+      · have hlb : (live == 0) = false := beq_false_of_ne hl0
+        simp only [hlb, Bool.false_eq_true, ↓reduceIte, hwi_stop, ↓reduceDIte]
+        by_cases hwi : wi < rem.size
+        · simp only [hwi, ↓reduceDIte]
+          by_cases hw0 : rem[wi] = 0
+          · have hwb : (rem[wi] == 0) = true := by simp [hw0]
+            simp only [hwb, ↓reduceIte]
+            obtain ⟨hsz, hlc, hmem⟩ := ih (wi + 1) rem live (by omega) hlive
+            refine ⟨hsz, hlc, fun n => ?_⟩
+            rw [hmem n]
+            by_cases hqeq : n / 64 = wi
+            · have hlt1 : ¬ (wi + 1 ≤ n / 64 ∧ n / 64 < stop) := by omega
+              have hlt0 : wi ≤ n / 64 ∧ n / 64 < stop := by omega
+              rw [ite_eq_right hlt1, ite_eq_left hlt0]
+              have hb : n % 64 < 64 := Nat.mod_lt n (by omega)
+              have hqb : wi * 64 + n % 64 = n := by omega
+              have hbf : bitsetMem rem n = false := by
+                rw [show bitsetMem rem n = bitsetMem rem (wi * 64 + n % 64) by rw [hqb],
+                  ← bitsetMem_getD_eq rem wi (n % 64) hb]
+                have hget : rem.getD wi 0 = rem[wi] := by simp [Array.getD, hwi]
+                rw [hget, hw0]; simp
+              rw [hbf, Bool.false_and]
+            · have hiff : (wi + 1 ≤ n / 64 ∧ n / 64 < stop) ↔ (wi ≤ n / 64 ∧ n / 64 < stop) := by omega
+              by_cases hc : wi ≤ n / 64 ∧ n / 64 < stop
+              · rw [ite_eq_left (hiff.mpr hc), ite_eq_left hc]
+              · rw [ite_eq_right (fun h => hc (hiff.mp h)), ite_eq_right hc]
+          · have hwb : (rem[wi] == 0) = false := beq_false_of_ne hw0
+            simp only [hwb, Bool.false_eq_true, ↓reduceIte]
+            let w' := clearRemWord dj (klo + ((wi * 64 : Nat) : Int)) rem[wi]
+            have hw'_mem : ∀ m, m / 64 = wi →
+                w'.toNat.testBit (m % 64) =
+                  (bitsetMem rem m && !(dj.memIntView (klo + (m : Int)))) := by
+              intro m hqwi
+              have hb : m % 64 < 64 := Nat.mod_lt m (by omega)
+              have hqb : wi * 64 + m % 64 = m := by omega
+              rw [show bitsetMem rem m = bitsetMem rem (wi * 64 + m % 64) by rw [hqb],
+                ← bitsetMem_getD_eq rem wi (m % 64) hb]
+              have hget : rem.getD wi 0 = rem[wi] := by simp [Array.getD, hwi]
+              rw [hget]
+              have hadd : klo + ((wi * 64 : Nat) : Int) + (m % 64 : Int) = klo + (m : Int) := by omega
+              rw [← hadd]
+              exact clearRemWord_testBit dj _ rem[wi] hb
+            by_cases hweq : w' = rem[wi]
+            · have hwb' : (w' == rem[wi]) = true := by simp [hweq]
+              rw [ite_eq_left hwb']
+              obtain ⟨hsz, hlc, hmem⟩ := ih (wi + 1) rem live (by omega) hlive
+              refine ⟨hsz, hlc, fun n => ?_⟩
+              rw [hmem n]
+              by_cases hqeq : n / 64 = wi
+              · have hlt1 : ¬ (wi + 1 ≤ n / 64 ∧ n / 64 < stop) := by omega
+                have hlt0 : wi ≤ n / 64 ∧ n / 64 < stop := by omega
+                rw [ite_eq_right hlt1, ite_eq_left hlt0]
+                have hb : n % 64 < 64 := Nat.mod_lt n (by omega)
+                have hqb : wi * 64 + n % 64 = n := by omega
+                have hbm : bitsetMem rem n = w'.toNat.testBit (n % 64) := by
+                  rw [show bitsetMem rem n = bitsetMem rem (wi * 64 + n % 64) by rw [hqb],
+                    ← bitsetMem_getD_eq rem wi (n % 64) hb, hweq]
+                  have hget : rem.getD wi 0 = rem[wi] := by simp [Array.getD, hwi]
+                  rw [hget]
+                exact hbm.trans (hw'_mem n hqeq)
+              · have hiff : (wi + 1 ≤ n / 64 ∧ n / 64 < stop) ↔ (wi ≤ n / 64 ∧ n / 64 < stop) := by omega
+                by_cases hc : wi ≤ n / 64 ∧ n / 64 < stop
+                · rw [ite_eq_left (hiff.mpr hc), ite_eq_left hc]
+                · rw [ite_eq_right (fun h => hc (hiff.mp h)), ite_eq_right hc]
+            · have hwb' : (w' == rem[wi]) = false := beq_false_of_ne hweq
+              have hnot : ¬ (w' == rem[wi]) = true := by simp [hwb']
+              rw [ite_eq_right hnot]
+              have hlive' : (if (w' == 0) = true then live - 1 else live) = liveCount (rem.set wi w') := by
+                rw [liveCount_set hwi hw0 w', hlive]
+              obtain ⟨hsz, hlc, hmem⟩ := ih (wi + 1) (rem.set wi w') _ (by omega) hlive'
+              rw [Array.size_set] at hsz
+              refine ⟨hsz, hlc, fun n => ?_⟩
+              rw [hmem n]
+              have hset_mem : bitsetMem (rem.set wi w') n =
+                  if n / 64 = wi then bitsetMem rem n && !(dj.memIntView (klo + (n : Int)))
+                  else bitsetMem rem n := by
+                have hb : n % 64 < 64 := Nat.mod_lt n (by omega)
+                have hqb : (n / 64) * 64 + n % 64 = n := by omega
+                by_cases hqwi : n / 64 = wi
+                · simp only [hqwi, ↓reduceIte]
+                  have hqb' : wi * 64 + n % 64 = n := by omega
+                  rw [show bitsetMem (rem.set wi w') n = bitsetMem (rem.set wi w') (wi * 64 + n % 64) by rw [hqb'],
+                    ← bitsetMem_getD_eq (rem.set wi w') wi (n % 64) hb]
+                  have hget' : (rem.set wi w').getD wi 0 = w' := by
+                    simp [Array.getD, hwi]
+                  rw [hget']
+                  exact hw'_mem n hqwi
+                · simp only [hqwi, ↓reduceIte]
+                  rw [show bitsetMem (rem.set wi w') n = bitsetMem (rem.set wi w') ((n / 64) * 64 + n % 64) by rw [hqb],
+                    show bitsetMem rem n = bitsetMem rem ((n / 64) * 64 + n % 64) by rw [hqb],
+                    ← bitsetMem_getD_eq (rem.set wi w') (n / 64) (n % 64) hb,
+                    ← bitsetMem_getD_eq rem (n / 64) (n % 64) hb]
+                  by_cases hqlt : n / 64 < rem.size
+                  · have hget' : (rem.set wi w').getD (n / 64) 0 = rem[n / 64] := by
+                      rw [Array.getD, dite_eq_left (by simp [hqlt])]
+                      exact Array.getElem_set_ne hwi hqlt (Ne.symm hqwi)
+                    have hget : rem.getD (n / 64) 0 = rem[n / 64] := by simp [Array.getD, hqlt]
+                    rw [hget', hget]
+                  · simp [Array.getD, hqlt]
+              rw [hset_mem]
+              by_cases hqeq : n / 64 = wi
+              · have hlt1 : ¬ (wi + 1 ≤ n / 64 ∧ n / 64 < stop) := by omega
+                have hlt0 : wi ≤ n / 64 ∧ n / 64 < stop := by omega
+                rw [ite_eq_right hlt1, ite_eq_left hlt0, ite_eq_left hqeq]
+              · have hiff : (wi + 1 ≤ n / 64 ∧ n / 64 < stop) ↔ (wi ≤ n / 64 ∧ n / 64 < stop) := by omega
+                rw [ite_eq_right hqeq]
+                by_cases hc : wi ≤ n / 64 ∧ n / 64 < stop
+                · rw [ite_eq_left (hiff.mpr hc), ite_eq_left hc]
+                · rw [ite_eq_right (fun h => hc (hiff.mp h)), ite_eq_right hc]
+        · simp only [hwi, ↓reduceDIte]
+          refine ⟨by simp, hlive, fun n => ?_⟩
+          by_cases hc : wi ≤ n / 64 ∧ n / 64 < stop
+          · rw [ite_eq_left hc]
+            have hrem0 : bitsetMem rem n = false := by
+              rw [bitsetMem_eq_false_iff]; intro w hw
+              rw [Array.getElem?_eq_none (by omega)] at hw; cases hw
+            rw [hrem0, Bool.false_and]
+          · rw [ite_eq_right hc]
+
+private theorem clearRemBoundsRangeGo_eq_range (jlo jhi klo : Int) (stop : Nat) :
+    ∀ (k wi : Nat) (rem : Array UInt64) (live : Nat),
+      stop - wi = k →
+      clearRemBoundsRangeGo jlo jhi klo wi stop rem live =
+        clearRemRangeGo (.bounds jlo jhi) klo wi stop rem live := by
+  intro k
+  induction k with
+  | zero =>
+      intro wi rem live hk
+      rw [clearRemBoundsRangeGo, clearRemRangeGo]
+      by_cases hl0 : live = 0
+      · subst hl0; simp
+      · have hlb : (live == 0) = false := beq_false_of_ne hl0
+        simp [hlb, show ¬ wi < stop by omega]
+  | succ k ih =>
+      intro wi rem live hk
+      have hwi_stop : wi < stop := by omega
+      rw [clearRemBoundsRangeGo, clearRemRangeGo]
+      by_cases hl0 : live = 0
+      · subst hl0; simp
+      · have hlb : (live == 0) = false := beq_false_of_ne hl0
+        simp only [hlb, Bool.false_eq_true, ↓reduceIte, hwi_stop, ↓reduceDIte]
+        by_cases hwi : wi < rem.size
+        · simp only [hwi, ↓reduceDIte]
+          by_cases hw0 : rem[wi] = 0
+          · have hwb : (rem[wi] == 0) = true := by simp [hw0]
+            simp only [hwb, ↓reduceIte]
+            exact ih (wi + 1) rem live (by omega)
+          · have hwb : (rem[wi] == 0) = false := beq_false_of_ne hw0
+            simp only [hwb, Bool.false_eq_true, ↓reduceIte]
+            have hw'_eq :
+                (if jlo ≤ klo + ((wi * 64 : Nat) : Int) && klo + ((wi * 64 : Nat) : Int) + 63 ≤ jhi then 0
+                 else rem[wi] &&& ~~~boundsWindowWord jlo jhi (klo + ((wi * 64 : Nat) : Int))) =
+                clearRemWord (.bounds jlo jhi) (klo + ((wi * 64 : Nat) : Int)) rem[wi] := by
+              unfold clearRemWord; dsimp only
+              by_cases hfull : jlo ≤ klo + ((wi * 64 : Nat) : Int) ∧ klo + ((wi * 64 : Nat) : Int) + 63 ≤ jhi
+              · have hcond : (decide (jlo ≤ klo + ((wi * 64 : Nat) : Int)) &&
+                    decide (klo + ((wi * 64 : Nat) : Int) + 63 ≤ jhi)) = true := by
+                  simp only [Bool.and_eq_true, decide_eq_true_eq]; exact hfull
+                rw [ite_eq_left hcond]
+                unfold boundsWindowWord
+                have hnot : (decide (jhi < jlo) || decide (jhi < klo + ((wi * 64 : Nat) : Int)) ||
+                    decide (klo + ((wi * 64 : Nat) : Int) + 63 < jlo)) = false := by
+                  simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not]; omega
+                rw [hnot]; simp only [Bool.false_eq_true, ↓reduceIte]
+                rw [ite_eq_left hfull.1, ite_eq_left hfull.2]
+                have hcomp : ~~~(rangeMask 0 63) = 0 := by decide
+                rw [hcomp]
+                have hz : rem[wi] &&& (0 : UInt64) = 0 := by
+                  apply UInt64.eq_of_toBitVec_eq; simp
+                exact hz.symm
+              · have hcond : (decide (jlo ≤ klo + ((wi * 64 : Nat) : Int)) &&
+                    decide (klo + ((wi * 64 : Nat) : Int) + 63 ≤ jhi)) = false := by
+                  simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]
+                  by_cases h1 : jlo ≤ klo + ((wi * 64 : Nat) : Int)
+                  · right; intro h2; exact hfull ⟨h1, h2⟩
+                  · left; exact h1
+                rw [hcond]; rfl
+            rw [hw'_eq]
+            by_cases hweq : (clearRemWord (.bounds jlo jhi) (klo + ((wi * 64 : Nat) : Int)) rem[wi] == rem[wi]) = true
+            · rw [ite_eq_left hweq, ite_eq_left hweq]; exact ih (wi + 1) rem live (by omega)
+            · rw [ite_eq_right hweq, ite_eq_right hweq]; exact ih (wi + 1) _ _ (by omega)
+        · simp [hwi]
+
+private theorem clearRemBitsetAlignedGo_eq_range (klo : Int) (jwords : Array UInt64) (stop : Nat)
+    (hstop : stop ≤ jwords.size) :
+    ∀ (k wi : Nat) (rem : Array UInt64) (live : Nat),
+      stop - wi = k →
+      clearRemBitsetAlignedGo jwords wi stop rem live =
+        clearRemRangeGo (.bitset klo jwords) klo wi stop rem live := by
+  intro k
+  induction k with
+  | zero =>
+      intro wi rem live hk
+      rw [clearRemBitsetAlignedGo, clearRemRangeGo]
+      by_cases hl0 : live = 0
+      · subst hl0; simp
+      · have hlb : (live == 0) = false := beq_false_of_ne hl0
+        simp [hlb, show ¬ wi < stop by omega]
+  | succ k ih =>
+      intro wi rem live hk
+      have hwi_stop : wi < stop := by omega
+      have hwi_j : wi < jwords.size := by omega
+      rw [clearRemBitsetAlignedGo, clearRemRangeGo]
+      by_cases hl0 : live = 0
+      · subst hl0; simp
+      · have hlb : (live == 0) = false := beq_false_of_ne hl0
+        simp only [hlb, Bool.false_eq_true, ↓reduceIte, hwi_stop, ↓reduceDIte]
+        by_cases hwi : wi < rem.size
+        · simp only [hwi, hwi_j, ↓reduceDIte]
+          by_cases hw0 : rem[wi] = 0
+          · have hwb : (rem[wi] == 0) = true := by simp [hw0]
+            simp only [hwb, ↓reduceIte]
+            exact ih (wi + 1) rem live (by omega)
+          · have hwb : (rem[wi] == 0) = false := beq_false_of_ne hw0
+            simp only [hwb, Bool.false_eq_true, ↓reduceIte]
+            have hbw : bitsetWindowWord klo jwords (klo + ((wi * 64 : Nat) : Int)) = jwords[wi] := by
+              unfold bitsetWindowWord
+              have hoff : klo + ((wi * 64 : Nat) : Int) - klo = ((wi * 64 : Nat) : Int) := by omega
+              dsimp only; rw [hoff]
+              have hge : (0 : Int) ≤ ((wi * 64 : Nat) : Int) := by omega
+              rw [ite_eq_left hge]
+              have htoNat : (((wi * 64 : Nat) : Int)).toNat = wi * 64 := by omega
+              have hdiv : wi * 64 / 64 = wi := by omega
+              have hmod : wi * 64 % 64 = 0 := by omega
+              rw [htoNat, hdiv, hmod]
+              simp only [beq_self_eq_true, ↓reduceIte, Array.getD, hwi_j, ↓reduceDIte]
+              rfl
+            have hw'_eq : (rem[wi] &&& ~~~jwords[wi]) =
+                clearRemWord (.bitset klo jwords) (klo + ((wi * 64 : Nat) : Int)) rem[wi] := by
+              unfold clearRemWord; dsimp only; rw [hbw]
+            rw [hw'_eq]
+            by_cases hweq : (clearRemWord (.bitset klo jwords) (klo + ((wi * 64 : Nat) : Int)) rem[wi] == rem[wi]) = true
+            · rw [ite_eq_left hweq, ite_eq_left hweq]; exact ih (wi + 1) rem live (by omega)
+            · rw [ite_eq_right hweq, ite_eq_right hweq]; exact ih (wi + 1) _ _ (by omega)
+        · simp [hwi]
+
+private theorem clearRemMultiSlot_spec (dj : DomC) (klo : Int)
+    (rem : Array UInt64) (live : Nat) (hlive : live = liveCount rem) :
+    let res := clearRemMultiSlot dj klo rem live
+    res.2 = liveCount res.1 ∧
+    (∀ n, bitsetMem res.1 n = (bitsetMem rem n && !(dj.memIntView (klo + (n : Int))))) := by
+  unfold clearRemMultiSlot
+  cases dj with
+  | bounds jlo jhi =>
+      dsimp only
+      by_cases hskip : (decide (jhi < jlo) || decide (jhi < klo)) = true
+      · simp only [hskip, ↓reduceIte]
+        refine ⟨hlive, fun n => ?_⟩
+        have hmem : (DomC.bounds jlo jhi).memIntView (klo + (n : Int)) = false := by
+          simp only [DomC.memIntView, DomC.mem, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+          simp only [Bool.or_eq_true, decide_eq_true_eq] at hskip; omega
+        rw [hmem, Bool.not_false, Bool.and_true]
+      · simp only [hskip, Bool.false_eq_true, ↓reduceIte]
+        have hok : jlo ≤ jhi ∧ klo ≤ jhi := by
+          simp only [Bool.or_eq_true, decide_eq_true_eq] at hskip; omega
+        let startWi := if jlo ≤ klo then 0 else ((jlo - klo).toNat) / 64
+        by_cases hge : rem.size ≤ startWi
+        · rw [ite_eq_left hge]
+          refine ⟨hlive, fun n => ?_⟩
+          by_cases hlt : n / 64 < rem.size
+          · have hkn : klo + (n : Int) < jlo := by
+              dsimp only [startWi] at hge
+              split at hge <;> omega
+            have hmem : (DomC.bounds jlo jhi).memIntView (klo + (n : Int)) = false := by
+              simp only [DomC.memIntView, DomC.mem, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+              left; omega
+            rw [hmem, Bool.not_false, Bool.and_true]
+          · have hrem0 : bitsetMem rem n = false := by
+              rw [bitsetMem_eq_false_iff]; intro w hw
+              rw [Array.getElem?_eq_none (by omega)] at hw; cases hw
+            rw [hrem0, Bool.false_and]
+        · rw [ite_eq_right hge]
+          let stopWi := min rem.size (((jhi - klo).toNat) / 64 + 1)
+          rw [clearRemBoundsRangeGo_eq_range jlo jhi klo stopWi (stopWi - startWi) startWi rem live rfl]
+          obtain ⟨_, hlc, hmem⟩ := clearRemRangeGo_spec (.bounds jlo jhi) klo stopWi
+            (stopWi - startWi) startWi rem live rfl hlive
+          refine ⟨hlc, fun n => ?_⟩
+          rw [hmem n]
+          by_cases hin : startWi ≤ n / 64 ∧ n / 64 < stopWi
+          · rw [ite_eq_left hin]
+          · rw [ite_eq_right hin]
+            by_cases h1 : n / 64 < startWi
+            · have hkn : klo + (n : Int) < jlo := by
+                dsimp only [startWi] at h1
+                split at h1 <;> omega
+              have hmf : (DomC.bounds jlo jhi).memIntView (klo + (n : Int)) = false := by
+                simp only [DomC.memIntView, DomC.mem, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+                left; omega
+              rw [hmf, Bool.not_false, Bool.and_true]
+            · have h2 : stopWi ≤ n / 64 := by omega
+              dsimp only [stopWi] at h2
+              by_cases hrem : rem.size ≤ n / 64
+              · have hrem0 : bitsetMem rem n = false := by
+                  rw [bitsetMem_eq_false_iff]; intro w hw
+                  rw [Array.getElem?_eq_none hrem] at hw; cases hw
+                rw [hrem0, Bool.false_and]
+              · have hhi : (jhi - klo).toNat / 64 + 1 ≤ n / 64 := by omega
+                have hmf : (DomC.bounds jlo jhi).memIntView (klo + (n : Int)) = false := by
+                  simp only [DomC.memIntView, DomC.mem, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+                  right; omega
+                rw [hmf, Bool.not_false, Bool.and_true]
+  | bitset jlo jwords =>
+      dsimp only
+      by_cases hemp : jwords.isEmpty = true
+      · simp only [hemp, ↓reduceIte]
+        have hsz0 : jwords.size = 0 := by simpa [Array.isEmpty] using hemp
+        refine ⟨hlive, fun n => ?_⟩
+        have hmf : (DomC.bitset jlo jwords).memIntView (klo + (n : Int)) = false := by
+          simp only [DomC.memIntView, DomC.mem]
+          split
+          · rfl
+          · rw [bitsetMem_eq_false_iff]; intro w hw
+            rw [Array.getElem?_eq_none (by omega)] at hw; cases hw
+        rw [hmf, Bool.not_false, Bool.and_true]
+      · have hpos : 0 < jwords.size := by
+          cases h : jwords.isEmpty
+          · have : jwords.size ≠ 0 := by simpa [Array.isEmpty] using h
+            omega
+          · exact absurd h hemp
+        simp only [hemp, Bool.false_eq_true, ↓reduceIte]
+        by_cases hal : (jlo == klo) = true
+        · have hjk : jlo = klo := beq_iff_eq.mp hal
+          subst hjk
+          simp only [hal, ↓reduceIte]
+          let stopWi := min rem.size jwords.size
+          rw [clearRemBitsetAlignedGo_eq_range jlo jwords stopWi (Nat.min_le_right _ _)
+            stopWi 0 rem live (by omega)]
+          obtain ⟨_, hlc, hmem⟩ := clearRemRangeGo_spec (.bitset jlo jwords) jlo stopWi
+            stopWi 0 rem live (by omega) hlive
+          refine ⟨hlc, fun n => ?_⟩
+          rw [hmem n]
+          by_cases hin : 0 ≤ n / 64 ∧ n / 64 < stopWi
+          · rw [ite_eq_left hin]
+          · rw [ite_eq_right hin]
+            by_cases hrem : rem.size ≤ n / 64
+            · have hrem0 : bitsetMem rem n = false := by
+                rw [bitsetMem_eq_false_iff]; intro w hw
+                rw [Array.getElem?_eq_none hrem] at hw; cases hw
+              rw [hrem0, Bool.false_and]
+            · have hgej : jwords.size ≤ n / 64 := by dsimp only [stopWi] at hin; omega
+              have hmf : (DomC.bitset jlo jwords).memIntView (jlo + (n : Int)) = false := by
+                simp only [DomC.memIntView, DomC.mem]
+                split
+                · rfl
+                · have htoNat : (jlo + (n : Int) - jlo).toNat = n := by omega
+                  rw [htoNat, bitsetMem_eq_false_iff]; intro w hw
+                  rw [Array.getElem?_eq_none hgej] at hw; cases hw
+              rw [hmf, Bool.not_false, Bool.and_true]
+        · simp only [hal, Bool.false_eq_true, ↓reduceIte]
+          by_cases hbelow : jlo + ((jwords.size * 64 : Nat) : Int) ≤ klo
+          · simp only [hbelow, ↓reduceIte]
+            refine ⟨hlive, fun n => ?_⟩
+            have hmf : (DomC.bitset jlo jwords).memIntView (klo + (n : Int)) = false := by
+              simp only [DomC.memIntView, DomC.mem]
+              split
+              · rfl
+              · rw [bitsetMem_eq_false_iff]; intro w hw
+                rw [Array.getElem?_eq_none (by omega)] at hw; cases hw
+            rw [hmf, Bool.not_false, Bool.and_true]
+          · simp only [hbelow, ↓reduceIte]
+            let startWi := if jlo ≤ klo then 0 else ((jlo - klo).toNat) / 64
+            by_cases hge : rem.size ≤ startWi
+            · rw [ite_eq_left hge]
+              refine ⟨hlive, fun n => ?_⟩
+              by_cases hlt : n / 64 < rem.size
+              · have hkn : klo + (n : Int) < jlo := by
+                  dsimp only [startWi] at hge
+                  split at hge <;> omega
+                have hmf : (DomC.bitset jlo jwords).memIntView (klo + (n : Int)) = false := by
+                  simp only [DomC.memIntView, DomC.mem]
+                  split
+                  · rfl
+                  · omega
+                rw [hmf, Bool.not_false, Bool.and_true]
+              · have hrem0 : bitsetMem rem n = false := by
+                  rw [bitsetMem_eq_false_iff]; intro w hw
+                  rw [Array.getElem?_eq_none (by omega)] at hw; cases hw
+                rw [hrem0, Bool.false_and]
+            · rw [ite_eq_right hge]
+              let stopWi := min rem.size
+                (((jlo + ((jwords.size * 64 : Nat) : Int) - 1 - klo).toNat) / 64 + 1)
+              obtain ⟨_, hlc, hmem⟩ := clearRemRangeGo_spec (.bitset jlo jwords) klo stopWi
+                (stopWi - startWi) startWi rem live rfl hlive
+              refine ⟨hlc, fun n => ?_⟩
+              rw [hmem n]
+              by_cases hin : startWi ≤ n / 64 ∧ n / 64 < stopWi
+              · rw [ite_eq_left hin]
+              · rw [ite_eq_right hin]
+                by_cases h1 : n / 64 < startWi
+                · have hkn : klo + (n : Int) < jlo := by
+                    dsimp only [startWi] at h1
+                    split at h1 <;> omega
+                  have hmf : (DomC.bitset jlo jwords).memIntView (klo + (n : Int)) = false := by
+                    simp only [DomC.memIntView, DomC.mem]
+                    split
+                    · rfl
+                    · omega
+                  rw [hmf, Bool.not_false, Bool.and_true]
+                · by_cases hrem : rem.size ≤ n / 64
+                  · have hrem0 : bitsetMem rem n = false := by
+                      rw [bitsetMem_eq_false_iff]; intro w hw
+                      rw [Array.getElem?_eq_none hrem] at hw; cases hw
+                    rw [hrem0, Bool.false_and]
+                  · have hhi : (jlo + ((jwords.size * 64 : Nat) : Int) - 1 - klo).toNat / 64 + 1 ≤ n / 64 := by
+                      dsimp only [stopWi] at hin; omega
+                    have hmf : (DomC.bitset jlo jwords).memIntView (klo + (n : Int)) = false := by
+                      simp only [DomC.memIntView, DomC.mem]
+                      split
+                      · rfl
+                      · rw [bitsetMem_eq_false_iff]; intro w hw
+                        rw [Array.getElem?_eq_none (by omega)] at hw; cases hw
+                    rw [hmf, Bool.not_false, Bool.and_true]
+  | bool bits =>
+      dsimp only
+      by_cases hskip : ((bits &&& 3 == 0) || decide (1 < klo)) = true
+      · simp only [hskip, ↓reduceIte]
+        refine ⟨hlive, fun n => ?_⟩
+        have hmf : (DomC.bool bits).memIntView (klo + (n : Int)) = false := by
+          simp only [DomC.memIntView, DomC.mem]
+          simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at hskip
+          rcases hskip with hb0 | h1
+          · have h1b : bits &&& 1 = 0 := by revert bits hb0; decide
+            have h2b : bits &&& 2 = 0 := by revert bits hb0; decide
+            split <;> simp [h1b, h2b]
+          · have hne0 : ¬ (klo + (n : Int) = 0) := by omega
+            have hne1 : ¬ (klo + (n : Int) = 1) := by omega
+            simp [hne0, hne1]
+        rw [hmf, Bool.not_false, Bool.and_true]
+      · simp only [hskip, Bool.false_eq_true, ↓reduceIte]
+        have hk1 : klo ≤ 1 := by
+          simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at hskip; omega
+        let startWi := if 0 ≤ klo then 0 else ((0 - klo).toNat) / 64
+        by_cases hge : rem.size ≤ startWi
+        · rw [ite_eq_left hge]
+          refine ⟨hlive, fun n => ?_⟩
+          by_cases hlt : n / 64 < rem.size
+          · have hkn : klo + (n : Int) < 0 := by
+              dsimp only [startWi] at hge
+              split at hge <;> omega
+            have hmf : (DomC.bool bits).memIntView (klo + (n : Int)) = false := by
+              simp only [DomC.memIntView, DomC.mem]
+              have hne0 : ¬ (klo + (n : Int) = 0) := by omega
+              have hne1 : ¬ (klo + (n : Int) = 1) := by omega
+              simp [hne0, hne1]
+            rw [hmf, Bool.not_false, Bool.and_true]
+          · have hrem0 : bitsetMem rem n = false := by
+              rw [bitsetMem_eq_false_iff]; intro w hw
+              rw [Array.getElem?_eq_none (by omega)] at hw; cases hw
+            rw [hrem0, Bool.false_and]
+        · rw [ite_eq_right hge]
+          let stopWi := min rem.size (((1 - klo).toNat) / 64 + 1)
+          obtain ⟨_, hlc, hmem⟩ := clearRemRangeGo_spec (.bool bits) klo stopWi
+            (stopWi - startWi) startWi rem live rfl hlive
+          refine ⟨hlc, fun n => ?_⟩
+          rw [hmem n]
+          by_cases hin : startWi ≤ n / 64 ∧ n / 64 < stopWi
+          · rw [ite_eq_left hin]
+          · rw [ite_eq_right hin]
+            by_cases h1 : n / 64 < startWi
+            · have hkn : klo + (n : Int) < 0 := by
+                dsimp only [startWi] at h1
+                split at h1 <;> omega
+              have hmf : (DomC.bool bits).memIntView (klo + (n : Int)) = false := by
+                simp only [DomC.memIntView, DomC.mem]
+                have hne0 : ¬ (klo + (n : Int) = 0) := by omega
+                have hne1 : ¬ (klo + (n : Int) = 1) := by omega
+                simp [hne0, hne1]
+              rw [hmf, Bool.not_false, Bool.and_true]
+            · by_cases hrem : rem.size ≤ n / 64
+              · have hrem0 : bitsetMem rem n = false := by
+                  rw [bitsetMem_eq_false_iff]; intro w hw
+                  rw [Array.getElem?_eq_none hrem] at hw; cases hw
+                rw [hrem0, Bool.false_and]
+              · have hhi : (1 - klo).toNat / 64 + 1 ≤ n / 64 := by
+                  dsimp only [stopWi] at hin; omega
+                have hmf : (DomC.bool bits).memIntView (klo + (n : Int)) = false := by
+                  simp only [DomC.memIntView, DomC.mem]
+                  have hne0 : ¬ (klo + (n : Int) = 0) := by omega
+                  have hne1 : ¬ (klo + (n : Int) = 1) := by omega
+                  simp [hne0, hne1]
+                rw [hmf, Bool.not_false, Bool.and_true]
+  | boundsHoles lo hi holes =>
+      dsimp only
+      obtain ⟨_, hlc, hmem⟩ := clearRemRangeGo_spec (.boundsHoles lo hi holes) klo rem.size
+        rem.size 0 rem live (by omega) hlive
+      refine ⟨hlc, fun n => ?_⟩
+      rw [hmem n]
+      by_cases hlt : n / 64 < rem.size
+      · rw [ite_eq_left ⟨Nat.zero_le _, hlt⟩]
+      · rw [ite_eq_right (fun h => hlt h.2)]
+        have hrem0 : bitsetMem rem n = false := by
+          rw [bitsetMem_eq_false_iff]; intro w hw
+          rw [Array.getElem?_eq_none (by omega)] at hw; cases hw
+        rw [hrem0, Bool.false_and]
+  | sparse values =>
+      dsimp only
+      obtain ⟨_, hlc, hmem⟩ := clearRemRangeGo_spec (.sparse values) klo rem.size
+        rem.size 0 rem live (by omega) hlive
+      refine ⟨hlc, fun n => ?_⟩
+      rw [hmem n]
+      by_cases hlt : n / 64 < rem.size
+      · rw [ite_eq_left ⟨Nat.zero_le _, hlt⟩]
+      · rw [ite_eq_right (fun h => hlt h.2)]
+        have hrem0 : bitsetMem rem n = false := by
+          rw [bitsetMem_eq_false_iff]; intro w hw
+          rw [Array.getElem?_eq_none (by omega)] at hw; cases hw
+        rw [hrem0, Bool.false_and]
+
+private theorem bitsetMem_clearRemMultiGo (doms : Array DomC) (isa : Array Nat) (klo : Int) :
+    ∀ k idx rem live, isa.size - idx = k → live = liveCount rem →
+      ∀ n, bitsetMem (clearRemMultiGo doms isa klo idx rem live) n =
+        (bitsetMem rem n &&
+          (isa.toList.drop idx).all (fun j => !(doms.getD j DomC.empty).memIntView (klo + (n : Int)))) := by
+  intro k
+  induction k with
+  | zero =>
+      intro idx rem live hk hlive n
+      have hge : isa.size ≤ idx := by omega
+      have hdrop : isa.toList.drop idx = [] := List.drop_eq_nil_of_le (by simpa using hge)
+      rw [clearRemMultiGo]
+      by_cases hl0 : live = 0
+      · subst hl0
+        simp only [beq_self_eq_true, ↓reduceIte, hdrop, List.all_nil, Bool.and_true]
+        rw [liveCount_zero_bitsetMem hlive.symm n, bitsetMem_eq_false_iff]
+        intro w hw; simp at hw
+      · have hlb : (live == 0) = false := beq_false_of_ne hl0
+        simp [hlb, show ¬ idx < isa.size by omega, hdrop]
+  | succ k ih =>
+      intro idx rem live hk hlive n
+      have hidx : idx < isa.size := by omega
+      have hdrop : isa.toList.drop idx = isa[idx] :: isa.toList.drop (idx + 1) := by
+        rw [List.drop_eq_getElem_cons (by simpa using hidx)]; simp
+      rw [clearRemMultiGo]
+      by_cases hl0 : live = 0
+      · subst hl0
+        simp only [beq_self_eq_true, ↓reduceIte]
+        rw [liveCount_zero_bitsetMem hlive.symm n, Bool.false_and, bitsetMem_eq_false_iff]
+        intro w hw; simp at hw
+      · have hlb : (live == 0) = false := beq_false_of_ne hl0
+        simp only [hlb, Bool.false_eq_true, ↓reduceIte, hidx, ↓reduceDIte]
+        obtain ⟨hlc, hslot⟩ := clearRemMultiSlot_spec (doms.getD isa[idx] DomC.empty) klo rem live hlive
+        rw [ih (idx + 1) _ _ (by omega) hlc n, hslot n, hdrop, List.all_cons, Bool.and_assoc]
+
+private theorem avieNegNeReasonGo_eq (isa : Array Nat) (w : Int) :
+    ∀ i (hi : i ≤ isa.size) acc,
+      avieNegNeReasonGo isa w i hi acc =
+        (isa.toList.take i).map (fun j => negNe j w) ++ acc := by
+  intro i
+  induction i with
+  | zero => intro hi acc; simp [avieNegNeReasonGo]
+  | succ i ih =>
+      intro hi acc
+      rw [avieNegNeReasonGo, ih (by omega)]
+      have htake : isa.toList.take (i + 1) = isa.toList.take i ++ [isa[i]'(by omega)] := by
+        rw [List.take_succ, Array.getElem?_toList, Array.getElem?_eq_getElem (by omega)]
+        simp
+      rw [htake, List.map_append, List.map_singleton, List.append_assoc]
+      rfl
+
+private theorem avieNegNeReasonGo_full (is : List Nat) (w : Int) :
+    avieNegNeReasonGo is.toArray w is.toArray.size (Nat.le_refl _) [] =
+      is.map (fun j => negNe j w) := by
+  rw [avieNegNeReasonGo_eq]
+  simp
+
+private theorem emitWordPrunesGo_eq (is : List Nat) (k : Nat) (wbase : Int) :
+    ∀ (m : Nat) (rem : UInt64) (acc : List (Literal × Clause)),
+      rem.toNat = m →
+      emitWordPrunesGo is.toArray k wbase rem acc =
+        (intCandidatesWordFast wbase rem []).map
+          (fun w => (posNe k w, posNe k w :: is.map (fun j => negNe j w))) ++ acc := by
+  intro m
+  induction m using Nat.strongRecOn with
+  | _ m ih =>
+      intro rem acc hm
+      by_cases hrem : rem = 0
+      · subst hrem
+        rw [emitWordPrunesGo, dif_pos (by rfl), intCandidatesWordFast, dif_pos (by rfl)]
+        rfl
+      · have hne : (rem == 0) = false := beq_false_of_ne hrem
+        rw [emitWordPrunesGo, dif_neg (by simp [hne])]
+        dsimp only
+        rw [avieNegNeReasonGo_full]
+        rw [ih (rem &&& (rem - 1)).toNat (by rw [← hm]; exact lowestBit_clear_lt hrem)
+          (rem &&& (rem - 1)) _ rfl]
+        conv => rhs; rw [intCandidatesWordFast, dif_neg (by simp [hne])]
+        dsimp only
+        have happ : ∀ (m' : Nat) (r' : UInt64) (a : List Int), r'.toNat = m' →
+            intCandidatesWordFast wbase r' a = intCandidatesWordFast wbase r' [] ++ a := by
+          intro m'
+          induction m' using Nat.strongRecOn with
+          | _ m' ih' =>
+              intro r' a hm'
+              by_cases hr' : r' = 0
+              · subst hr'
+                conv => lhs; rw [intCandidatesWordFast, dif_pos (by rfl)]
+                conv => rhs; rw [intCandidatesWordFast, dif_pos (by rfl)]
+                rfl
+              · have hne' : (r' == 0) = false := beq_false_of_ne hr'
+                conv => lhs; rw [intCandidatesWordFast, dif_neg (by simp [hne'])]
+                conv => rhs; rw [intCandidatesWordFast, dif_neg (by simp [hne'])]
+                dsimp only
+                rw [ih' (r' &&& (r' - 1)).toNat (by rw [← hm']; exact lowestBit_clear_lt hr')
+                  (r' &&& (r' - 1)) _ rfl]
+                rw [ih' (r' &&& (r' - 1)).toNat (by rw [← hm']; exact lowestBit_clear_lt hr')
+                  (r' &&& (r' - 1)) [wbase + (lowestBit r' : Int)] rfl]
+                simp [List.append_assoc]
+        conv => rhs; rw [happ (rem &&& (rem - 1)).toNat (rem &&& (rem - 1)) _ rfl]
+        simp [List.map_append, List.append_assoc]
+
+private theorem emitMultiPrunesGo_eq (is : List Nat) (k : Nat) (klo : Int) (rem : Array UInt64) :
+    ∀ k' wi acc, rem.size - wi = k' →
+      emitMultiPrunesGo is.toArray k klo rem wi acc =
+        (intCandidatesBitsetFastGo klo rem wi []).map
+          (fun w => (posNe k w, posNe k w :: is.map (fun j => negNe j w))) ++ acc := by
+  have happW : ∀ (m' : Nat) (r' : UInt64) (wb : Int) (a' : List Int), r'.toNat = m' →
+      intCandidatesWordFast wb r' a' = intCandidatesWordFast wb r' [] ++ a' := by
+    intro m'
+    induction m' using Nat.strongRecOn with
+    | _ m' ih' =>
+        intro r' wb a' hm'
+        by_cases hr' : r' = 0
+        · subst hr'
+          conv => lhs; rw [intCandidatesWordFast, dif_pos (by rfl)]
+          conv => rhs; rw [intCandidatesWordFast, dif_pos (by rfl)]
+          rfl
+        · have hne' : (r' == 0) = false := beq_false_of_ne hr'
+          conv => lhs; rw [intCandidatesWordFast, dif_neg (by simp [hne'])]
+          conv => rhs; rw [intCandidatesWordFast, dif_neg (by simp [hne'])]
+          dsimp only
+          rw [ih' (r' &&& (r' - 1)).toNat (by rw [← hm']; exact lowestBit_clear_lt hr')
+            (r' &&& (r' - 1)) wb _ rfl]
+          rw [ih' (r' &&& (r' - 1)).toNat (by rw [← hm']; exact lowestBit_clear_lt hr')
+            (r' &&& (r' - 1)) wb [wb + (lowestBit r' : Int)] rfl]
+          simp [List.append_assoc]
+  have happB : ∀ (k' wi : Nat) (a : List Int), rem.size - wi = k' →
+      intCandidatesBitsetFastGo klo rem wi a = intCandidatesBitsetFastGo klo rem wi [] ++ a := by
+    intro k'
+    induction k' with
+    | zero =>
+        intro wi a hk'
+        conv => lhs; rw [intCandidatesBitsetFastGo, dite_eq_right (by omega)]
+        conv => rhs; rw [intCandidatesBitsetFastGo, dite_eq_right (by omega)]
+        rfl
+    | succ k' ihB =>
+        intro wi a hk'
+        have hwi : wi < rem.size := by omega
+        conv => lhs; rw [intCandidatesBitsetFastGo, dite_eq_left hwi]
+        conv => rhs; rw [intCandidatesBitsetFastGo, dite_eq_left hwi]
+        dsimp only
+        by_cases hw : rem[wi] = 0
+        · simp only [hw, beq_self_eq_true, ↓reduceIte]
+          exact ihB (wi + 1) a (by omega)
+        · have hwb : (rem[wi] == 0) = false := beq_false_of_ne hw
+          simp only [hwb, Bool.false_eq_true, ↓reduceIte]
+          rw [happW (rem[wi]).toNat rem[wi] _ a rfl]
+          rw [ihB (wi + 1) _ (by omega)]
+          rw [ihB (wi + 1) (intCandidatesWordFast _ rem[wi] []) (by omega)]
+          simp [List.append_assoc]
+  intro k'
+  induction k' with
+  | zero =>
+      intro wi acc hk'
+      rw [emitMultiPrunesGo, dite_eq_right (by omega),
+        intCandidatesBitsetFastGo, dite_eq_right (by omega)]
+      rfl
+  | succ k' ih =>
+      intro wi acc hk'
+      have hwi : wi < rem.size := by omega
+      rw [emitMultiPrunesGo, dite_eq_left hwi]
+      conv => rhs; rw [intCandidatesBitsetFastGo, dite_eq_left hwi]
+      dsimp only
+      by_cases hw : rem[wi] = 0
+      · simp only [hw, beq_self_eq_true, ↓reduceIte]
+        exact ih (wi + 1) acc (by omega)
+      · have hwb : (rem[wi] == 0) = false := beq_false_of_ne hw
+        simp only [hwb, Bool.false_eq_true, ↓reduceIte]
+        rw [emitWordPrunesGo_eq is k _ (rem[wi]).toNat rem[wi] acc rfl]
+        rw [ih (wi + 1) _ (by omega)]
+        rw [happB (rem.size - (wi + 1)) (wi + 1) (intCandidatesWordFast _ rem[wi] []) rfl]
+        simp [List.map_append, List.append_assoc]
+
+private theorem pairwise_lt_eq_of_mem_iff {l1 l2 : List Int}
+    (hp1 : l1.Pairwise (· < ·)) (hp2 : l2.Pairwise (· < ·))
+    (hiff : ∀ x, x ∈ l1 ↔ x ∈ l2) : l1 = l2 := by
+  induction l1 generalizing l2 with
+  | nil =>
+      cases l2 with
+      | nil => rfl
+      | cons y ys =>
+          have := (hiff y).mpr (List.mem_cons_self)
+          simp at this
+  | cons x xs ih =>
+      cases l2 with
+      | nil =>
+          have := (hiff x).mp (List.mem_cons_self)
+          simp at this
+      | cons y ys =>
+          obtain ⟨hx, hpxs⟩ := List.pairwise_cons.mp hp1
+          obtain ⟨hy, hpys⟩ := List.pairwise_cons.mp hp2
+          have hxy : x = y := by
+            rcases List.mem_cons.mp ((hiff x).mp List.mem_cons_self) with rfl | hxin
+            · rfl
+            · rcases List.mem_cons.mp ((hiff y).mpr List.mem_cons_self) with rfl | hyin
+              · rfl
+              · have h1 := hy x hxin
+                have h2 := hx y hyin
+                omega
+          subst hxy
+          congr 1
+          apply ih hpxs hpys
+          intro z
+          constructor
+          · intro hzx
+            have hne : z ≠ x := fun h => by have := hx z hzx; omega
+            rcases List.mem_cons.mp ((hiff z).mp (List.mem_cons_of_mem x hzx)) with rfl | hzy
+            · exact (hne rfl).elim
+            · exact hzy
+          · intro hzy
+            have hne : z ≠ x := fun h => by have := hy z hzy; omega
+            rcases List.mem_cons.mp ((hiff z).mpr (List.mem_cons_of_mem x hzy)) with rfl | hzx
+            · exact (hne rfl).elim
+            · exact hzx
+
+private theorem intCandidatesWordGo_mem_and_gt (wbase : Int) (w : UInt64) :
+    ∀ (k i : Nat) (acc : List Int), 64 - i = k → i ≤ 64 →
+      acc.Pairwise (· > ·) →
+      (∀ x ∈ acc, x < wbase + (i : Int)) →
+      (intCandidatesWordGo wbase w k i acc).Pairwise (· > ·) ∧
+      (∀ x ∈ intCandidatesWordGo wbase w k i acc, x < wbase + 64) ∧
+      (∀ v, v ∈ intCandidatesWordGo wbase w k i acc ↔
+        v ∈ acc ∨ ∃ (b : Nat), i ≤ b ∧ b < 64 ∧ w.toNat.testBit b = true ∧ v = wbase + (b : Int)) := by
+  intro k
+  induction k with
+  | zero =>
+      intro i acc hk hi hp hlt
+      rw [intCandidatesWordGo.eq_1]
+      refine ⟨hp, fun x hx => by have := hlt x hx; omega, fun v => ?_⟩
+      constructor
+      · intro hv; exact Or.inl hv
+      · rintro (hv | ⟨b, hb1, hb2, _, _⟩)
+        · exact hv
+        · omega
+  | succ k ih =>
+      intro i acc hk hi hp hlt
+      have hi64 : i < 64 := by omega
+      rw [intCandidatesWordGo.eq_2]
+      by_cases hbit : ((w &&& u64bit i) != 0) = true
+      · rw [if_pos hbit]
+        have htb : w.toNat.testBit i = true := (uint64_and_u64bit_ne_zero_iff w hi64).mp hbit
+        have hp' : ((wbase + (i : Int)) :: acc).Pairwise (· > ·) :=
+          List.pairwise_cons.mpr ⟨fun x hx => by have := hlt x hx; omega, hp⟩
+        have hlt' : ∀ x ∈ (wbase + (i : Int)) :: acc, x < wbase + ((i + 1 : Nat) : Int) := by
+          intro x hx
+          rcases List.mem_cons.mp hx with rfl | hx
+          · omega
+          · have := hlt x hx; omega
+        obtain ⟨hp_res, hlt_res, hmem_res⟩ := ih (i + 1) _ (by omega) (by omega) hp' hlt'
+        refine ⟨hp_res, hlt_res, fun v => ?_⟩
+        rw [hmem_res]
+        constructor
+        · rintro (hv | ⟨b, hb1, hb2, hb3, hb4⟩)
+          · rcases List.mem_cons.mp hv with rfl | hv
+            · exact Or.inr ⟨i, Nat.le_refl i, hi64, htb, rfl⟩
+            · exact Or.inl hv
+          · exact Or.inr ⟨b, by omega, hb2, hb3, hb4⟩
+        · rintro (hv | ⟨b, hb1, hb2, hb3, hb4⟩)
+          · exact Or.inl (List.mem_cons_of_mem _ hv)
+          · by_cases hbi : b = i
+            · subst hbi; exact Or.inl (by rw [hb4]; exact List.mem_cons_self)
+            · exact Or.inr ⟨b, by omega, hb2, hb3, hb4⟩
+      · rw [if_neg hbit]
+        have htb : w.toNat.testBit i = false := by
+          cases h : w.toNat.testBit i with
+          | false => rfl
+          | true => exact (hbit ((uint64_and_u64bit_ne_zero_iff w hi64).mpr h)).elim
+        have hlt' : ∀ x ∈ acc, x < wbase + ((i + 1 : Nat) : Int) := fun x hx => by
+          have := hlt x hx; omega
+        obtain ⟨hp_res, hlt_res, hmem_res⟩ := ih (i + 1) acc (by omega) (by omega) hp hlt'
+        refine ⟨hp_res, hlt_res, fun v => ?_⟩
+        rw [hmem_res]
+        constructor
+        · rintro (hv | ⟨b, hb1, hb2, hb3, hb4⟩)
+          · exact Or.inl hv
+          · exact Or.inr ⟨b, by omega, hb2, hb3, hb4⟩
+        · rintro (hv | ⟨b, hb1, hb2, hb3, hb4⟩)
+          · exact Or.inl hv
+          · by_cases hbi : b = i
+            · subst hbi; rw [htb] at hb3; cases hb3
+            · exact Or.inr ⟨b, by omega, hb2, hb3, hb4⟩
+
+private theorem intCandidatesBitsetGo_mem_and_gt (base : Int) (words : Array UInt64) :
+    ∀ k wi acc, words.size - wi = k → wi ≤ words.size →
+      acc.Pairwise (· > ·) →
+      (∀ x ∈ acc, x < base + ((wi * 64 : Nat) : Int)) →
+      (intCandidatesBitsetGo base words k wi acc).Pairwise (· > ·) ∧
+      (∀ v, v ∈ intCandidatesBitsetGo base words k wi acc ↔
+        v ∈ acc ∨ ∃ t, wi * 64 ≤ t ∧ bitsetMem words t = true ∧ v = base + (t : Int)) := by
+  intro k
+  induction k with
+  | zero =>
+      intro wi acc hk hle hp hlt
+      rw [intCandidatesBitsetGo.eq_1]
+      refine ⟨hp, fun v => ?_⟩
+      constructor
+      · intro hv; exact Or.inl hv
+      · rintro (hv | ⟨t, ht1, ht2, _⟩)
+        · exact hv
+        · rw [bitsetMem_eq_true_iff] at ht2
+          obtain ⟨w, hw, _⟩ := ht2
+          have hdiv : t / 64 < words.size := by
+            cases hlt' : decide (t / 64 < words.size) with
+            | true => exact of_decide_eq_true hlt'
+            | false =>
+                rw [Array.getElem?_eq_none (by have := of_decide_eq_false hlt'; omega)] at hw
+                cases hw
+          omega
+  | succ k ih =>
+      intro wi acc hk hle hp hlt
+      have hwi : wi < words.size := by omega
+      rw [intCandidatesBitsetGo.eq_2, Array.getElem?_eq_getElem hwi]
+      dsimp only
+      obtain ⟨hp1, hlt1, hmem1⟩ := intCandidatesWordGo_mem_and_gt
+        (base + ((wi * 64 : Nat) : Int)) words[wi] 64 0 acc rfl (by omega) hp
+        (fun x hx => by have := hlt x hx; omega)
+      have hlt1' : ∀ x ∈ intCandidatesWordGo (base + ((wi * 64 : Nat) : Int)) words[wi] 64 0 acc,
+          x < base + (((wi + 1) * 64 : Nat) : Int) := fun x hx => by
+        have := hlt1 x hx; omega
+      obtain ⟨hp2, hmem2⟩ := ih (wi + 1) _ (by omega) (by omega) hp1 hlt1'
+      refine ⟨hp2, fun v => ?_⟩
+      rw [hmem2, hmem1]
+      constructor
+      · rintro ((hv | ⟨b, _, hb64, hbit, hv⟩) | ⟨t, ht1, ht2, hv⟩)
+        · exact Or.inl hv
+        · right
+          refine ⟨wi * 64 + b, by omega, ?_, by omega⟩
+          exact bitsetMem_eq_true_of_getElem?_testBit (Array.getElem?_eq_getElem hwi) hb64 hbit
+        · exact Or.inr ⟨t, by omega, ht2, hv⟩
+      · rintro (hv | ⟨t, ht1, ht2, hv⟩)
+        · exact Or.inl (Or.inl hv)
+        · by_cases hlt' : t < (wi + 1) * 64
+          · left; right
+            refine ⟨t - wi * 64, by omega, by omega, ?_, by omega⟩
+            have hq : t / 64 = wi := by omega
+            have hr : t % 64 = t - wi * 64 := by omega
+            rw [bitsetMem_eq_true_iff] at ht2
+            obtain ⟨w, hw, hbit⟩ := ht2
+            rw [hq, Array.getElem?_eq_getElem hwi] at hw
+            obtain rfl := Option.some.inj hw
+            rwa [hr] at hbit
+          · exact Or.inr ⟨t, by omega, ht2, hv⟩
+
+private theorem intCandidatesBitset_pairwise_and_mem (base : Int) (words : Array UInt64) :
+    (intCandidatesBitset base words).Pairwise (· < ·) ∧
+    (∀ v, v ∈ intCandidatesBitset base words ↔
+      ∃ t : Nat, bitsetMem words t = true ∧ v = base + (t : Int)) := by
+  unfold intCandidatesBitset
+  obtain ⟨hpgt, hmem⟩ := intCandidatesBitsetGo_mem_and_gt base words words.size 0 []
+    rfl (by omega) (List.Pairwise.nil) (fun _ h => by simp at h)
+  refine ⟨?_, fun v => ?_⟩
+  · have hrev := List.pairwise_reverse.mpr hpgt
+    simpa [gt_iff_lt] using hrev
+  · rw [List.mem_reverse, hmem]
+    simp
+
+private theorem intCandidatesAux_eq_filter_map (d : DomC) (lo : Int) (ns : List Nat) :
+    intCandidatesAux d lo ns =
+      (ns.filter (fun (n : Nat) => d.mem (.int (lo + (n : Int))))).map (fun (n : Nat) => lo + (n : Int)) := by
+  induction ns with
+  | nil => rfl
+  | cons n ns ih =>
+      simp only [intCandidatesAux, List.filter_cons]
+      split
+      · simp [ih]
+      · exact ih
+
+private theorem pairwise_lt_range_filter_map (klo : Int) (span : Nat) (p : Nat → Bool) :
+    (((List.range span).filter p).map (fun (t : Nat) => klo + (t : Int))).Pairwise (· < ·) := by
+  have hpr : (List.range span).Pairwise (· < ·) := List.pairwise_lt_range
+  have hpf : ((List.range span).filter p).Pairwise (· < ·) := List.Pairwise.filter p hpr
+  rw [List.pairwise_map]
+  exact hpf.imp (fun {a b} hab => by omega)
+
+private theorem intCandidates_eq_range_filter {dk : DomC} (hnb : ∀ bits, dk ≠ .bool bits)
+    {klo khi : Int} (hbk : intBounds dk = some (klo, khi)) (hcap : ¬ khi - klo + 1 > 4097) :
+    intCandidates dk =
+      ((List.range (khi - klo + 1).toNat).filter
+        (fun (t : Nat) => dk.mem (.int (klo + (t : Int))))).map (fun (t : Nat) => klo + (t : Int)) := by
+  obtain ⟨hlo, hhi⟩ := intBounds_some_iff.mp hbk
+  cases dk with
+  | bool bits => exact (hnb bits rfl).elim
+  | bounds lo hi =>
+      unfold intCandidates
+      simp only [hlo, hhi, hcap, ↓reduceIte]
+      exact intCandidatesAux_eq_filter_map _ klo _
+  | boundsHoles lo hi holes =>
+      unfold intCandidates
+      simp only [hlo, hhi, hcap, ↓reduceIte]
+      exact intCandidatesAux_eq_filter_map _ klo _
+  | sparse values =>
+      unfold intCandidates
+      simp only [hlo, hhi, hcap, ↓reduceIte]
+      exact intCandidatesAux_eq_filter_map _ klo _
+  | bitset lo words =>
+      unfold intCandidates
+      simp only [hlo, hhi, hcap, ↓reduceIte]
+      obtain ⟨hp1, hmem1⟩ := intCandidatesBitset_pairwise_and_mem lo words
+      apply pairwise_lt_eq_of_mem_iff hp1 (pairwise_lt_range_filter_map klo _ _)
+      intro v
+      rw [hmem1]
+      simp only [List.mem_map, List.mem_filter, List.mem_range]
+      constructor
+      · rintro ⟨t, hbm, rfl⟩
+        have hdk : (DomC.bitset lo words).mem (.int (lo + (t : Int))) = true := by
+          simp only [DomC.mem]
+          have hnn : ¬ (lo + (t : Int)) - lo < 0 := by omega
+          rw [if_neg hnn]
+          have hto : ((lo + (t : Int)) - lo).toNat = t := by omega
+          rwa [hto]
+        have hge : klo ≤ lo + (t : Int) := by
+          simpa [iv, Value.intView] using DomC.lo?_le (DomC.bitset lo words) trivial hlo hdk
+        have hle : lo + (t : Int) ≤ khi := by
+          simpa [iv, Value.intView] using DomC.le_hi? (DomC.bitset lo words) trivial hhi hdk
+        refine ⟨(lo + (t : Int) - klo).toNat, ⟨by omega, ?_⟩, by omega⟩
+        have heq : klo + ((lo + (t : Int) - klo).toNat : Int) = lo + (t : Int) := by omega
+        rwa [heq]
+      · rintro ⟨t, ⟨ht, hdk⟩, rfl⟩
+        simp only [DomC.mem] at hdk
+        split at hdk
+        · cases hdk
+        · rename_i hnn
+          exact ⟨(klo + (t : Int) - lo).toNat, hdk, by omega⟩
+
+private theorem intCandidates_nil_of_intBounds_none {dk : DomC} (hbk : intBounds dk = none) :
+    intCandidates dk = [] := by
+  have hnone : dk.lo? = none ∨ dk.hi? = none := by
+    unfold intBounds at hbk
+    cases h1 : dk.lo? <;> cases h2 : dk.hi? <;> simp [h1, h2] at hbk ⊢
+  cases dk with
+  | bool bits =>
+      unfold intCandidates
+      rcases hnone with h1 | h2
+      · simp [h1]
+      · cases (DomC.bool bits).lo? <;> simp [h2]
+  | bounds lo hi =>
+      unfold intCandidates
+      rcases hnone with h1 | h2
+      · simp [h1]
+      · cases (DomC.bounds lo hi).lo? <;> simp [h2]
+  | bitset lo words =>
+      unfold intCandidates
+      rcases hnone with h1 | h2
+      · simp [h1]
+      · cases (DomC.bitset lo words).lo? <;> simp [h2]
+  | boundsHoles lo hi holes =>
+      unfold intCandidates
+      rcases hnone with h1 | h2
+      · simp [h1]
+      · cases (DomC.boundsHoles lo hi holes).lo? <;> simp [h2]
+  | sparse values =>
+      unfold intCandidates
+      rcases hnone with h1 | h2
+      · simp [h1]
+      · cases (DomC.sparse values).lo? <;> simp [h2]
+
+private theorem avieNoSuppPrunesFA_nonBool (doms : Array DomC) (is : List Nat) (k : Nat)
+    {dk : DomC} (hnb : ∀ bits, dk ≠ .bool bits) (hfk : dk.fixedValue = none) :
+    avieNoSuppPrunesFA doms is.toArray k dk (intBounds dk) none =
+      avieNoSuppPrunes doms is k dk := by
+  have hbody : avieNoSuppPrunesFA doms is.toArray k dk (intBounds dk) none =
+      match intBounds dk with
+      | none => []
+      | some (klo, khi) =>
+          if khi - klo + 1 > 4097 || khi < klo then []
+          else
+            let span := (khi - klo + 1).toNat
+            if span ≤ 64 then
+              let rem0 := initRemWord dk klo span
+              let rem := clearRem1WordGo doms is.toArray klo 0 rem0
+              if rem == 0 then []
+              else (emitWordPrunesGo is.toArray k klo rem []).reverse
+            else
+              let rem0 := initRemMulti dk klo span
+              let live0 := countNZGo rem0 0 0
+              let rem := clearRemMultiGo doms is.toArray klo 0 rem0 live0
+              if rem.isEmpty then []
+              else (emitMultiPrunesGo is.toArray k klo rem 0 []).reverse := by
+    unfold avieNoSuppPrunesFA
+    cases dk with
+    | bool bits => exact (hnb bits rfl).elim
+    | bounds _ _ => rfl
+    | bitset _ _ => rfl
+    | boundsHoles _ _ _ => rfl
+    | sparse _ => rfl
+  rw [hbody]
+  unfold avieNoSuppPrunes
+  rw [hfk]
+  dsimp only
+  cases hbk : intBounds dk with
+  | none =>
+      rw [intCandidates_nil_of_intBounds_none hbk]; rfl
+  | some p =>
+      obtain ⟨klo, khi⟩ := p
+      dsimp only
+      by_cases hcap : khi - klo + 1 > 4097
+      · have hcond : (khi - klo + 1 > 4097 || khi < klo) = true := by simp [hcap]
+        simp only [hcond, ↓reduceIte]
+        obtain ⟨hlo, hhi⟩ := intBounds_some_iff.mp hbk
+        have hic : intCandidates dk = [] := by
+          cases dk with
+          | bool bits => exact (hnb bits rfl).elim
+          | bounds _ _ => simp [intCandidates, hlo, hhi, hcap]
+          | bitset _ _ => simp [intCandidates, hlo, hhi, hcap]
+          | boundsHoles _ _ _ => simp [intCandidates, hlo, hhi, hcap]
+          | sparse _ => simp [intCandidates, hlo, hhi, hcap]
+        rw [hic]; rfl
+      · by_cases hlt : khi < klo
+        · have hcond : (khi - klo + 1 > 4097 || khi < klo) = true := by simp [hlt]
+          simp only [hcond, ↓reduceIte]
+          rw [intCandidates_eq_range_filter hnb hbk hcap]
+          have h0 : (khi - klo + 1).toNat = 0 := by omega
+          rw [h0]; rfl
+        · have hcond : (khi - klo + 1 > 4097 || khi < klo) = false := by simp [hcap, hlt]
+          simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+          rw [intCandidates_eq_range_filter hnb hbk hcap]
+          let f : Int → Literal × Clause := fun w =>
+            (posNe k w, posNe k w :: is.map (fun j => negNe j w))
+          let pred : Int → Bool := fun w =>
+            is.all (fun j => !(doms.getD j DomC.empty).memIntView w)
+          have hfm : ∀ xs : List Int,
+              xs.filterMap (fun w => if pred w then some (f w) else none) =
+                (xs.filter pred).map f := by
+            intro xs
+            induction xs with
+            | nil => rfl
+            | cons x xs ih =>
+                simp only [List.filterMap_cons, List.filter_cons]
+                cases pred x <;> simp [ih]
+          change _ = ((((List.range (khi - klo + 1).toNat).filter
+            (fun (t : Nat) => dk.mem (.int (klo + (t : Int))))).map
+            (fun (t : Nat) => klo + (t : Int))).filterMap
+            (fun w => if pred w then some (f w) else none))
+          rw [hfm, List.filter_map, List.filter_filter]
+          by_cases h64 : (khi - klo + 1).toNat ≤ 64
+          · simp only [h64, ↓reduceIte]
+            let span := (khi - klo + 1).toNat
+            let rem0 := initRemWord dk klo span
+            let rem := clearRem1WordGo doms is.toArray klo 0 rem0
+            have hrem_bit : ∀ b, b < 64 →
+                rem.toNat.testBit b =
+                  (decide (b < span) && dk.mem (.int (klo + (b : Int))) &&
+                    pred (klo + (b : Int))) := by
+              intro b hb
+              dsimp only [rem, rem0, pred]
+              rw [clearRem1WordGo_testBit doms is.toArray klo is.toArray.size 0 _ rfl b hb,
+                initRemWord_testBit hnb klo h64 hb]
+              simp only [List.drop_zero]
+              rfl
+            have heq_list : (intCandidatesWordFast klo rem []).reverse =
+                ((List.range span).filter (fun (t : Nat) =>
+                  pred (klo + (t : Int)) && dk.mem (.int (klo + (t : Int))))).map
+                  (fun (t : Nat) => klo + (t : Int)) := by
+              have hcand : (intCandidatesWordFast klo rem []).reverse =
+                  intCandidatesBitset klo #[rem] := by
+                rw [intCandidatesBitset_eq_fast]
+                unfold intCandidatesBitsetFast
+                rw [intCandidatesBitsetFastGo, dite_eq_left (by simp)]
+                dsimp only
+                by_cases hz : rem = 0
+                · simp [hz, intCandidatesWordFast, intCandidatesBitsetFastGo]
+                · have hzb : (rem == 0) = false := beq_false_of_ne hz
+                  change (intCandidatesWordFast klo rem []).reverse =
+                    (intCandidatesBitsetFastGo klo #[rem] 1
+                      (if (rem == 0) = true then [] else intCandidatesWordFast (klo + ((0 * 64 : Nat) : Int)) rem [])).reverse
+                  simp only [hzb, Bool.false_eq_true, ↓reduceIte]
+                  rw [intCandidatesBitsetFastGo, dite_eq_right (by simp)]
+                  simp
+              rw [hcand]
+              obtain ⟨hp1, hmem1⟩ := intCandidatesBitset_pairwise_and_mem klo #[rem]
+              apply pairwise_lt_eq_of_mem_iff hp1 (pairwise_lt_range_filter_map klo span _)
+              intro v
+              rw [hmem1]
+              simp only [List.mem_map, List.mem_filter, List.mem_range]
+              constructor
+              · rintro ⟨t, hbm, rfl⟩
+                rw [bitsetMem_singleton] at hbm
+                have ht64 : t < 64 := by
+                  apply Classical.byContradiction
+                  intro hge
+                  rw [ite_eq_right hge] at hbm
+                  cases hbm
+                rw [ite_eq_left ht64, hrem_bit t ht64] at hbm
+                obtain ⟨h1, hp⟩ := (Bool.and_eq_true _ _).mp hbm
+                obtain ⟨ht, hd⟩ := (Bool.and_eq_true _ _).mp h1
+                exact ⟨t, ⟨of_decide_eq_true ht, (Bool.and_eq_true _ _).mpr ⟨hp, hd⟩⟩, rfl⟩
+              · rintro ⟨t, ⟨ht, hboth⟩, rfl⟩
+                obtain ⟨hp, hd⟩ := (Bool.and_eq_true _ _).mp hboth
+                refine ⟨t, ?_, rfl⟩
+                rw [bitsetMem_singleton]
+                have ht64 : t < 64 := by omega
+                rw [ite_eq_left ht64, hrem_bit t ht64, decide_eq_true ht, hd, hp]
+                rfl
+            change (if (rem == 0) = true then [] else (emitWordPrunesGo is.toArray k klo rem []).reverse) = _
+            by_cases hz : rem = 0
+            · have hzb : (rem == 0) = true := by simp [hz]
+              simp only [hzb, ↓reduceIte]
+              have hnil : (intCandidatesWordFast klo rem []).reverse = [] := by
+                rw [hz, intCandidatesWordFast, dif_pos (by rfl)]; rfl
+              change [] = (((List.range span).filter (fun (t : Nat) =>
+                pred (klo + (t : Int)) && dk.mem (.int (klo + (t : Int))))).map
+                (fun (t : Nat) => klo + (t : Int))).map f
+              rw [← heq_list, hnil]; rfl
+            · have hzb : (rem == 0) = false := beq_false_of_ne hz
+              simp only [hzb, Bool.false_eq_true, ↓reduceIte]
+              rw [emitWordPrunesGo_eq is k klo rem.toNat rem [] rfl, List.append_nil,
+                ← List.map_reverse, heq_list]
+              rfl
+          · simp only [h64, ↓reduceIte]
+            let span := (khi - klo + 1).toNat
+            let rem0 := initRemMulti dk klo span
+            let live0 := countNZGo rem0 0 0
+            let rem := clearRemMultiGo doms is.toArray klo 0 rem0 live0
+            have hrem_mem : ∀ n, bitsetMem rem n =
+                (decide (n < span) && dk.mem (.int (klo + (n : Int))) &&
+                  pred (klo + (n : Int))) := by
+              intro n
+              dsimp only [rem, live0, rem0, pred]
+              rw [bitsetMem_clearRemMultiGo doms is.toArray klo is.toArray.size 0 _ _ rfl
+                (countNZGo_full _) n, bitsetMem_initRemMulti hnb klo span n]
+              simp only [List.drop_zero]
+            have heq_list : intCandidatesBitsetFast klo rem =
+                ((List.range span).filter (fun (t : Nat) =>
+                  pred (klo + (t : Int)) && dk.mem (.int (klo + (t : Int))))).map
+                  (fun (t : Nat) => klo + (t : Int)) := by
+              rw [← intCandidatesBitset_eq_fast]
+              obtain ⟨hp1, hmem1⟩ := intCandidatesBitset_pairwise_and_mem klo rem
+              apply pairwise_lt_eq_of_mem_iff hp1 (pairwise_lt_range_filter_map klo span _)
+              intro v
+              rw [hmem1]
+              simp only [List.mem_map, List.mem_filter, List.mem_range]
+              constructor
+              · rintro ⟨t, hbm, rfl⟩
+                rw [hrem_mem t] at hbm
+                obtain ⟨h1, hp⟩ := (Bool.and_eq_true _ _).mp hbm
+                obtain ⟨ht, hd⟩ := (Bool.and_eq_true _ _).mp h1
+                exact ⟨t, ⟨of_decide_eq_true ht, (Bool.and_eq_true _ _).mpr ⟨hp, hd⟩⟩, rfl⟩
+              · rintro ⟨t, ⟨ht, hboth⟩, rfl⟩
+                obtain ⟨hp, hd⟩ := (Bool.and_eq_true _ _).mp hboth
+                exact ⟨t, by rw [hrem_mem t, decide_eq_true ht, hd, hp]; rfl, rfl⟩
+            change (if rem.isEmpty = true then [] else (emitMultiPrunesGo is.toArray k klo rem 0 []).reverse) = _
+            by_cases hemp : rem.isEmpty = true
+            · simp only [hemp, ↓reduceIte]
+              have hsz : rem.size = 0 := by simpa [Array.isEmpty] using hemp
+              have hnil : intCandidatesBitsetFast klo rem = [] := by
+                unfold intCandidatesBitsetFast
+                rw [intCandidatesBitsetFastGo, dite_eq_right (by omega)]; rfl
+              change [] = (((List.range span).filter (fun (t : Nat) =>
+                pred (klo + (t : Int)) && dk.mem (.int (klo + (t : Int))))).map
+                (fun (t : Nat) => klo + (t : Int))).map f
+              rw [← heq_list, hnil]; rfl
+            · have hempf : rem.isEmpty = false := by cases h : rem.isEmpty <;> simp_all
+              simp only [hempf, Bool.false_eq_true, ↓reduceIte]
+              rw [emitMultiPrunesGo_eq is k klo rem rem.size 0 [] rfl, List.append_nil,
+                ← List.map_reverse]
+              change (intCandidatesBitsetFast klo rem).map f = _
+              rw [heq_list]
+              rfl
+
+theorem avieNoSuppPrunesFA_eq (doms : Array DomC) (is : List Nat) (k : Nat) (dk : DomC) :
+    avieNoSuppPrunesFA doms is.toArray k dk (intBounds dk) dk.fixedValue =
+      avieNoSuppPrunes doms is k dk := by
+  cases hfk : dk.fixedValue with
+  | some _ => unfold avieNoSuppPrunesFA avieNoSuppPrunes; rw [hfk]
+  | none =>
+      cases dk with
+      | bool bits =>
+          unfold avieNoSuppPrunesFA avieNoSuppPrunes
+          rw [hfk]
+          dsimp only
+          have hic : intCandidates (DomC.bool bits) = [] := by
+            have haux : ∀ a ns, intCandidatesAux (DomC.bool bits) a ns = [] := by
+              intro a ns; induction ns with | nil => rfl | cons _ _ ih => simp [intCandidatesAux, DomC.mem, ih]
+            unfold intCandidates
+            cases (DomC.bool bits).lo? with
+            | none => rfl
+            | some a =>
+                cases (DomC.bool bits).hi? with
+                | none => rfl
+                | some b =>
+                    dsimp only
+                    split
+                    · rfl
+                    · exact haux a _
+          rw [hic]; rfl
+      | bounds lo hi =>
+          exact avieNoSuppPrunesFA_nonBool doms is k (fun _ h => by cases h) hfk
+      | bitset lo words =>
+          exact avieNoSuppPrunesFA_nonBool doms is k (fun _ h => by cases h) hfk
+      | boundsHoles lo hi holes =>
+          exact avieNoSuppPrunesFA_nonBool doms is k (fun _ h => by cases h) hfk
+      | sparse values =>
+          exact avieNoSuppPrunesFA_nonBool doms is k (fun _ h => by cases h) hfk
+
 /-- `avieGeneralPrunes` with the array table and hoisted result data. -/
 def avieGeneralPrunesFA (doms : Array DomC) (isa : Array Nat) (is : List Nat)
     (i k : Nat) (di dk : DomC) (bk : Option (Int × Int)) (fk : Option Value) :
     List (Literal × Clause) :=
   safePrunes di (avieIndexPrunesFA doms isa i k di dk bk fk) ++
-    safePrunes dk (avieNoSuppPrunes doms is k dk)
+    safePrunes dk (avieNoSuppPrunesFA doms isa k dk bk fk)
 
 theorem avieGeneralPrunesFA_eq (doms : Array DomC) (is : List Nat)
     (i k : Nat) (di dk : DomC) :
     avieGeneralPrunesFA doms is.toArray is i k di dk (intBounds dk) dk.fixedValue =
       avieGeneralPrunes doms is i k di dk := by
   unfold avieGeneralPrunesFA avieGeneralPrunes
-  rw [avieIndexPrunesFA_eq]
+  rw [avieIndexPrunesFA_eq, avieNoSuppPrunesFA_eq]
 
 /-- `aviePrunePairsOf` with the array table and hoisted bounds. -/
 def aviePrunePairsOfFA (doms : Array DomC) (isa : Array Nat) (is : List Nat)
@@ -2172,21 +5618,45 @@ theorem aviePrunePairsOfFA_eq (doms : Array DomC) (is : List Nat)
   unfold aviePrunePairsOfFA aviePrunePairsOf
   simp only [avieEntryA_eq, avieGeneralPrunesFA_eq]
 
-/-- `avieOutOf` with the array table and hoisted bounds. -/
-def avieOutOfFA (doms : Array DomC) (isa : Array Nat) (is : List Nat) (i k : Nat)
+/-- Zero-list, zero-box `avieGeneralPrunes` with unpacked bounds. -/
+def avieGeneralPrunesDirect (doms : Array DomC) (isa : Array Nat)
+    (i k : Nat) (di dk : DomC) (dilo dihi klo khi : Int)
+    (bk : Option (Int × Int)) (fk : Option Value) :
+    List (Literal × Clause) :=
+  let idxPs := safePrunes di (avieIndexPrunesDirect doms isa i k di dk dilo dihi klo khi fk)
+  let nsPs := safePrunes dk (avieNoSuppPrunesFA doms isa k dk bk fk)
+  if idxPs.isEmpty then nsPs
+  else if nsPs.isEmpty then idxPs
+  else idxPs ++ nsPs
+
+theorem avieGeneralPrunesDirect_eq (doms : Array DomC) (is : List Nat)
+    (i k : Nat) (di dk : DomC) (dilo dihi klo khi : Int)
+    (hbi : intBounds di = some (dilo, dihi)) (hbk : intBounds dk = some (klo, khi)) :
+    avieGeneralPrunesDirect doms is.toArray i k di dk dilo dihi klo khi (some (klo, khi)) dk.fixedValue =
+      avieGeneralPrunes doms is i k di dk := by
+  unfold avieGeneralPrunesDirect avieGeneralPrunes
+  rw [avieIndexPrunesDirect_eq doms is i k di dk dilo dihi klo khi hbi hbk,
+    ← hbk, avieNoSuppPrunesFA_eq]
+  cases safePrunes di (avieIndexPrunes doms is i k di dk) <;>
+    cases safePrunes dk (avieNoSuppPrunes doms is k dk) <;> simp
+
+/-- `avieOutOf` with the array table, `DomC.boundsFast`, zero-list index prunes,
+    and range-clipped multi-word support clearing. -/
+def avieOutOfFA (doms : Array DomC) (isa : Array Nat) (_is : List Nat) (i k : Nat)
     (di dk : DomC) : AvieOut :=
-  let fi := di.fixedValue
-  let bi := intBounds di
-  let bk := intBounds dk
-  let fk := dk.fixedValue
+  let bi := di.boundsFast
+  let bk := dk.boundsFast
+  let fi := fixedValueOf di bi
+  let fk := fixedValueOf dk bk
   match bi, bk with
-  | some (_ilo, _ihi), some (klo, khi) =>
+  | some (dilo, dihi), some (klo, khi) =>
       match fi with
       | some (.int idx) =>
             match avieEntryA isa idx with
             | none => .conflict [posNe i idx]
             | some j =>
-                match intBounds (doms.getD j DomC.empty) with
+                let dj := doms.getD j DomC.empty
+                match dj.boundsFast with
                 | none => .fix
                 | some (jlo, jhi) =>
                     if jhi < klo then
@@ -2194,14 +5664,14 @@ def avieOutOfFA (doms : Array DomC) (isa : Array Nat) (is : List Nat) (i k : Nat
                     else if khi < jlo then
                       .conflict [posNe i idx, negLe k khi, posLe j (jlo - 1)]
                     else
-                      match avieFixedConflict? doms i k idx j with
+                      match avieFixedConflictOf? i k idx j dj dk with
                       | some ls => .conflict ls
                       | none =>
-                          let ps := aviePrunePairsOfFA doms isa is i k di dk fi bi bk fk
+                          let ps := avieFixedPrunes i k j idx dj dk
                           if ps.isEmpty then .fix else .prune ps
         | some _ => .fix
         | none =>
-            let ps := aviePrunePairsOfFA doms isa is i k di dk fi bi bk fk
+            let ps := avieGeneralPrunesDirect doms isa i k di dk dilo dihi klo khi bk fk
             if ps.isEmpty then .fix else .prune ps
   | _, _ => .fix
 
@@ -2211,8 +5681,53 @@ theorem avieOutOfFA_eq (doms : Array DomC) (is : List Nat) (i k : Nat)
     avieOutOfFA doms is.toArray is i k di dk = avieOutOf doms is i k di dk := by
   subst hdi
   subst hdk
-  unfold avieOutOfFA avieOutOf aviePrunePairs
-  simp only [avieEntryA_eq, aviePrunePairsOfFA_eq]
+  unfold avieOutOfFA avieOutOf aviePrunePairs aviePrunePairsOf
+  rw [← intBounds_eq_boundsFast (doms.getD i DomC.empty),
+      ← intBounds_eq_boundsFast (doms.getD k DomC.empty)]
+  simp only [fixedValueOf_eq, avieEntryA_eq]
+  cases hbi : intBounds (doms.getD i DomC.empty) with
+  | none => rfl
+  | some p =>
+      obtain ⟨dilo, dihi⟩ := p
+      cases hbk : intBounds (doms.getD k DomC.empty) with
+      | none => rfl
+      | some q =>
+          obtain ⟨klo, khi⟩ := q
+          dsimp only
+          cases hfi : (doms.getD i DomC.empty).fixedValue with
+          | none =>
+              dsimp only
+              rw [avieGeneralPrunesDirect_eq doms is i k _ _ dilo dihi klo khi hbi hbk]
+          | some val =>
+              cases val with
+              | int idx =>
+                  dsimp only
+                  by_cases hent0 : avieEntry is idx = none
+                  · simp only [hent0]
+                  · obtain ⟨j, hent⟩ : ∃ j, avieEntry is idx = some j := by
+                      cases h : avieEntry is idx with
+                      | none => exact absurd h hent0
+                      | some j => exact ⟨j, rfl⟩
+                    simp only [hent]
+                    rw [← intBounds_eq_boundsFast (doms.getD j DomC.empty)]
+                    by_cases hbj0 : intBounds (doms.getD j DomC.empty) = none
+                    · simp only [hbj0]
+                    · obtain ⟨⟨jlo, jhi⟩, hbj⟩ : ∃ r, intBounds (doms.getD j DomC.empty) = some r := by
+                        cases h : intBounds (doms.getD j DomC.empty) with
+                        | none => exact absurd h hbj0
+                        | some r => exact ⟨r, rfl⟩
+                      simp only [hbj]
+                      by_cases h1 : jhi < klo
+                      · simp only [h1, ↓reduceIte]
+                      · simp only [h1, ↓reduceIte]
+                        by_cases h2 : khi < jlo
+                        · simp only [h2, ↓reduceIte]
+                        · simp only [h2, ↓reduceIte]
+                          unfold avieFixedConflict?
+                          cases avieFixedConflictOf? i k idx j (doms.getD j DomC.empty) (doms.getD k DomC.empty) with
+                          | some ls => rfl
+                          | none => rfl
+              | _ => rfl
 
 /-- The `avieOutFA` equation at the domains read by `avieOut`. -/
 theorem avieOutOfFA_getD_eq (doms : Array DomC) (is : List Nat) (i k : Nat) :
@@ -2269,9 +5784,13 @@ theorem avieKPrunes_mem {i k j : Nat} {idx : Int} {dj dk : DomC}
 theorem safePrunes_mem {d : DomC} {ps : List (Literal × Clause)}
     {q : Literal × Clause} (h : q ∈ safePrunes d ps) : q ∈ ps := by
   unfold safePrunes at h
-  split at h
-  · exact h
-  · simp at h
+  cases ps with
+  | nil => simp at h
+  | cons p ps' =>
+      dsimp only at h
+      split at h
+      · exact h
+      · simp at h
 
 theorem avieFixedPrunes_mem {i k j : Nat} {idx : Int} {dj dk : DomC}
     {l : Literal} {reason : Clause}

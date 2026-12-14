@@ -224,7 +224,7 @@ maintainer (the exe loop is generic over all executables).
 ### Upstream reference semantics (W4)
 
 `UpstreamHolds` (`LeanFzn/Specification/Upstream/`, importing the AST only,
-boundary rule enforced) dispatches all 38 names, reads the element relations
+boundary rule enforced) dispatches all 43 names, reads the element relations
 only on `1..n` and has line citations checked against the pinned
 decompositions. Do not read it as an upstream-conformance claim.
 
@@ -249,7 +249,7 @@ decompositions. Do not read it as an upstream-conformance claim.
     `ConstraintLinks` (`constraintLinks_of_upstreamFragment`) and proves
     `satisfies_iff_upstreamSatisfies`, `satisfies_paramHonest_iff_upstream`,
     `exists_satisfies_iff_upstream`, and `isSolution_iff_upstreamIsSolution`
-    for well-formed models in the 38-name `upstreamNames` fragment;
+    for well-formed models in the 43-name `upstreamNames` fragment;
     `LeanFzn/Integration/Public/Upstream.lean` derives
     `gatedSolveModel_{sat,unsat}_upstream` and
     `gatedOptimizeCore_{solution,optimal,unsat}_upstream`.
@@ -257,12 +257,12 @@ decompositions. Do not read it as an upstream-conformance claim.
   Axioms: `propext`/`Classical.choice`/`Quot.sound` only; registered in
   `audits/certified_axioms.lean`. The boundary rule for both `Upstream` and
   `UpstreamLink` is enforced. Still open: upstream reference definitions and
-  equivalences for compiled/admitted families outside the 38 `upstreamNames`
+  equivalences for compiled/admitted families outside the 43 `upstreamNames`
   (`int_ge`, `int_gt`, `int_ge_reif`, `int_gt_reif`, `bool_le`, `bool_lt`,
-  `bool_eq_reif`, `bool_le_reif`, `bool_lt_reif`, `array_bool_or`,
-  `array_bool_xor`, `array_bool_element`, `int_minus`, `int_pow(_fixed)`,
-  `bool_lin_*`, set predicates/elements, and the 138 `fzn_*` globals — reason:
-  `UpstreamHolds` currently covers the 38 `upstreamNames` only), and human
+  `array_bool_or`, `array_bool_element`, `int_minus`, `int_pow(_fixed)`,
+  `bool_lin_*`, set predicates/elements, and the remaining `fzn_*` globals
+  beyond `fzn_all_different_int` — reason:
+  `UpstreamHolds` currently covers the 43 `upstreamNames` only), and human
   review of every checklist row in `specification/upstream_semantics_review.md`
   (all rows stay unticked).
 - `Tests/Specification/UpstreamTest.lean` now proves, kernel-checked, that
@@ -272,7 +272,7 @@ decompositions. Do not read it as an upstream-conformance claim.
   boundary cases: empty arrays for every array family, a length mismatch for
   every `int_lin_*` family, negative element indices and single-element
   extrema. The executed `evalHolds` transcription is deleted; the two
-  `#guard`s now pin only the structural facts (38 names, no duplicates).
+  `#guard`s now pin only the structural facts (43 names, no duplicates).
 - `audits/check_upstream_citations.py` has a `--self-test` (correct citation
   passes; wrong line, missing pinned file and missing bundle fail), and the
   gate runs it (`upstream-citations-self-test`) before the real check.

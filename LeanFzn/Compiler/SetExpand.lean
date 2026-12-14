@@ -410,6 +410,43 @@ def setStore (se : SetExpansion) (s : Store) : Store :=
     | some i => some (.setOfInt (i.rebuilt s))
     | none => s x
 
+private theorem setInfoIndex_foldr (is : List SetInfo) (x : String) :
+    (is.foldr (fun i acc => acc.insert i.name i) ({} : Std.HashMap String SetInfo))[x]? =
+      is.find? (fun i => decide (i.name = x)) := by
+  induction is with
+  | nil => simp
+  | cons i rest ih =>
+      simp only [List.foldr_cons, List.find?_cons]
+      rw [Std.HashMap.getElem?_insert]
+      by_cases h : i.name = x
+      · simp [h]
+      · have hsymm : x ≠ i.name := fun he => h he.symm
+        simp [h, hsymm, ih]
+
+/-- Fast compiled twin of `setStore`: skips wrapping when there are no set
+    variables, and otherwise builds `se.infoIndex` once per `SetExpansion`
+    instead of scanning `se.sets` on every variable lookup. -/
+def setStoreFast (se : SetExpansion) : Store → Store :=
+  if se.sets.isEmpty then id
+  else
+    let idx := se.infoIndex
+    fun s x =>
+      match idx[x.name]? with
+      | some i => some (.setOfInt (i.rebuilt s))
+      | none => s x
+
+@[csimp] theorem setStore_eq_fast : @setStore = @setStoreFast := by
+  funext se s x
+  unfold setStore setStoreFast
+  cases hsets : se.sets with
+  | nil =>
+      simp [SetExpansion.infoOf, hsets]
+  | cons hd tl =>
+      have hidx : se.infoIndex[x.name]? = se.infoOf x := by
+        simpa [SetExpansion.infoIndex, SetExpansion.infoOf] using setInfoIndex_foldr se.sets x.name
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
+      rw [hidx]
+
 /-- The completeness store: fresh Booleans are set from the source set
     value's `Contains`; every other name is read from the source store. -/
 def encodeStore (se : SetExpansion) (s : Store) : Store :=

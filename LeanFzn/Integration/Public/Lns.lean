@@ -513,15 +513,16 @@ def optimizeStreamCoreLns (o : SearchConfig) (m : Model)
       match hs : lnsStart o p spec none with
       | (none, st) =>
           optimizeStreamCoreStatsLoop o coreFuel p spec
-              (fun a => p.toStore a) emit none none >>= fun r =>
+              p.toStore emit none none >>= fun r =>
             pure (.ok (⟨p, r.1, r.2.1⟩, st.add r.2.2))
       | (some (best, vbest), st) =>
-          emit (p.toStore best) >>= fun _ =>
+          let bestStore := p.toStore best
+          emit bestStore >>= fun _ =>
             optimizeStreamCoreStatsLoop o coreFuel p spec
-                (fun a => p.toStore a) emit (some best) (some vbest) >>= fun r =>
+                p.toStore emit (some best) (some vbest) >>= fun r =>
               pure (.ok (⟨p,
                 ⟨(best, vbest) :: r.1.sols, r.1.complete, r.1.lastBound⟩,
-                p.toStore best :: r.2.1⟩, st.add r.2.2))
+                bestStore :: r.2.1⟩, st.add r.2.2))
 
 /-! ## Gate-carrying verdict theorems -/
 

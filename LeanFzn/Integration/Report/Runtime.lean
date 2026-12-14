@@ -119,26 +119,56 @@ def solution (s : ReportSink) (m : Model) (store : Store) : IO Bool := do
     let prior ← s.state.get
     if prior.failed then
       return false
-    let pairs := certifiedEntryPairs m store
-    if !solutionEntriesComplete m pairs then
-      s.markFailed
-      return false
-    let objective? := solutionObjective? m store
-    match objective? with
-    | none =>
-        s.markFailed
-        return false
-    | some objective =>
-        let st ← s.state.get
-        let id := st.nextId
-        match s.mode with
-        | .text =>
-            IO.println (renderSolutionTextFor s.allVars m store)
-            (← IO.getStdout).flush
-        | .jsonlV1 =>
+    match s.mode with
+    | .text =>
+        if s.allVars then
+          let pairs := certifiedEntryPairs m store
+          if !solutionEntriesComplete m pairs then
+            s.markFailed
+            return false
+          let objective? := solutionObjective? m store
+          match objective? with
+          | none =>
+              s.markFailed
+              return false
+          | some _ =>
+              let st ← s.state.get
+              let entries := pairs.map Prod.snd
+              IO.println ("\n".intercalate entries ++ (if entries.isEmpty then "" else "\n") ++ solutionSeparator)
+              (← IO.getStdout).flush
+              s.state.set st.recordSolution
+              return true
+        else
+          if !(m.variables.all fun d => (store d.name).isSome) then
+            s.markFailed
+            return false
+          let objective? := solutionObjective? m store
+          match objective? with
+          | none =>
+              s.markFailed
+              return false
+          | some _ =>
+              let st ← s.state.get
+              IO.println (renderSelectedSolutionText m store)
+              (← IO.getStdout).flush
+              s.state.set st.recordSolution
+              return true
+    | .jsonlV1 =>
+        let pairs := certifiedEntryPairs m store
+        if !solutionEntriesComplete m pairs then
+          s.markFailed
+          return false
+        let objective? := solutionObjective? m store
+        match objective? with
+        | none =>
+            s.markFailed
+            return false
+        | some objective =>
+            let st ← s.state.get
+            let id := st.nextId
             writeEvent (.solution id pairs objective)
-        s.state.set st.recordSolution
-        return true
+            s.state.set st.recordSolution
+            return true
   catch _ =>
     s.markFailed
     return false

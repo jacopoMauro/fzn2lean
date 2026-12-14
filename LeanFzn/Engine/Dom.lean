@@ -24,14 +24,14 @@ specifications live in `LeanFzn.Engine.Bits`; this module re-exports them
 through the import above. -/
 
 /-- Population count of a 64-bit word (SWAR). -/
-def popcount64 (x : UInt64) : Nat :=
+@[inline] def popcount64 (x : UInt64) : Nat :=
   let x := x - ((x >>> (1 : UInt64)) &&& (0x5555555555555555 : UInt64))
   let x := (x &&& (0x3333333333333333 : UInt64)) +
     ((x >>> (2 : UInt64)) &&& (0x3333333333333333 : UInt64))
   let x := (x + (x >>> (4 : UInt64))) &&& (0x0F0F0F0F0F0F0F0F : UInt64)
   ((x * (0x0101010101010101 : UInt64)) >>> (56 : UInt64)).toNat
 
-def u64maskLe (k : Nat) : UInt64 :=
+@[inline] def u64maskLe (k : Nat) : UInt64 :=
   if k ≥ 63 then (0xFFFFFFFFFFFFFFFF : UInt64)
   else ((1 : UInt64) <<< (UInt64.ofNat (k + 1))) - 1
 
@@ -84,10 +84,33 @@ def memHoleRange (holes : Array Int) (v : Int) : Bool :=
 /-- Membership test of `n` in a little-endian array of 64-bit words:
     bit `64*w + k` of `words[w]` is bit `k` of word `w`.  The test uses a
     direct 64-bit mask (no `Nat.testBit` conversion) on the hot path. -/
-def bitsetMem (words : Array UInt64) (n : Nat) : Bool :=
+@[inline] def bitsetMem (words : Array UInt64) (n : Nat) : Bool :=
   match words[n / 64]? with
   | some word => (word &&& u64bit (n % 64)) != 0
   | none => false
+
+@[inline] def bitsetMemFast (words : Array UInt64) (n : Nat) : Bool :=
+  let wi := n / 64
+  if h : wi < words.size then
+    ((words[wi]'h) &&& u64bitFast n) != 0
+  else false
+
+theorem bitsetMemFast_eq (words : Array UInt64) (n : Nat) :
+    bitsetMem words n = bitsetMemFast words n := by
+  unfold bitsetMem bitsetMemFast
+  by_cases h : n / 64 < words.size
+  · rw [Array.getElem?_eq_getElem h, dif_pos h]
+    have hu : u64bit (n % 64) = u64bitFast n := by
+      have h1 : u64bit (n % 64) = u64bit n := by
+        unfold u64bit
+        rw [Nat.mod_mod]
+      rw [h1, u64bitFast_eq]
+    rw [hu]
+  · rw [Array.getElem?_eq_none (Nat.le_of_not_lt h), dif_neg h]
+
+@[csimp] theorem bitsetMem_eq_fast : @bitsetMem = @bitsetMemFast := by
+  funext words n
+  exact bitsetMemFast_eq words n
 
 /-- Integer membership of a compact domain. -/
 def DomC.mem : DomC → Value → Bool
@@ -296,17 +319,195 @@ private theorem bitsetHiGo_eq_goHi (lo : Int) (words : Array UInt64) :
         rw [ih xs.size (by simp [Array.size_push] at hn ⊢; omega) xs rfl]
   exact hP words.size words rfl
 
-/-- Compiled-code twin of `hi?`: the bitset branch scans downward. -/
+/-- Compiled-code twin of `hi?`: the bitset branch scans downward by index
+    (avoiding `words.pop` CoW copies on shared arrays) with a 1-word fast path. -/
+def bitsetHiIdx (lo : Int) (words : Array UInt64) : Nat → Option Int
+  | 0 => none
+  | i + 1 =>
+      if h : i < words.size then
+        let w := words[i]
+        if w == 0 then bitsetHiIdx lo words i
+        else some (lo + (((i * 64 + highestBit w : Nat) : Int)))
+      else bitsetHiIdx lo words i
+
+private theorem bitsetHiIdx_push (lo : Int) (xs : Array UInt64) (w : UInt64) :
+    ∀ (n : Nat), n ≤ xs.size →
+      bitsetHiIdx lo (xs.push w) n = bitsetHiIdx lo xs n := by
+  intro n
+  induction n with
+  | zero => intro _; rfl
+  | succ i ih =>
+      intro hi
+      have hlt : i < xs.size := by omega
+      have hlt' : i < (xs.push w).size := by simp [Array.size_push]; omega
+      simp only [bitsetHiIdx, dif_pos hlt, dif_pos hlt', Array.getElem_push_lt hlt]
+      by_cases hw : (xs[i]'hlt == 0) = true
+      · simp only [hw, ↓reduceIte]
+        exact ih (by omega)
+      · simp only [hw, Bool.false_eq_true, ↓reduceIte]
+
+private theorem bitsetHiIdx_eq_goHi (lo : Int) (words : Array UInt64) :
+    bitsetHiIdx lo words words.size = DomC.hi?.goHi lo words 0 none := by
+  let P (n : Nat) := ∀ (words : Array UInt64), words.size = n →
+    bitsetHiIdx lo words words.size = DomC.hi?.goHi lo words 0 none
+  have hP : ∀ n, P n := by
+    intro n
+    induction n using Nat.strongRecOn with
+    | ind n ih =>
+      intro words hn
+      by_cases h0 : words.size = 0
+      · have hempty : words = #[] := Array.eq_empty_of_size_eq_zero h0
+        subst hempty
+        rw [DomC.hi?.goHi.eq_1]
+        simp
+        rfl
+      · obtain ⟨xs, w, rfl⟩ := Array.eq_push_of_size_ne_zero h0
+        have hsz : (xs.push w).size = xs.size + 1 := by simp
+        rw [hsz, bitsetHiIdx]
+        simp only [hsz, Nat.lt_add_one, ↓reduceDIte, Array.getElem_push_eq]
+        rw [goHi_push lo xs w 0 none (by omega)]
+        by_cases hw : (w == 0) = true
+        · simp only [hw, ↓reduceIte]
+          rw [bitsetHiIdx_push lo xs w xs.size (Nat.le_refl _)]
+          exact ih xs.size (by rw [hsz] at hn; omega) xs rfl
+        · simp only [hw, Bool.false_eq_true, ↓reduceIte]
+  exact hP words.size words rfl
+
+/-- Index of the lowest nonzero 64-bit word starting at `i`, or `words.size` if none.
+    Avoids `Option UInt64` boxing from `words[i]?` in `DomC.lo?.goLo`. -/
+def bitsetFirstNZ (words : Array UInt64) (i : Nat) : Nat :=
+  if h : i < words.size then
+    if words[i] == 0 then bitsetFirstNZ words (i + 1)
+    else i
+  else words.size
+termination_by words.size - i
+
+/-- Index of the highest nonzero 64-bit word below `k`, or `words.size` if none. -/
+def bitsetLastNZ (words : Array UInt64) : Nat → Nat
+  | 0 => words.size
+  | i + 1 =>
+      if h : i < words.size then
+        if words[i] == 0 then bitsetLastNZ words i
+        else i
+      else bitsetLastNZ words i
+
+private def bitsetHasAnyNZ (words : Array UInt64) (i : Nat) : Bool :=
+  if h : i < words.size then
+    if words[i] == 0 then bitsetHasAnyNZ words (i + 1) else true
+  else false
+termination_by words.size - i
+
+/-- Scan `words` from `i` without allocation:
+    - `words.size` if empty (all zero),
+    - `words.size + 1` if unfixed (≥ 2 bits set; exits on first multi-bit word or 2nd nonzero word),
+    - `idx < words.size` if singleton (the sole set bit is in `words[idx]`). -/
+def bitsetSingleWordIdx (words : Array UInt64) (i : Nat) : Nat :=
+  if h : i < words.size then
+    let w := words[i]
+    if w == 0 then bitsetSingleWordIdx words (i + 1)
+    else if (w &&& (w - 1)) != 0 then words.size + 1
+    else if bitsetHasAnyNZ words (i + 1) then words.size + 1
+    else i
+  else words.size
+termination_by words.size - i
+
+private theorem bitsetFirstNZ_lo_eq (lo : Int) (words : Array UInt64) :
+    ∀ (k i : Nat), words.size - i = k →
+      (let idx := bitsetFirstNZ words i
+       if h : idx < words.size then
+         some (lo + ((idx * 64 + lowestBit (words[idx]'h) : Nat) : Int))
+       else none) = DomC.lo?.goLo lo words i := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+      intro i hk
+      rw [bitsetFirstNZ.eq_1, DomC.lo?.goLo.eq_1]
+      by_cases hi : i < words.size
+      · simp only [hi, ↓reduceDIte, Array.getElem?_eq_getElem hi]
+        by_cases hw : (words[i]'hi == 0) = true
+        · simp only [hw, ↓reduceIte]
+          exact ih (words.size - (i + 1)) (by omega) (i + 1) rfl
+        · simp only [hw, Bool.false_eq_true, ↓reduceIte, hi, ↓reduceDIte]
+      · simp only [hi, ↓reduceDIte, Nat.lt_irrefl]
+
+private theorem bitsetLastNZ_hi_eq (lo : Int) (words : Array UInt64) :
+    ∀ (n : Nat),
+      (let idx := bitsetLastNZ words n
+       if h : idx < words.size then
+         some (lo + ((idx * 64 + highestBit (words[idx]'h) : Nat) : Int))
+       else none) = bitsetHiIdx lo words n := by
+  intro n
+  induction n with
+  | zero => simp [bitsetLastNZ, bitsetHiIdx]
+  | succ i ih =>
+      simp only [bitsetLastNZ, bitsetHiIdx]
+      by_cases hi : i < words.size
+      · simp only [hi, ↓reduceDIte]
+        by_cases hw : (words[i]'hi == 0) = true
+        · simp only [hw, ↓reduceIte]; exact ih
+        · simp only [hw, Bool.false_eq_true, ↓reduceIte, hi, ↓reduceDIte]
+      · simp only [hi, ↓reduceDIte]; exact ih
+
+def DomC.loFast (d : DomC) : Option Int :=
+  match d with
+  | .bitset lo words =>
+      if h1 : words.size = 1 then
+        let w := words[0]'(by omega)
+        if w == 0 then none else some (lo + ((lowestBit w : Nat) : Int))
+      else
+        let idx := bitsetFirstNZ words 0
+        if h : idx < words.size then
+          some (lo + ((idx * 64 + lowestBit (words[idx]'h) : Nat) : Int))
+        else none
+  | _ => DomC.lo? d
+
+theorem DomC.loFast_eq (d : DomC) : d.loFast = d.lo? := by
+  cases d with
+  | bool bits => rfl
+  | bounds lo hi => rfl
+  | boundsHoles lo hi holes => rfl
+  | sparse values => rfl
+  | bitset lo words =>
+      simp only [DomC.loFast, DomC.lo?]
+      by_cases h1 : words.size = 1
+      · simp only [h1, ↓reduceDIte]
+        have h0 : 0 < words.size := by omega
+        conv => rhs; rw [DomC.lo?.goLo.eq_1]
+        simp only [h0, ↓reduceDIte, Array.getElem?_eq_getElem h0]
+        by_cases hw : (words[0]'h0 == 0) = true
+        · simp only [hw, ↓reduceIte]
+          conv => rhs; rw [DomC.lo?.goLo.eq_1]
+          simp [h1]
+        · simp only [hw, Bool.false_eq_true, ↓reduceIte, Nat.zero_mul, Nat.zero_add]
+      · simp only [h1, ↓reduceDIte]
+        exact bitsetFirstNZ_lo_eq lo words words.size 0 (by omega)
+
+@[csimp] theorem DomC.lo?_eq_fast : @DomC.lo? = @DomC.loFast := by
+  funext d
+  exact (DomC.loFast_eq d).symm
+
 def DomC.hiFast (d : DomC) : Option Int :=
   match d with
-  | .bitset lo words => bitsetHiGo lo words
+  | .bitset lo words =>
+      if h1 : words.size = 1 then
+        let w := words[0]'(by omega)
+        if w == 0 then none else some (lo + ((highestBit w : Nat) : Int))
+      else bitsetHiIdx lo words words.size
   | _ => DomC.hi? d
 
 theorem DomC.hiFast_eq (d : DomC) : d.hiFast = d.hi? := by
   cases d with
   | bool bits => rfl
   | bounds lo hi => rfl
-  | bitset lo words => exact bitsetHiGo_eq_goHi lo words
+  | bitset lo words =>
+      simp only [DomC.hiFast, DomC.hi?]
+      rw [← bitsetHiIdx_eq_goHi lo words]
+      by_cases h1 : words.size = 1
+      · simp only [h1, ↓reduceDIte, bitsetHiIdx, Nat.zero_lt_one]
+        by_cases hw : (words[0]'(by omega) == 0) = true
+        · simp only [hw, ↓reduceIte]
+        · simp only [hw, Bool.false_eq_true, ↓reduceIte, Nat.zero_mul, Nat.zero_add]
+      · simp only [h1, ↓reduceDIte]
   | boundsHoles lo hi holes => rfl
   | sparse values => rfl
 
@@ -616,6 +817,1440 @@ def DomC.applyLit (d : DomC) (l : Literal) : DomC :=
   | .intNe _ v => if l.positive then d.removeIntView v else d.fixIntView v
   | .intLe _ k => if l.positive then d.setLe k else d.setGe (k + 1)
   | .boolEq _ b => d.fix (.bool (if l.positive then b else !b))
+
+/-! ## Compiled-code fast twins for hot domain primitives -/
+
+/-- Direct integer-view membership without allocating `Value.int v`. -/
+def DomC.memIntViewFast (d : DomC) (v : Int) : Bool :=
+  match d with
+  | .bool bits =>
+      if v == 0 then (bits &&& 1) != 0
+      else if v == 1 then (bits &&& 2) != 0
+      else false
+  | .bounds lo hi => decide (lo ≤ v) && decide (v ≤ hi)
+  | .bitset lo words =>
+      let k := v - lo
+      if k < 0 then false else bitsetMemFast words k.toNat
+  | .boundsHoles lo hi holes =>
+      decide (lo ≤ v) && decide (v ≤ hi) && !(memHoleRange holes v)
+  | .sparse values => memHoleRange values v
+
+theorem DomC.memIntViewFast_eq (d : DomC) (v : Int) :
+    d.memIntView v = d.memIntViewFast v := by
+  cases d with
+  | bool bits =>
+      simp only [DomC.memIntView, DomC.memIntViewFast, DomC.mem]
+      by_cases h0 : (v == 0) = true
+      · simp [h0]
+      · by_cases h1 : (v == 1) = true <;> simp [h0, h1]
+  | bounds lo hi => rfl
+  | bitset lo words =>
+      simp only [DomC.memIntView, DomC.memIntViewFast, DomC.mem, bitsetMemFast_eq]
+  | boundsHoles lo hi holes => rfl
+  | sparse values => rfl
+
+@[csimp] theorem DomC.memIntView_eq_fast : @DomC.memIntView = @DomC.memIntViewFast := by
+  funext d v
+  exact DomC.memIntViewFast_eq d v
+
+/-- Direct integer-view removal without allocating `Value.int v` and skipping
+    no-op CoW writes on bitsets. -/
+def DomC.removeIntViewFast (d : DomC) (v : Int) : DomC :=
+  match d with
+  | .bool bits =>
+      if v == 0 then .bool (bits &&& 0xFE)
+      else if v == 1 then .bool (bits &&& 0xFD)
+      else .bool bits
+  | .bounds lo hi =>
+      if v < lo || hi < v then .bounds lo hi
+      else if v == lo then .bounds (lo + 1) hi
+      else if v == hi then .bounds lo (hi - 1)
+      else .boundsHoles lo hi #[v]
+  | .bitset lo words =>
+      let k := v - lo
+      if k < 0 then .bitset lo words
+      else
+        let n := k.toNat
+        let wi := n / 64
+        if h : wi < words.size then
+          let w := words[wi]
+          let w' := w &&& ~~~(u64bitFast n)
+          if w' == w then .bitset lo words
+          else .bitset lo (words.set! wi w')
+        else .bitset lo words
+  | .boundsHoles lo hi holes =>
+      if v < lo || hi < v then .boundsHoles lo hi holes
+      else if memHoleRange holes v then .boundsHoles lo hi holes
+      else if v == lo then .boundsHoles (lo + 1) hi holes
+      else if v == hi then .boundsHoles lo (hi - 1) holes
+      else .boundsHoles lo hi (insertHole holes v)
+  | .sparse values =>
+      .sparse (values.filter (fun x => decide (x ≠ v)))
+
+theorem DomC.removeIntViewFast_eq (d : DomC) (v : Int) :
+    d.removeIntView v = d.removeIntViewFast v := by
+  cases d with
+  | bool bits =>
+      simp only [DomC.removeIntView, DomC.removeIntViewFast, DomC.remove]
+      by_cases h0 : (v == 0) = true
+      · simp [h0]
+      · by_cases h1 : (v == 1) = true <;> simp [h0, h1]
+  | bounds lo hi => rfl
+  | boundsHoles lo hi holes => rfl
+  | sparse values => rfl
+  | bitset lo words =>
+      simp only [DomC.removeIntView, DomC.removeIntViewFast, DomC.remove]
+      by_cases hk : v - lo < 0
+      · simp [hk]
+      · simp only [hk, ↓reduceIte]
+        have hu : u64bit ((v - lo).toNat % 64) = u64bitFast (v - lo).toNat := by
+          have h1 : u64bit ((v - lo).toNat % 64) = u64bit (v - lo).toNat := by
+            unfold u64bit; rw [Nat.mod_mod]
+          rw [h1, u64bitFast_eq]
+        by_cases h : (v - lo).toNat / 64 < words.size
+        · simp only [Array.getElem?_eq_getElem h, h, ↓reduceDIte, hu]
+          by_cases heq : ((words[(v - lo).toNat / 64]'h &&& ~~~u64bitFast (v - lo).toNat) ==
+              words[(v - lo).toNat / 64]'h) = true
+          · simp only [heq, ↓reduceIte]
+            have hweq : (words[(v - lo).toNat / 64]'h &&& ~~~u64bitFast (v - lo).toNat) =
+                words[(v - lo).toNat / 64]'h := beq_iff_eq.mp heq
+            rw [hweq]
+            have hset : words.set! ((v - lo).toNat / 64) (words[(v - lo).toNat / 64]'h) = words := by
+              apply Array.ext
+              · simp
+              · intro j hj1 hj2
+                simp only [Array.set!_eq_setIfInBounds] at hj1 ⊢
+                rw [Array.getElem_setIfInBounds]
+                split
+                · rename_i heq; subst heq; rfl
+                · rfl
+            rw [hset]
+          · simp only [heq, Bool.false_eq_true, ↓reduceIte]
+        · simp only [Array.getElem?_eq_none (Nat.le_of_not_lt h), h, ↓reduceDIte]
+
+@[csimp] theorem DomC.removeIntView_eq_fast :
+    @DomC.removeIntView = @DomC.removeIntViewFast := by
+  funext d v
+  exact DomC.removeIntViewFast_eq d v
+
+/-- Direct integer-view fixing without allocating `Value.int v` / `Value.bool`. -/
+def DomC.fixIntViewFast (d : DomC) (v : Int) : DomC :=
+  match d with
+  | .bool bits =>
+      if v == 0 then if (bits &&& 1) != 0 then .bool 1 else .bounds 1 0
+      else if v == 1 then if (bits &&& 2) != 0 then .bool 2 else .bounds 1 0
+      else .bounds 1 0
+  | _ =>
+      if d.memIntViewFast v then .bounds v v else .bounds 1 0
+
+theorem DomC.fixIntViewFast_eq (d : DomC) (v : Int) :
+    d.fixIntView v = d.fixIntViewFast v := by
+  cases d with
+  | bool bits =>
+      simp only [DomC.fixIntView, DomC.fixIntViewFast, DomC.fix, DomC.mem]
+      by_cases h0 : (v == 0) = true
+      · simp [h0]
+      · by_cases h1 : (v == 1) = true <;> simp [h0, h1]
+  | bounds lo hi =>
+      simp only [DomC.fixIntView, DomC.fixIntViewFast, DomC.fix]
+      have h := DomC.memIntViewFast_eq (.bounds lo hi) v
+      simp only [DomC.memIntView] at h
+      rw [h]
+  | bitset lo words =>
+      simp only [DomC.fixIntView, DomC.fixIntViewFast, DomC.fix]
+      have h := DomC.memIntViewFast_eq (.bitset lo words) v
+      simp only [DomC.memIntView] at h
+      rw [h]
+  | boundsHoles lo hi holes =>
+      simp only [DomC.fixIntView, DomC.fixIntViewFast, DomC.fix]
+      have h := DomC.memIntViewFast_eq (.boundsHoles lo hi holes) v
+      simp only [DomC.memIntView] at h
+      rw [h]
+  | sparse values =>
+      simp only [DomC.fixIntView, DomC.fixIntViewFast, DomC.fix]
+      have h := DomC.memIntViewFast_eq (.sparse values) v
+      simp only [DomC.memIntView] at h
+      rw [h]
+
+@[csimp] theorem DomC.fixIntView_eq_fast : @DomC.fixIntView = @DomC.fixIntViewFast := by
+  funext d v
+  exact DomC.fixIntViewFast_eq d v
+
+/-- Direct literal application without allocating `Value.bool`. -/
+def DomC.applyLitFast (d : DomC) (l : Literal) : DomC :=
+  match l.atom with
+  | .intNe _ v => if l.positive then d.removeIntViewFast v else d.fixIntViewFast v
+  | .intLe _ k => if l.positive then d.setLe k else d.setGe (k + 1)
+  | .boolEq _ b =>
+      match d with
+      | .bool bits =>
+          let target := if l.positive then b else !b
+          let mask : UInt8 := if target then 2 else 1
+          if (bits &&& mask) != 0 then .bool mask else .bounds 1 0
+      | _ => .bounds 1 0
+
+theorem DomC.applyLitFast_eq (d : DomC) (l : Literal) :
+    d.applyLit l = d.applyLitFast l := by
+  obtain ⟨atom, pos⟩ := l
+  cases atom with
+  | intNe _ v =>
+      unfold DomC.applyLit DomC.applyLitFast
+      simp only [DomC.removeIntViewFast_eq, DomC.fixIntViewFast_eq]
+  | intLe _ k => rfl
+  | boolEq _ b =>
+      cases d <;> cases pos <;> cases b <;> rfl
+
+@[csimp] theorem DomC.applyLit_eq_fast : @DomC.applyLit = @DomC.applyLitFast := by
+  funext d l
+  exact DomC.applyLitFast_eq d l
+
+/-- Tail-recursive unboxed popcount loop over bitset words. -/
+def bitsetSizeGo (words : Array UInt64) (i acc : Nat) : Nat :=
+  if h : i < words.size then
+    bitsetSizeGo words (i + 1) (acc + popcount64 words[i])
+  else acc
+termination_by words.size - i
+
+private theorem bitsetSizeGo_eq_foldl (words : Array UInt64) :
+    ∀ (k i acc : Nat), words.size - i = k →
+      bitsetSizeGo words i acc =
+        (words.toList.drop i).foldl (fun a w => a + popcount64 w) acc := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+      intro i acc hk
+      rw [bitsetSizeGo.eq_1]
+      by_cases h : i < words.size
+      · rw [dif_pos h]
+        have hlen : i < words.toList.length := by simpa using h
+        rw [List.drop_eq_getElem_cons hlen, List.foldl_cons]
+        exact ih (words.size - (i + 1)) (by omega) (i + 1) (acc + popcount64 words[i]) rfl
+      · rw [dif_neg h]
+        have hdrop : words.toList.drop i = [] := List.drop_eq_nil_of_le (by simp; omega)
+        rw [hdrop, List.foldl_nil]
+
+private theorem uint8_and_three_cases (bits : UInt8) :
+    (bits &&& 3) = 0 ∨ (bits &&& 3) = 1 ∨ (bits &&& 3) = 2 ∨ (bits &&& 3) = 3 := by
+  have hlt : (bits &&& 3).toNat < 4 := by
+    have : (bits &&& 3).toNat = bits.toNat &&& 3 := rfl
+    rw [this, Nat.and_two_pow_sub_one_eq_mod bits.toNat 2]
+    exact Nat.mod_lt _ (by omega)
+  have h0 : (bits &&& 3).toNat = (0 : UInt8).toNat ∨ (bits &&& 3).toNat = (1 : UInt8).toNat ∨
+      (bits &&& 3).toNat = (2 : UInt8).toNat ∨ (bits &&& 3).toNat = (3 : UInt8).toNat := by
+    change (bits &&& 3).toNat = 0 ∨ (bits &&& 3).toNat = 1 ∨
+      (bits &&& 3).toNat = 2 ∨ (bits &&& 3).toNat = 3
+    omega
+  rcases h0 with h | h | h | h
+  · left; exact UInt8.toNat_inj.mp h
+  · right; left; exact UInt8.toNat_inj.mp h
+  · right; right; left; exact UInt8.toNat_inj.mp h
+  · right; right; right; exact UInt8.toNat_inj.mp h
+
+private theorem uint8_and_one_eq (bits : UInt8) : (bits &&& 1) = (bits &&& 3) &&& 1 := by
+  apply UInt8.toNat_inj.mp; change bits.toNat &&& 1 = (bits.toNat &&& 3) &&& 1
+  rw [Nat.and_assoc]; rfl
+
+private theorem uint8_and_two_eq (bits : UInt8) : (bits &&& 2) = (bits &&& 3) &&& 2 := by
+  apply UInt8.toNat_inj.mp; change bits.toNat &&& 2 = (bits.toNat &&& 3) &&& 2
+  rw [Nat.and_assoc]; rfl
+
+private theorem popcount64_bool_bits (bits : UInt8) :
+    popcount64 (UInt64.ofNat (bits &&& 3).toNat) =
+      match bits &&& 3 with
+      | 0 => 0
+      | 3 => 2
+      | _ => 1 := by
+  rcases uint8_and_three_cases bits with h | h | h | h <;> rw [h] <;> decide
+
+def DomC.sizeFast : DomC → Nat
+  | .bool bits =>
+      match bits &&& 3 with
+      | 0 => 0
+      | 3 => 2
+      | _ => 1
+  | .bounds lo hi => if hi < lo then 0 else (hi - lo).toNat + 1
+  | .bitset _ words =>
+      if h1 : words.size = 1 then popcount64 (words[0]'(by omega))
+      else bitsetSizeGo words 0 0
+  | .boundsHoles lo hi holes =>
+      if hi < lo then 0 else ((hi - lo).toNat + 1) - holes.size
+  | .sparse values => values.size
+
+theorem DomC.sizeFast_eq (d : DomC) : d.size = d.sizeFast := by
+  cases d with
+  | bool bits => exact popcount64_bool_bits bits
+  | bounds lo hi =>
+      simp only [DomC.size, DomC.sizeFast]
+      by_cases h : hi < lo
+      · simp [h]
+      · simp only [h, ↓reduceIte]; omega
+  | boundsHoles lo hi holes =>
+      simp only [DomC.size, DomC.sizeFast]
+      by_cases h : hi < lo
+      · simp [h]
+      · simp only [h, ↓reduceIte]
+        have : (hi - lo + 1).toNat = (hi - lo).toNat + 1 := by omega
+        rw [this]
+  | sparse values => rfl
+  | bitset _ words =>
+      simp only [DomC.size, DomC.sizeFast]
+      rw [← Array.foldl_toList]
+      by_cases h1 : words.size = 1
+      · simp only [h1, ↓reduceDIte]
+        have hlen : words.toList.length = 1 := by simpa using h1
+        have hlist : words.toList = [words[0]'(by omega)] := by
+          cases hl : words.toList with
+          | nil => simp [hl] at hlen
+          | cons a rest =>
+              cases rest with
+              | nil =>
+                  have ha : words[0]'(by omega) = a := by
+                    have := Array.getElem_toList (xs := words) (i := 0) (h := by omega)
+                    simpa [hl] using this.symm
+                  rw [ha]
+              | cons _ _ => simp [hl] at hlen
+        rw [hlist, List.foldl_cons, List.foldl_nil, Nat.zero_add]
+      · simp only [h1, ↓reduceDIte]
+        rw [bitsetSizeGo_eq_foldl words words.size 0 0 (by omega), List.drop_zero]
+
+@[csimp] theorem DomC.size_eq_fast : @DomC.size = @DomC.sizeFast := by
+  funext d
+  exact DomC.sizeFast_eq d
+
+/-- Direct all-zero loop over bitset words (no closure). -/
+def bitsetAllZeroGo (words : Array UInt64) (i : Nat) : Bool :=
+  if h : i < words.size then
+    if words[i] == 0 then bitsetAllZeroGo words (i + 1) else false
+  else true
+termination_by words.size - i
+
+private theorem bitsetAllZeroGo_eq_all (words : Array UInt64) :
+    ∀ (k i : Nat), words.size - i = k →
+      bitsetAllZeroGo words i = (words.toList.drop i).all (fun w => w == 0) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+      intro i hk
+      rw [bitsetAllZeroGo.eq_1]
+      by_cases h : i < words.size
+      · simp only [h, ↓reduceDIte]
+        have hlen : i < words.toList.length := by simpa using h
+        rw [List.drop_eq_getElem_cons hlen, List.all_cons, Array.getElem_toList]
+        by_cases hw : (words[i]'h == 0) = true
+        · simp only [hw, ↓reduceIte, Bool.true_and]
+          exact ih (words.size - (i + 1)) (by omega) (i + 1) rfl
+        · simp only [hw, Bool.false_eq_true, ↓reduceIte, Bool.false_and]
+      · simp only [h, ↓reduceDIte]
+        have hdrop : words.toList.drop i = [] := List.drop_eq_nil_of_le (by simp; omega)
+        rw [hdrop, List.all_nil]
+
+def DomC.isEmptyFast : DomC → Bool
+  | .bool bits => bits &&& 3 == 0
+  | .bounds lo hi => decide (hi < lo)
+  | .bitset _ words =>
+      if h1 : words.size = 1 then (words[0]'(by omega)) == 0
+      else bitsetAllZeroGo words 0
+  | .boundsHoles lo hi holes => decide (hi < lo) || boundsHolesCovered hi holes lo 0
+  | .sparse values => values.isEmpty
+
+theorem DomC.isEmptyFast_eq (d : DomC) : d.isEmpty = d.isEmptyFast := by
+  cases d with
+  | bool bits => rfl
+  | bounds lo hi => rfl
+  | boundsHoles lo hi holes => rfl
+  | sparse values => rfl
+  | bitset _ words =>
+      simp only [DomC.isEmpty, DomC.isEmptyFast]
+      have hall : words.all (fun w => w == 0) = words.toList.all (fun w => w == 0) := by
+        rw [Bool.eq_iff_iff, Array.all_eq_true, List.all_eq_true]
+        constructor
+        · intro h x hx
+          obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+          exact h i (by simpa using hi)
+        · intro h i hi
+          exact h words[i] (Array.mem_toList_iff.mpr (Array.getElem_mem hi))
+      rw [hall]
+      by_cases h1 : words.size = 1
+      · simp only [h1, ↓reduceDIte]
+        have hlen : words.toList.length = 1 := by simpa using h1
+        have hlist : words.toList = [words[0]'(by omega)] := by
+          cases hl : words.toList with
+          | nil => simp [hl] at hlen
+          | cons a rest =>
+              cases rest with
+              | nil =>
+                  have ha : words[0]'(by omega) = a := by
+                    have := Array.getElem_toList (xs := words) (i := 0) (h := by omega)
+                    simpa [hl] using this.symm
+                  rw [ha]
+              | cons _ _ => simp [hl] at hlen
+        rw [hlist]
+        simp
+      · simp only [h1, ↓reduceDIte]
+        rw [bitsetAllZeroGo_eq_all words words.size 0 (by omega), List.drop_zero]
+
+@[csimp] theorem DomC.isEmpty_eq_fast : @DomC.isEmpty = @DomC.isEmptyFast := by
+  funext d
+  exact DomC.isEmptyFast_eq d
+
+/-- Early-exiting check for `sum (popcount64 w) == 1`. -/
+def bitsetSizeEqOneGo (words : Array UInt64) (i acc : Nat) : Bool :=
+  if h : i < words.size then
+    let w := words[i]
+    if w == 0 then bitsetSizeEqOneGo words (i + 1) acc
+    else
+      let acc' := acc + popcount64 w
+      if acc' > 1 then false else bitsetSizeEqOneGo words (i + 1) acc'
+  else acc == 1
+termination_by words.size - i
+
+private theorem foldl_popcount_ge : ∀ (xs : List UInt64) (acc : Nat),
+    acc ≤ xs.foldl (fun a w => a + popcount64 w) acc
+  | [], _ => Nat.le_refl _
+  | w :: ws, acc =>
+      Nat.le_trans (Nat.le_add_right acc (popcount64 w)) (foldl_popcount_ge ws _)
+
+private theorem bitsetSizeEqOneGo_eq (words : Array UInt64) :
+    ∀ (k i acc : Nat), words.size - i = k →
+      bitsetSizeEqOneGo words i acc =
+        ((words.toList.drop i).foldl (fun a w => a + popcount64 w) acc == 1) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+      intro i acc hk
+      rw [bitsetSizeEqOneGo.eq_1]
+      by_cases h : i < words.size
+      · simp only [h, ↓reduceDIte]
+        have hlen : i < words.toList.length := by simpa using h
+        rw [List.drop_eq_getElem_cons hlen, List.foldl_cons, Array.getElem_toList]
+        by_cases hw : (words[i]'h == 0) = true
+        · simp only [hw, ↓reduceIte]
+          have hw0 : words[i]'h = 0 := beq_iff_eq.mp hw
+          have hp0 : popcount64 0 = 0 := by decide
+          rw [hw0, hp0, Nat.add_zero]
+          exact ih (words.size - (i + 1)) (by omega) (i + 1) acc rfl
+        · simp only [hw, Bool.false_eq_true, ↓reduceIte]
+          by_cases hgt : acc + popcount64 (words[i]'h) > 1
+          · simp only [hgt, ↓reduceIte]
+            have hge := foldl_popcount_ge (words.toList.drop (i + 1))
+              (acc + popcount64 (words[i]'h))
+            have hne : (words.toList.drop (i + 1)).foldl (fun a w => a + popcount64 w)
+                (acc + popcount64 (words[i]'h)) ≠ 1 := by omega
+            exact (beq_false_of_ne hne).symm
+          · simp only [hgt, ↓reduceIte]
+            exact ih (words.size - (i + 1)) (by omega) (i + 1) _ rfl
+      · simp only [h, ↓reduceDIte]
+        have hdrop : words.toList.drop i = [] := List.drop_eq_nil_of_le (by simp; omega)
+        rw [hdrop, List.foldl_nil]
+
+def DomC.isFixedFast : DomC → Bool
+  | .bool bits =>
+      let b := bits &&& 3
+      b == 1 || b == 2
+  | .bounds lo hi => lo == hi
+  | .bitset _ words =>
+      if h1 : words.size = 1 then popcount64 (words[0]'(by omega)) == 1
+      else bitsetSizeEqOneGo words 0 0
+  | .boundsHoles lo hi holes =>
+      if hi < lo then false else ((hi - lo).toNat + 1) - holes.size == 1
+  | .sparse values => values.size == 1
+
+theorem DomC.isFixedFast_eq (d : DomC) : d.isFixed = d.isFixedFast := by
+  unfold DomC.isFixed
+  rw [DomC.sizeFast_eq]
+  cases d with
+  | bool bits =>
+      simp only [DomC.sizeFast, DomC.isFixedFast]
+      rcases uint8_and_three_cases bits with h | h | h | h <;> rw [h] <;> decide
+  | bounds lo hi =>
+      simp only [DomC.sizeFast, DomC.isFixedFast]
+      by_cases h : hi < lo
+      · simp only [h, ↓reduceIte]
+        have hne : lo ≠ hi := by omega
+        simp [hne]
+      · simp only [h, ↓reduceIte]
+        by_cases heq : lo = hi
+        · subst heq; simp
+        · have hne : (hi - lo).toNat + 1 ≠ 1 := by omega
+          have h1 : (((hi - lo).toNat + 1) == 1) = false := beq_false_of_ne hne
+          have h2 : (lo == hi) = false := beq_false_of_ne heq
+          rw [h1, h2]
+  | bitset _ words =>
+      simp only [DomC.sizeFast, DomC.isFixedFast]
+      by_cases h1 : words.size = 1
+      · simp [h1]
+      · simp only [h1, ↓reduceDIte]
+        rw [bitsetSizeGo_eq_foldl words words.size 0 0 (by omega),
+          bitsetSizeEqOneGo_eq words words.size 0 0 (by omega)]
+  | boundsHoles lo hi holes =>
+      simp only [DomC.sizeFast, DomC.isFixedFast]
+      by_cases h : hi < lo <;> simp [h]
+  | sparse values => rfl
+
+@[csimp] theorem DomC.isFixed_eq_fast : @DomC.isFixed = @DomC.isFixedFast := by
+  funext d
+  exact DomC.isFixedFast_eq d
+
+/-! ### Bitset endpoint ordering lemmas (unconditional, no `WF` needed) -/
+
+private theorem goLo_eq_some_exists (lo : Int) (words : Array UInt64) :
+    ∀ (k i : Nat) (a : Int), words.size - i = k →
+      DomC.lo?.goLo lo words i = some a →
+      ∃ j, ∃ hj : j < words.size, i ≤ j ∧ words[j] ≠ 0 ∧
+        a = lo + ((j * 64 + lowestBit words[j] : Nat) : Int) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+      intro i a hk hgo
+      rw [DomC.lo?.goLo.eq_1] at hgo
+      by_cases h : i < words.size
+      · rw [dif_pos h, Array.getElem?_eq_getElem h] at hgo
+        simp only at hgo
+        by_cases hw : (words[i]'h == 0) = true
+        · simp only [hw, ↓reduceIte] at hgo
+          obtain ⟨j, hj, hij, hnz, ha⟩ := ih (words.size - (i + 1)) (by omega) (i + 1) a rfl hgo
+          exact ⟨j, hj, by omega, hnz, ha⟩
+        · simp only [hw, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hgo
+          have hnz : words[i]'h ≠ 0 := fun hz => hw (by simp [hz])
+          exact ⟨i, h, Nat.le_refl _, hnz, hgo.symm⟩
+      · rw [dif_neg h] at hgo
+        cases hgo
+
+private theorem bitsetHiIdx_ge_of_nonzero (lo : Int) (words : Array UInt64) :
+    ∀ (n j : Nat) (hj : j < words.size), j < n → words[j] ≠ 0 →
+      ∃ b, bitsetHiIdx lo words n = some b ∧
+        lo + ((j * 64 + lowestBit words[j] : Nat) : Int) ≤ b := by
+  intro n
+  induction n with
+  | zero => intro j _ hlt _; omega
+  | succ i ih =>
+      intro j hj hjn hnz
+      by_cases hi : i < words.size
+      · simp only [bitsetHiIdx, dif_pos hi]
+        by_cases hw : (words[i]'hi == 0) = true
+        · simp only [hw, ↓reduceIte]
+          have hji : j ≠ i := by
+            intro heq; subst heq; exact hnz (beq_iff_eq.mp hw)
+          exact ih j hj (by omega) hnz
+        · simp only [hw, Bool.false_eq_true, ↓reduceIte]
+          refine ⟨lo + (((i * 64 + highestBit (words[i]'hi) : Nat) : Int)), rfl, ?_⟩
+          have hnz_i : words[i]'hi ≠ 0 := fun hz => hw (by simp [hz])
+          by_cases hji : j = i
+          · subst hji
+            have hlb := (lowestBit_spec hnz_i)
+            have hhb := (highestBit_spec hnz_i)
+            have hle : lowestBit (words[j]'hi) ≤ highestBit (words[j]'hi) :=
+              hhb.2.2 _ hlb.1 hlb.2.1
+            omega
+          · have hlb := (lowestBit_spec hnz).1
+            omega
+      · simp only [bitsetHiIdx, dif_neg hi]
+        exact ih j hj (by omega) hnz
+
+private theorem bitsetHiIdx_eq_some_exists (lo : Int) (words : Array UInt64) :
+    ∀ (n : Nat) (b : Int), bitsetHiIdx lo words n = some b →
+      ∃ j, ∃ hj : j < words.size, j < n ∧ words[j] ≠ 0 ∧
+        b = lo + ((j * 64 + highestBit words[j] : Nat) : Int) := by
+  intro n
+  induction n with
+  | zero => intro b h; cases h
+  | succ i ih =>
+      intro b h
+      by_cases hi : i < words.size
+      · simp only [bitsetHiIdx, dif_pos hi] at h
+        by_cases hw : (words[i]'hi == 0) = true
+        · simp only [hw, ↓reduceIte] at h
+          obtain ⟨j, hj, hji, hnz, hb⟩ := ih b h
+          exact ⟨j, hj, by omega, hnz, hb⟩
+        · simp only [hw, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+          have hnz : words[i]'hi ≠ 0 := fun hz => hw (by simp [hz])
+          exact ⟨i, hi, by omega, hnz, h.symm⟩
+      · simp only [bitsetHiIdx, dif_neg hi] at h
+        obtain ⟨j, hj, hji, hnz, hb⟩ := ih b h
+        exact ⟨j, hj, by omega, hnz, hb⟩
+
+private theorem goLo_le_of_nonzero (lo : Int) (words : Array UInt64) :
+    ∀ (k i j : Nat) (hj : j < words.size), words.size - i = k → i ≤ j → words[j] ≠ 0 →
+      ∃ a, DomC.lo?.goLo lo words i = some a ∧
+        a ≤ lo + ((j * 64 + highestBit words[j] : Nat) : Int) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+      intro i j hj hk hij hnz
+      have hi : i < words.size := by omega
+      rw [DomC.lo?.goLo.eq_1, dif_pos hi, Array.getElem?_eq_getElem hi]
+      simp only
+      by_cases hw : (words[i]'hi == 0) = true
+      · simp only [hw, ↓reduceIte]
+        have hji : i ≠ j := by
+          intro heq; subst heq; exact hnz (beq_iff_eq.mp hw)
+        exact ih (words.size - (i + 1)) (by omega) (i + 1) j hj rfl (by omega) hnz
+      · simp only [hw, Bool.false_eq_true, ↓reduceIte]
+        refine ⟨lo + (((i * 64 + lowestBit (words[i]'hi) : Nat) : Int)), rfl, ?_⟩
+        have hnz_i : words[i]'hi ≠ 0 := fun hz => hw (by simp [hz])
+        by_cases hji : i = j
+        · subst hji
+          have hlb := lowestBit_spec hnz_i
+          have hhb := highestBit_spec hnz_i
+          have hle : lowestBit (words[i]'hi) ≤ highestBit (words[i]'hi) :=
+            hhb.2.2 _ hlb.1 hlb.2.1
+          omega
+        · have hlb := (lowestBit_spec hnz_i).1
+          omega
+
+private theorem bitset_lo_some_imp_hi_some_ge (lo : Int) (words : Array UInt64) (a : Int)
+    (hlo : DomC.lo? (.bitset lo words) = some a) :
+    ∃ b, DomC.hi? (.bitset lo words) = some b ∧ a ≤ b := by
+  obtain ⟨j, hj, _, hnz, rfl⟩ := goLo_eq_some_exists lo words words.size 0 a (by omega) hlo
+  obtain ⟨b, hhi, hle⟩ := bitsetHiIdx_ge_of_nonzero lo words words.size j hj hj hnz
+  rw [bitsetHiIdx_eq_goHi] at hhi
+  exact ⟨b, hhi, hle⟩
+
+private theorem bitset_hi_some_imp_lo_some_le (lo : Int) (words : Array UInt64) (b : Int)
+    (hhi : DomC.hi? (.bitset lo words) = some b) :
+    ∃ a, DomC.lo? (.bitset lo words) = some a ∧ a ≤ b := by
+  rw [show DomC.hi? (.bitset lo words) = bitsetHiIdx lo words words.size from
+    (bitsetHiIdx_eq_goHi lo words).symm] at hhi
+  obtain ⟨j, hj, _, hnz, rfl⟩ := bitsetHiIdx_eq_some_exists lo words words.size b hhi
+  exact goLo_le_of_nonzero lo words words.size 0 j hj (by omega) (Nat.zero_le _) hnz
+
+private theorem uint64_lowestBit_eq_highestBit_iff {w : UInt64} (hw : w ≠ 0) :
+    lowestBit w = highestBit w ↔ (w &&& (w - 1)) = 0 := by
+  have hlb := lowestBit_spec hw
+  have hhb := highestBit_spec hw
+  have hn0 : 0 < w.toNat := Nat.pos_of_ne_zero ((uint64_ne_zero_iff_toNat_ne_zero w).mp hw)
+  have hsub : (w - 1).toNat = w.toNat - 1 := by
+    have h1le : (1 : UInt64) ≤ w := by
+      change (1 : UInt64).toNat ≤ w.toNat
+      have : (1 : UInt64).toNat = 1 := rfl
+      omega
+    rw [UInt64.toNat_sub_of_le w 1 h1le]
+    rfl
+  constructor
+  · intro heq
+    have hpow : w.toNat = 2 ^ lowestBit w := by
+      apply Nat.eq_of_testBit_eq
+      intro j
+      rw [Nat.testBit_two_pow]
+      by_cases hj : j < 64
+      · cases ht : w.toNat.testBit j with
+        | true =>
+            have h1 : lowestBit w ≤ j := hlb.2.2 j hj ht
+            have h2 : j ≤ highestBit w := hhb.2.2 j hj ht
+            have hj_eq : lowestBit w = j := by omega
+            simp [hj_eq]
+        | false =>
+            have hj_ne : lowestBit w ≠ j := by
+              intro hje; rw [← hje, hlb.2.1] at ht; cases ht
+            simp [hj_ne]
+      · have hlt : w.toNat < 2 ^ j :=
+          Nat.lt_of_lt_of_le (show w.toNat < 2 ^ 64 from UInt64.toNat_lt_size w)
+            (Nat.pow_le_pow_right (n := 2) (by decide) (by omega))
+        rw [Nat.testBit_lt_two_pow hlt]
+        have hj_ne : lowestBit w ≠ j := by omega
+        simp [hj_ne]
+    apply UInt64.toNat_inj.mp
+    rw [UInt64.toNat_and, hsub, hpow]
+    change (2 ^ lowestBit w &&& (2 ^ lowestBit w - 1)) = 0
+    apply Nat.eq_of_testBit_eq
+    intro j
+    rw [Nat.testBit_and, Nat.testBit_two_pow, Nat.testBit_two_pow_sub_one, Nat.zero_testBit]
+    by_cases hje : lowestBit w = j
+    · subst hje; simp
+    · simp [hje]
+  · intro hand
+    have hle : lowestBit w ≤ highestBit w := hlb.2.2 (highestBit w) hhb.1 hhb.2.1
+    by_cases hlt : lowestBit w < highestBit w
+    · exfalso
+      let n := w.toNat
+      let lb := lowestBit w
+      let hb := highestBit w
+      have hmask : n &&& (2 ^ (lb + 1) - 1) = 2 ^ lb := by
+        apply Nat.eq_of_testBit_eq
+        intro j
+        rw [Nat.testBit_and, Nat.testBit_two_pow_sub_one, Nat.testBit_two_pow]
+        by_cases hj : j < lb
+        · have hnj : n.testBit j = false := by
+            cases ht : n.testBit j with
+            | false => rfl
+            | true => have := hlb.2.2 j (by omega) ht; omega
+          simp [hj, hnj, show ¬ lb = j by omega]
+        · by_cases hje : j = lb
+          · subst hje; simp [n, lb, hlb.2.1]
+          · simp [show ¬ j < lb + 1 by omega, show ¬ lb = j by omega]
+      have hmod : n % 2 ^ (lb + 1) = 2 ^ lb := by
+        rw [← Nat.and_two_pow_sub_one_eq_mod]; exact hmask
+      let A := 2 ^ (lb + 1) * (n / 2 ^ (lb + 1))
+      have hn_eq : n = A + 2 ^ lb := by
+        have h := Nat.div_add_mod n (2 ^ (lb + 1)); rw [hmod] at h; exact h.symm
+      have hn1_eq : n - 1 = A + (2 ^ lb - 1) := by
+        have ht : 1 ≤ 2 ^ lb := Nat.one_le_two_pow; omega
+      have hbn := Nat.testBit_two_pow_mul_add (n / 2 ^ (lb + 1))
+        (b := 2 ^ lb) (i := lb + 1) (by rw [Nat.pow_succ]; omega) hb
+      have hbn1 := Nat.testBit_two_pow_mul_add (n / 2 ^ (lb + 1))
+        (b := 2 ^ lb - 1) (i := lb + 1) (by rw [Nat.pow_succ]; omega) hb
+      have hnot : ¬ hb < lb + 1 := by omega
+      simp only [hnot, ↓reduceIte] at hbn hbn1
+      rw [← hn_eq] at hbn
+      rw [← hn1_eq] at hbn1
+      have hhb_true : n.testBit hb = true := hhb.2.1
+      have hhb1_true : (n - 1).testBit hb = true := by rw [hbn1, ← hbn, hhb_true]
+      have hbit := congrArg (fun x : UInt64 => x.toNat.testBit hb) hand
+      rw [UInt64.toNat_and, hsub, Nat.testBit_and] at hbit
+      change (n.testBit hb && (n - 1).testBit hb) = (0 : Nat).testBit hb at hbit
+      rw [hhb_true, hhb1_true, Nat.zero_testBit] at hbit
+      cases hbit
+    · omega
+
+/-- Single-dispatch domain bounds without redundant `lo?`/`hi?` lookups or
+    intermediate `Option Int` boxing. -/
+def DomC.boundsFast : DomC → Option (Int × Int)
+  | .bool bits =>
+      match bits &&& 3 with
+      | 1 => some (0, 0)
+      | 2 => some (1, 1)
+      | 3 => some (0, 1)
+      | _ => none
+  | .bounds lo hi => if hi < lo then none else some (lo, hi)
+  | .bitset lo words =>
+      if h1 : words.size = 1 then
+        let w := words[0]'(by omega)
+        if w == 0 then none
+        else some (lo + ((lowestBit w : Nat) : Int), lo + ((highestBit w : Nat) : Int))
+      else
+        let i := bitsetFirstNZ words 0
+        if hi : i < words.size then
+          let j := bitsetLastNZ words words.size
+          if hj : j < words.size then
+            some (lo + ((i * 64 + lowestBit (words[i]'hi) : Nat) : Int),
+                  lo + ((j * 64 + highestBit (words[j]'hj) : Nat) : Int))
+          else none
+        else none
+  | .boundsHoles lo hi holes =>
+      match DomC.lo? (.boundsHoles lo hi holes), DomC.hi? (.boundsHoles lo hi holes) with
+      | some a, some b => some (a, b)
+      | _, _ => none
+  | .sparse values =>
+      if h : 0 < values.size then some (values[0], values[values.size - 1])
+      else none
+
+theorem DomC.boundsFast_eq (d : DomC) :
+    d.boundsFast = match d.lo?, d.hi? with
+      | some lo, some hi => some (lo, hi)
+      | _, _ => none := by
+  cases d with
+  | bool bits =>
+      simp only [DomC.boundsFast, DomC.lo?, DomC.hi?]
+      rw [uint8_and_one_eq bits, uint8_and_two_eq bits]
+      rcases uint8_and_three_cases bits with h | h | h | h <;> rw [h] <;> decide
+  | bounds lo hi =>
+      simp only [DomC.boundsFast, DomC.lo?, DomC.hi?]
+      by_cases h : hi < lo <;> simp [h]
+  | bitset lo words =>
+      simp only [DomC.boundsFast]
+      rw [← DomC.loFast_eq (.bitset lo words), ← DomC.hiFast_eq (.bitset lo words)]
+      by_cases h1 : words.size = 1
+      · simp only [h1, ↓reduceDIte, DomC.loFast, DomC.hiFast]
+        by_cases hw : (words[0]'(by omega) == 0) = true <;> simp [hw]
+      · simp only [h1, ↓reduceDIte, DomC.loFast, DomC.hiFast]
+        rw [← bitsetLastNZ_hi_eq lo words words.size]
+        dsimp only
+        by_cases hi : bitsetFirstNZ words 0 < words.size
+        · simp only [hi, ↓reduceDIte]
+          by_cases hj : bitsetLastNZ words words.size < words.size <;> simp [hj]
+        · simp only [hi, ↓reduceDIte]
+  | boundsHoles lo hi holes => rfl
+  | sparse values =>
+      simp only [DomC.boundsFast, DomC.lo?, DomC.hi?, arrayHead?, arrayLast?]
+      by_cases h : 0 < values.size <;> simp [h]
+
+/-- Allocation-free equivalent of `d.fixedValue.isSome`. -/
+@[inline] def DomC.hasFixedValueFast : DomC → Bool
+  | .bool bits =>
+      let b := bits &&& 3
+      b == 1 || b == 2
+  | .bounds lo hi => lo == hi
+  | .bitset lo words =>
+      if h1 : words.size = 1 then
+        let w := words[0]'(by omega)
+        w != 0 && (w &&& (w - 1)) == 0
+      else
+        match DomC.loFast (.bitset lo words) with
+        | none => false
+        | some a =>
+            match DomC.hiFast (.bitset lo words) with
+            | some b => a == b
+            | none => false
+  | .boundsHoles lo hi holes =>
+      match DomC.lo? (.boundsHoles lo hi holes),
+            DomC.hi? (.boundsHoles lo hi holes) with
+      | some a, some b => a == b
+      | _, _ => false
+  | .sparse values =>
+      if h : 0 < values.size then values[0] == values[values.size - 1]
+      else false
+
+theorem DomC.hasFixedValueFast_eq (d : DomC) :
+    d.fixedValue.isSome = d.hasFixedValueFast := by
+  cases d with
+  | bool bits =>
+      simp only [DomC.fixedValue, DomC.hasFixedValueFast]
+      rcases uint8_and_three_cases bits with h | h | h | h <;> rw [h] <;> decide
+  | bounds lo hi =>
+      simp only [DomC.fixedValue, DomC.hasFixedValueFast]
+      by_cases h : lo = hi <;> simp [h]
+  | bitset lo words =>
+      simp only [DomC.fixedValue, DomC.hasFixedValueFast]
+      rw [← DomC.loFast_eq (.bitset lo words), ← DomC.hiFast_eq (.bitset lo words)]
+      by_cases h1 : words.size = 1
+      · simp only [h1, ↓reduceDIte, DomC.loFast, DomC.hiFast]
+        by_cases hw : words[0]'(by omega) = 0
+        · simp [hw]
+        · have hwb : (words[0]'(by omega) == 0) = false := beq_false_of_ne hw
+          have hwnb : (words[0]'(by omega) != 0) = true := by simp [hw]
+          simp only [hwb, Bool.false_eq_true, ↓reduceIte, hwnb, Bool.true_and]
+          by_cases heq : lowestBit (words[0]'(by omega)) = highestBit (words[0]'(by omega))
+          · have hmask : (words[0]'(by omega) &&& (words[0]'(by omega) - 1)) = 0 :=
+              (uint64_lowestBit_eq_highestBit_iff hw).mp heq
+            simp [heq, hmask]
+          · have hmask : (words[0]'(by omega) &&& (words[0]'(by omega) - 1)) ≠ 0 := fun hm =>
+              heq ((uint64_lowestBit_eq_highestBit_iff hw).mpr hm)
+            have hne : lo + ((lowestBit (words[0]'(by omega)) : Nat) : Int) ≠
+                lo + ((highestBit (words[0]'(by omega)) : Nat) : Int) := by omega
+            simp [hne, hmask]
+      · simp only [h1, ↓reduceDIte]
+        cases DomC.loFast (.bitset lo words) with
+        | none => rfl
+        | some a =>
+            cases DomC.hiFast (.bitset lo words) with
+            | none => rfl
+            | some b => by_cases h : a = b <;> simp [h]
+  | boundsHoles lo hi holes =>
+      simp only [DomC.fixedValue, DomC.hasFixedValueFast]
+      cases DomC.lo? (.boundsHoles lo hi holes) with
+      | none => rfl
+      | some a =>
+          cases DomC.hi? (.boundsHoles lo hi holes) with
+          | none => rfl
+          | some b => by_cases h : a = b <;> simp [h]
+  | sparse values =>
+      simp only [DomC.fixedValue, DomC.hasFixedValueFast, arrayHead?, arrayLast?]
+      by_cases h : 0 < values.size
+      · simp only [h, ↓reduceDIte]
+        by_cases heq : values[0] = values[values.size - 1] <;> simp [heq]
+      · simp [h]
+
+/-- Allocation-free compiled-code twin of `DomC.evalLit`. -/
+def DomC.evalLitFast (d : DomC) (l : Literal) : Option Bool :=
+  match l.atom with
+  | .boolEq _ b =>
+      match d with
+      | .bool bits =>
+          match bits &&& 3 with
+          | 1 => some (if l.positive then !b else b)
+          | 2 => some (if l.positive then b else !b)
+          | _ => none
+      | _ => none
+  | .intLe _ k =>
+      match d with
+      | .bounds lo hi =>
+          if hi < lo then none
+          else if l.positive then
+            if hi ≤ k then some true else if k < lo then some false else none
+          else
+            if k < lo then some true else if hi ≤ k then some false else none
+      | .bool bits =>
+          match bits &&& 3 with
+          | 1 =>
+              if l.positive then
+                if 0 ≤ k then some true else some false
+              else
+                if k < 0 then some true else some false
+          | 2 =>
+              if l.positive then
+                if 1 ≤ k then some true else some false
+              else
+                if k < 1 then some true else some false
+          | 3 =>
+              if l.positive then
+                if 1 ≤ k then some true else if k < 0 then some false else none
+              else
+                if k < 0 then some true else if 1 ≤ k then some false else none
+          | _ => none
+      | .bitset lo words =>
+          if h1 : words.size = 1 then
+            let w := words[0]'(by omega)
+            if w == 0 then none
+            else
+              let lo' := lo + ((lowestBit w : Nat) : Int)
+              if l.positive then
+                if k < lo' then some false
+                else
+                  let hi' := lo + ((highestBit w : Nat) : Int)
+                  if hi' ≤ k then some true else none
+              else
+                if k < lo' then some true
+                else
+                  let hi' := lo + ((highestBit w : Nat) : Int)
+                  if hi' ≤ k then some false else none
+          else
+            match DomC.loFast (.bitset lo words) with
+            | none => none
+            | some lo' =>
+                if l.positive then
+                  if k < lo' then some false
+                  else
+                    match DomC.hiFast (.bitset lo words) with
+                    | some hi' => if hi' ≤ k then some true else none
+                    | none => none
+                else
+                  if k < lo' then some true
+                  else
+                    match DomC.hiFast (.bitset lo words) with
+                    | some hi' => if hi' ≤ k then some false else none
+                    | none => none
+      | _ =>
+          match DomC.loFast d, DomC.hiFast d with
+          | some lo, some hi =>
+              if l.positive then
+                if hi ≤ k then some true else if k < lo then some false else none
+              else
+                if k < lo then some true else if hi ≤ k then some false else none
+          | _, _ => none
+  | .intNe _ v =>
+      if !(d.memIntViewFast v) then some l.positive
+      else if d.hasFixedValueFast then some (!l.positive)
+      else none
+
+theorem DomC.evalLitFast_eq (d : DomC) (l : Literal) :
+    d.evalLit l = d.evalLitFast l := by
+  obtain ⟨atom, pos⟩ := l
+  cases atom with
+  | intNe s v =>
+      simp only [DomC.evalLit, DomC.evalLitFast, DomC.memIntViewFast_eq, DomC.hasFixedValueFast_eq]
+      cases hm : d.memIntViewFast v <;> cases hf : d.hasFixedValueFast <;> cases pos <;> rfl
+  | boolEq s b =>
+      simp only [DomC.evalLit, DomC.evalLitFast]
+      cases d with
+      | bool bits =>
+          simp only [DomC.fixedValue]
+          rcases uint8_and_three_cases bits with h | h | h | h <;> rw [h] <;>
+            cases pos <;> cases b <;> rfl
+      | bounds lo hi =>
+          simp only [DomC.fixedValue]
+          by_cases h : lo = hi <;> simp [h]
+      | bitset lo words =>
+          simp only [DomC.fixedValue]
+          cases DomC.lo? (.bitset lo words) with
+          | none => rfl
+          | some a =>
+              cases DomC.hi? (.bitset lo words) with
+              | none => rfl
+              | some c => by_cases h : a = c <;> simp [h]
+      | boundsHoles lo hi holes =>
+          simp only [DomC.fixedValue]
+          cases DomC.lo? (.boundsHoles lo hi holes) with
+          | none => rfl
+          | some a =>
+              cases DomC.hi? (.boundsHoles lo hi holes) with
+              | none => rfl
+              | some c => by_cases h : a = c <;> simp [h]
+      | sparse values =>
+          simp only [DomC.fixedValue]
+          cases arrayHead? values with
+          | none => rfl
+          | some a =>
+              cases arrayLast? values with
+              | none => rfl
+              | some c => by_cases h : a = c <;> simp [h]
+  | intLe s k =>
+      simp only [DomC.evalLit, DomC.evalLitFast]
+      cases d with
+      | bounds lo hi =>
+          simp only [DomC.lo?, DomC.hi?]
+          by_cases h : hi < lo
+          · simp [h]
+          · simp only [h, decide_false, Bool.false_eq_true, ↓reduceIte]
+      | bool bits =>
+          simp only [DomC.lo?, DomC.hi?]
+          rw [uint8_and_one_eq bits, uint8_and_two_eq bits]
+          rcases uint8_and_three_cases bits with h | h | h | h
+          · rw [h]; rfl
+          · rw [h]
+            cases pos
+            · by_cases hk : k < 0
+              · simp [hk, show ¬ (0 : Int) ≤ k by omega]
+              · simp [hk, show (0 : Int) ≤ k by omega]
+            · by_cases hk : (0 : Int) ≤ k
+              · simp [hk]
+              · simp [hk, show k < 0 by omega]
+          · rw [h]
+            cases pos
+            · by_cases hk : k < 1
+              · simp [hk, show ¬ (1 : Int) ≤ k by omega]
+              · simp [hk, show (1 : Int) ≤ k by omega]
+            · by_cases hk : (1 : Int) ≤ k
+              · simp [hk]
+              · simp [hk, show k < 1 by omega]
+          · rw [h]
+            cases pos <;> simp
+      | bitset lo words =>
+          by_cases h1 : words.size = 1
+          · simp only [h1, ↓reduceDIte]
+            rw [← DomC.loFast_eq (.bitset lo words), ← DomC.hiFast_eq (.bitset lo words)]
+            simp only [DomC.loFast, DomC.hiFast, h1, ↓reduceDIte]
+            by_cases hw : words[0]'(by omega) = 0
+            · simp [hw]
+            · have hwb : (words[0]'(by omega) == 0) = false := beq_false_of_ne hw
+              simp only [hwb, Bool.false_eq_true, ↓reduceIte]
+              have hlb := lowestBit_spec hw
+              have hhb := highestBit_spec hw
+              have hle : lowestBit (words[0]'(by omega)) ≤ highestBit (words[0]'(by omega)) :=
+                hhb.2.2 _ hlb.1 hlb.2.1
+              cases pos
+              · by_cases hk : k < lo + ((lowestBit (words[0]'(by omega)) : Nat) : Int)
+                · simp [hk]
+                · simp [hk]
+              · by_cases hk : k < lo + ((lowestBit (words[0]'(by omega)) : Nat) : Int)
+                · have hnot : ¬ lo + ((highestBit (words[0]'(by omega)) : Nat) : Int) ≤ k := by omega
+                  simp [hk, hnot]
+                · simp [hk]
+          · simp only [h1, ↓reduceDIte]
+            rw [DomC.loFast_eq (.bitset lo words), DomC.hiFast_eq (.bitset lo words)]
+            cases hlo : DomC.lo? (.bitset lo words) with
+            | none => rfl
+            | some lo' =>
+                obtain ⟨hi', hhi, hle⟩ := bitset_lo_some_imp_hi_some_ge lo words lo' hlo
+                rw [hhi]
+                cases pos
+                · by_cases hk : k < lo' <;> simp [hk]
+                · by_cases hk : k < lo'
+                  · have hnot : ¬ hi' ≤ k := by omega
+                    simp [hk, hnot]
+                  · simp [hk]
+      | boundsHoles lo hi holes =>
+          rw [DomC.loFast_eq, DomC.hiFast_eq]
+      | sparse values =>
+          rw [DomC.loFast_eq, DomC.hiFast_eq]
+
+@[csimp] theorem DomC.evalLit_eq_fast : @DomC.evalLit = @DomC.evalLitFast := by
+  funext d l
+  exact DomC.evalLitFast_eq d l
+
+/-- Unboxed tri-state literal evaluation: `0` = undetermined (`none`),
+    `1` = falsified (`some false`), `2` = entailed (`some true`).
+    Avoids heap-allocating `Option Bool` on hot propagation and watch-scan paths. -/
+def DomC.evalLitCode (d : DomC) (l : Literal) : UInt8 :=
+  match l.atom with
+  | .boolEq _ b =>
+      match d with
+      | .bool bits =>
+          match bits &&& 3 with
+          | 1 => if (if l.positive then !b else b) then 2 else 1
+          | 2 => if (if l.positive then b else !b) then 2 else 1
+          | _ => 0
+      | _ => 0
+  | .intLe _ k =>
+      match d with
+      | .bounds lo hi =>
+          if hi < lo then 0
+          else if l.positive then
+            if hi ≤ k then 2 else if k < lo then 1 else 0
+          else
+            if k < lo then 2 else if hi ≤ k then 1 else 0
+      | .bool bits =>
+          match bits &&& 3 with
+          | 1 =>
+              if l.positive then
+                if 0 ≤ k then 2 else 1
+              else
+                if k < 0 then 2 else 1
+          | 2 =>
+              if l.positive then
+                if 1 ≤ k then 2 else 1
+              else
+                if k < 1 then 2 else 1
+          | 3 =>
+              if l.positive then
+                if 1 ≤ k then 2 else if k < 0 then 1 else 0
+              else
+                if k < 0 then 2 else if 1 ≤ k then 1 else 0
+          | _ => 0
+      | .bitset lo words =>
+          if h1 : words.size = 1 then
+            let w := words[0]'(by omega)
+            if w == 0 then 0
+            else
+              let lo' := lo + ((lowestBit w : Nat) : Int)
+              if l.positive then
+                if k < lo' then 1
+                else
+                  let hi' := lo + ((highestBit w : Nat) : Int)
+                  if hi' ≤ k then 2 else 0
+              else
+                if k < lo' then 2
+                else
+                  let hi' := lo + ((highestBit w : Nat) : Int)
+                  if hi' ≤ k then 1 else 0
+          else
+            match DomC.loFast (.bitset lo words) with
+            | none => 0
+            | some lo' =>
+                if l.positive then
+                  if k < lo' then 1
+                  else
+                    match DomC.hiFast (.bitset lo words) with
+                    | some hi' => if hi' ≤ k then 2 else 0
+                    | none => 0
+                else
+                  if k < lo' then 2
+                  else
+                    match DomC.hiFast (.bitset lo words) with
+                    | some hi' => if hi' ≤ k then 1 else 0
+                    | none => 0
+      | _ =>
+          match DomC.loFast d, DomC.hiFast d with
+          | some lo, some hi =>
+              if l.positive then
+                if hi ≤ k then 2 else if k < lo then 1 else 0
+              else
+                if k < lo then 2 else if hi ≤ k then 1 else 0
+          | _, _ => 0
+  | .intNe _ v =>
+      if !(d.memIntViewFast v) then if l.positive then 2 else 1
+      else if d.hasFixedValueFast then if l.positive then 1 else 2
+      else 0
+
+/-- Decode the unboxed `UInt8` tri-state returned by `DomC.evalLitCode`. -/
+@[inline] def decodeEvalLit (c : UInt8) : Option Bool :=
+  if c == 2 then some true else if c == 1 then some false else none
+
+theorem DomC.decode_evalLitCode (d : DomC) (l : Literal) :
+    decodeEvalLit (d.evalLitCode l) = d.evalLit l := by
+  rw [DomC.evalLitFast_eq]
+  obtain ⟨atom, pos⟩ := l
+  cases atom with
+  | boolEq s b =>
+      simp only [DomC.evalLitCode, DomC.evalLitFast]
+      cases d with
+      | bool bits =>
+          dsimp only
+          rcases uint8_and_three_cases bits with h | h | h | h <;> rw [h] <;>
+            cases pos <;> cases b <;> rfl
+      | _ => rfl
+  | intNe s v =>
+      simp only [DomC.evalLitCode, DomC.evalLitFast]
+      cases d.memIntViewFast v <;> cases d.hasFixedValueFast <;> cases pos <;> rfl
+  | intLe s k =>
+      simp only [DomC.evalLitCode, DomC.evalLitFast]
+      cases d with
+      | bounds lo hi =>
+          by_cases h : hi < lo
+          · simp [h, decodeEvalLit]
+          · simp only [h, ↓reduceIte]
+            cases pos <;> by_cases h1 : hi ≤ k <;> by_cases h2 : k < lo <;> simp [h1, h2, decodeEvalLit]
+      | bool bits =>
+          dsimp only
+          rcases uint8_and_three_cases bits with h | h | h | h
+          · rw [h]; rfl
+          · rw [h]; cases pos
+            · by_cases hk : k < 0 <;> simp [hk, decodeEvalLit]
+            · by_cases hk : (0 : Int) ≤ k <;> simp [hk, decodeEvalLit]
+          · rw [h]; cases pos
+            · by_cases hk : k < 1 <;> simp [hk, decodeEvalLit]
+            · by_cases hk : (1 : Int) ≤ k <;> simp [hk, decodeEvalLit]
+          · rw [h]; cases pos
+            · by_cases hk1 : k < 0 <;> by_cases hk2 : (1 : Int) ≤ k <;> simp [hk1, hk2, decodeEvalLit]
+            · by_cases hk1 : (1 : Int) ≤ k <;> by_cases hk2 : k < 0 <;> simp [hk1, hk2, decodeEvalLit]
+      | bitset lo words =>
+          by_cases h1 : words.size = 1
+          · simp only [h1, ↓reduceDIte]
+            cases hw : (words[0]'(by omega) == 0)
+            · simp only [Bool.false_eq_true, ↓reduceIte]
+              cases pos <;>
+                by_cases hk1 : k < lo + ((lowestBit (words[0]'(by omega)) : Nat) : Int) <;>
+                by_cases hk2 : lo + ((highestBit (words[0]'(by omega)) : Nat) : Int) ≤ k <;>
+                simp [hk1, hk2, decodeEvalLit]
+            · rfl
+          · simp only [h1, ↓reduceDIte]
+            cases DomC.loFast (.bitset lo words) with
+            | none => rfl
+            | some lo' =>
+                cases pos
+                · by_cases hk1 : k < lo'
+                  · simp [hk1, decodeEvalLit]
+                  · simp only [hk1, ↓reduceIte]
+                    cases DomC.hiFast (.bitset lo words) with
+                    | none => rfl
+                    | some hi' => by_cases hk2 : hi' ≤ k <;> simp [hk2, decodeEvalLit]
+                · by_cases hk1 : k < lo'
+                  · simp [hk1, decodeEvalLit]
+                  · simp only [hk1, ↓reduceIte]
+                    cases DomC.hiFast (.bitset lo words) with
+                    | none => rfl
+                    | some hi' => by_cases hk2 : hi' ≤ k <;> simp [hk2, decodeEvalLit]
+      | boundsHoles lo hi holes =>
+          cases DomC.loFast (.boundsHoles lo hi holes) with
+          | none => rfl
+          | some lo' =>
+              cases DomC.hiFast (.boundsHoles lo hi holes) with
+              | none => rfl
+              | some hi' =>
+                  cases pos <;> by_cases h1 : hi' ≤ k <;> by_cases h2 : k < lo' <;>
+                    simp [h1, h2, decodeEvalLit]
+      | sparse values =>
+          cases DomC.loFast (.sparse values) with
+          | none => rfl
+          | some lo' =>
+              cases DomC.hiFast (.sparse values) with
+              | none => rfl
+              | some hi' =>
+                  cases pos <;> by_cases h1 : hi' ≤ k <;> by_cases h2 : k < lo' <;>
+                    simp [h1, h2, decodeEvalLit]
+
+theorem DomC.evalLitCode_eq_two_iff (d : DomC) (l : Literal) :
+    (d.evalLitCode l == 2) = true ↔ d.evalLit l = some true := by
+  rw [← DomC.decode_evalLitCode d l]
+  unfold decodeEvalLit
+  by_cases h2 : (d.evalLitCode l == 2) = true
+  · simp [h2]
+  · by_cases h1 : (d.evalLitCode l == 1) = true <;> simp [h2, h1]
+
+theorem DomC.evalLitCode_eq_one_iff (d : DomC) (l : Literal) :
+    (d.evalLitCode l == 1) = true ↔ d.evalLit l = some false := by
+  rw [← DomC.decode_evalLitCode d l]
+  unfold decodeEvalLit
+  by_cases h2 : (d.evalLitCode l == 2) = true
+  · have h1 : (d.evalLitCode l == 1) = false := by
+      have heq : d.evalLitCode l = 2 := by simpa using h2
+      rw [heq]; decide
+    simp [h2, h1]
+  · by_cases h1 : (d.evalLitCode l == 1) = true <;> simp [h2, h1]
+
+/-- Zero-allocation unboxed evaluation of `posBool r true` (`0` = unassigned,
+    `1` = false, `2` = true); avoids allocating `posBool r true` on reified
+    propagator wake-ups. -/
+@[inline] def DomC.evalPosBoolCode : DomC → UInt8
+  | .bool bits =>
+      match bits &&& 3 with
+      | 1 => 1
+      | 2 => 2
+      | _ => 0
+  | _ => 0
+
+theorem DomC.evalPosBoolCode_eq (d : DomC) (r : Nat) :
+    d.evalPosBoolCode = d.evalLitCode (posBool r true) := by
+  cases d <;> rfl
+
+theorem DomC.evalPosBoolCode_eq_two_iff (d : DomC) (r : Nat) :
+    (d.evalPosBoolCode == 2) = true ↔ d.evalLit (posBool r true) = some true := by
+  rw [DomC.evalPosBoolCode_eq d r]
+  exact DomC.evalLitCode_eq_two_iff d (posBool r true)
+
+theorem DomC.evalPosBoolCode_eq_one_iff (d : DomC) (r : Nat) :
+    (d.evalPosBoolCode == 1) = true ↔ d.evalLit (posBool r true) = some false := by
+  rw [DomC.evalPosBoolCode_eq d r]
+  exact DomC.evalLitCode_eq_one_iff d (posBool r true)
+
+/-- One-endpoint, allocation-free compiled-code twin of `DomC.falsifiesLit`. -/
+def DomC.falsifiesLitFast (d : DomC) (l : Literal) : Bool :=
+  match l.atom with
+  | .boolEq _ b =>
+      match d with
+      | .bool bits =>
+          match bits &&& 3 with
+          | 1 => if l.positive then b else !b
+          | 2 => if l.positive then !b else b
+          | _ => false
+      | _ => false
+  | .intNe _ v =>
+      if l.positive then
+        if d.memIntViewFast v then d.hasFixedValueFast else false
+      else !(d.memIntViewFast v)
+  | .intLe _ k =>
+      match d with
+      | .bounds lo hi =>
+          if hi < lo then false
+          else if l.positive then decide (k < lo)
+          else decide (hi ≤ k)
+      | .bool bits =>
+          match bits &&& 3 with
+          | 1 => if l.positive then decide (k < 0) else decide (0 ≤ k)
+          | 2 => if l.positive then decide (k < 1) else decide (1 ≤ k)
+          | 3 => if l.positive then decide (k < 0) else decide (1 ≤ k)
+          | _ => false
+      | .bitset lo words =>
+          if h1 : words.size = 1 then
+            let w := words[0]'(by omega)
+            if w == 0 then false
+            else if l.positive then
+              decide (k < lo + ((lowestBit w : Nat) : Int))
+            else
+              decide (lo + ((highestBit w : Nat) : Int) ≤ k)
+          else if l.positive then
+            match DomC.loFast (.bitset lo words) with
+            | some lo' => decide (k < lo')
+            | none => false
+          else
+            match DomC.hiFast (.bitset lo words) with
+            | some hi' => decide (hi' ≤ k)
+            | none => false
+      | _ =>
+          if l.positive then
+            match DomC.loFast d with
+            | some lo =>
+                if k < lo then
+                  match DomC.hiFast d with
+                  | some hi => decide (k < hi)
+                  | none => false
+                else false
+            | none => false
+          else
+            match DomC.hiFast d with
+            | some hi =>
+                if hi ≤ k then
+                  match DomC.loFast d with
+                  | some lo => decide (lo ≤ k)
+                  | none => false
+                else false
+            | none => false
+
+theorem DomC.falsifiesLitFast_eq (d : DomC) (l : Literal) :
+    d.falsifiesLit l = d.falsifiesLitFast l := by
+  obtain ⟨atom, pos⟩ := l
+  cases atom with
+  | intNe s v =>
+      simp only [DomC.falsifiesLit, DomC.falsifiesLitFast, DomC.memIntViewFast_eq]
+      cases pos
+      · rfl
+      · simp only [↓reduceIte]
+        have hf := DomC.hasFixedValueFast_eq d
+        cases hfv : d.fixedValue with
+        | none =>
+            rw [hfv] at hf
+            cases d.memIntViewFast v <;> simp [← hf]
+        | some _ =>
+            rw [hfv] at hf
+            cases d.memIntViewFast v <;> simp [← hf]
+  | boolEq s b =>
+      simp only [DomC.falsifiesLit, DomC.falsifiesLitFast]
+      cases d with
+      | bool bits =>
+          simp only [DomC.fixedValue]
+          rcases uint8_and_three_cases bits with h | h | h | h <;> rw [h] <;>
+            cases pos <;> cases b <;> rfl
+      | bounds lo hi =>
+          simp only [DomC.fixedValue]; by_cases h : lo = hi <;> simp [h]
+      | bitset lo words =>
+          simp only [DomC.fixedValue]
+          cases DomC.lo? (.bitset lo words) with
+          | none => rfl
+          | some a =>
+              cases DomC.hi? (.bitset lo words) with
+              | none => rfl
+              | some c => by_cases h : a = c <;> simp [h]
+      | boundsHoles lo hi holes =>
+          simp only [DomC.fixedValue]
+          cases DomC.lo? (.boundsHoles lo hi holes) with
+          | none => rfl
+          | some a =>
+              cases DomC.hi? (.boundsHoles lo hi holes) with
+              | none => rfl
+              | some c => by_cases h : a = c <;> simp [h]
+      | sparse values =>
+          simp only [DomC.fixedValue]
+          cases arrayHead? values with
+          | none => rfl
+          | some a =>
+              cases arrayLast? values with
+              | none => rfl
+              | some c => by_cases h : a = c <;> simp [h]
+  | intLe s k =>
+      simp only [DomC.falsifiesLit, DomC.falsifiesLitFast]
+      cases d with
+      | bounds lo hi =>
+          simp only [DomC.lo?, DomC.hi?]
+          by_cases h : hi < lo
+          · cases pos <;> simp [h]
+          · simp only [h, decide_false, Bool.false_eq_true, ↓reduceIte]
+            cases pos
+            · by_cases hk : hi ≤ k
+              · simp [hk, show lo ≤ k by omega]
+              · simp [hk]
+            · by_cases hk : k < lo
+              · simp [hk, show k < hi by omega]
+              · simp [hk]
+      | bool bits =>
+          simp only [DomC.lo?, DomC.hi?]
+          rw [uint8_and_one_eq bits, uint8_and_two_eq bits]
+          rcases uint8_and_three_cases bits with h | h | h | h
+          · rw [h]; cases pos <;> rfl
+          · rw [h]
+            cases pos
+            · by_cases hk : (0 : Int) ≤ k <;> simp [hk]
+            · by_cases hk : k < 0 <;> simp [hk]
+          · rw [h]
+            cases pos
+            · by_cases hk : (1 : Int) ≤ k <;> simp [hk]
+            · by_cases hk : k < 1 <;> simp [hk]
+          · rw [h]
+            cases pos
+            · by_cases hk : (1 : Int) ≤ k
+              · simp [hk, show (0 : Int) ≤ k by omega]
+              · simp [hk]
+            · by_cases hk : k < 0
+              · simp [hk, show k < 1 by omega]
+              · simp [hk]
+      | bitset lo words =>
+          by_cases h1 : words.size = 1
+          · simp only [h1, ↓reduceDIte]
+            rw [← DomC.loFast_eq (.bitset lo words), ← DomC.hiFast_eq (.bitset lo words)]
+            simp only [DomC.loFast, DomC.hiFast, h1, ↓reduceDIte]
+            by_cases hw : words[0]'(by omega) = 0
+            · cases pos <;> simp [hw]
+            · have hwb : (words[0]'(by omega) == 0) = false := beq_false_of_ne hw
+              simp only [hwb, Bool.false_eq_true, ↓reduceIte]
+              have hlb := lowestBit_spec hw
+              have hhb := highestBit_spec hw
+              have hle : lowestBit (words[0]'(by omega)) ≤ highestBit (words[0]'(by omega)) :=
+                hhb.2.2 _ hlb.1 hlb.2.1
+              cases pos
+              · by_cases hk : lo + ((highestBit (words[0]'(by omega)) : Nat) : Int) ≤ k
+                · simp [hk, show lo + ((lowestBit (words[0]'(by omega)) : Nat) : Int) ≤ k by omega]
+                · simp [hk]
+              · by_cases hk : k < lo + ((lowestBit (words[0]'(by omega)) : Nat) : Int)
+                · simp [hk, show k < lo + ((highestBit (words[0]'(by omega)) : Nat) : Int) by omega]
+                · simp [hk]
+          · simp only [h1, ↓reduceDIte]
+            rw [DomC.loFast_eq (.bitset lo words), DomC.hiFast_eq (.bitset lo words)]
+            cases pos
+            · simp only [Bool.false_eq_true, ↓reduceIte]
+              cases hhi : DomC.hi? (.bitset lo words) with
+              | none => rfl
+              | some hi' =>
+                  obtain ⟨lo', hlo, hle⟩ := bitset_hi_some_imp_lo_some_le lo words hi' hhi
+                  rw [hlo]
+                  by_cases hk : hi' ≤ k
+                  · simp [hk, show lo' ≤ k by omega]
+                  · simp [hk]
+            · simp only [↓reduceIte]
+              cases hlo : DomC.lo? (.bitset lo words) with
+              | none => rfl
+              | some lo' =>
+                  obtain ⟨hi', hhi, hle⟩ := bitset_lo_some_imp_hi_some_ge lo words lo' hlo
+                  rw [hhi]
+                  by_cases hk : k < lo'
+                  · simp [hk, show k < hi' by omega]
+                  · simp [hk]
+      | boundsHoles lo hi holes =>
+          rw [DomC.loFast_eq, DomC.hiFast_eq]
+      | sparse values =>
+          rw [DomC.loFast_eq, DomC.hiFast_eq]
+
+@[csimp] theorem DomC.falsifiesLit_eq_fast :
+    @DomC.falsifiesLit = @DomC.falsifiesLitFast := by
+  funext d l
+  exact DomC.falsifiesLitFast_eq d l
 
 /-! ## Entry conversion -/
 

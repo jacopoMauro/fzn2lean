@@ -2072,13 +2072,112 @@ theorem chainCertCheckB_spec {p : CompiledProblem DomConstraint} {init : Array D
 
 /-! ## One resolution step -/
 
+/-- Direct array scan for `initialItems`, pushing in reverse order of `lits`
+    to match `initialItems p init st lits.toList` without allocating a `List`. -/
+def initialItemsArrGo (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (lits : Array PLit) :
+    (i : Nat) → i ≤ lits.size → Array CItem → Option (Array CItem)
+  | 0, _, acc => some acc
+  | j + 1, hj, acc =>
+      let q := lits[j]'(by omega)
+      match explainLitFast init st q.lit with
+      | none => none
+      | some it =>
+          if itemOKB p init st { it with pidx := some q.idx } then
+            initialItemsArrGo p init st lits j (by omega)
+              (addCItem acc { it with pidx := some q.idx })
+          else none
+
+def initialItemsArr (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (lits : Array PLit) : Option (Array CItem) :=
+  initialItemsArrGo p init st lits lits.size (Nat.le_refl _) (Array.mkEmpty lits.size)
+
+private theorem initialItemsArrGo_spec (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (lits : Array PLit) :
+    ∀ (i : Nat) (hi : i ≤ lits.size) (acc : Array CItem),
+      (match initialItemsArrGo p init st lits i hi acc with
+       | none => True
+       | some out =>
+           (∀ (j : Nat) (hj : j < i), (lits[j]'(by omega)).lit ∈ out.toList.map (fun it => it.lit)) ∧
+           (∀ x ∈ acc.toList, x.lit ∈ out.toList.map (fun it => it.lit)) ∧
+           ((∀ x ∈ acc.toList, ItemExplained p init st x) →
+             ∀ hconv : InitConv p init, SlotHistory init st →
+               ∀ x ∈ out.toList, ItemExplained p init st x) ∧
+           ((∀ x ∈ acc.toList, ItemFalse st x) →
+             ∀ x ∈ out.toList, ItemFalse st x)) := by
+  intro i
+  induction i with
+  | zero =>
+      intro hi acc
+      simp only [initialItemsArrGo]
+      exact ⟨fun j hj => by omega, fun x hx => List.mem_map.mpr ⟨x, hx, rfl⟩,
+        fun h _ _ => h, fun h => h⟩
+  | succ j ih =>
+      intro hi acc
+      unfold initialItemsArrGo
+      dsimp only
+      cases hexp : explainLitFast init st (lits[j]'(by omega)).lit with
+      | none => trivial
+      | some it =>
+          dsimp only
+          by_cases hok : itemOKB p init st { it with pidx := some (lits[j]'(by omega)).idx } = true
+          · simp only [hok, ↓reduceIte]
+            have hrec := ih (by omega)
+              (addCItem acc { it with pidx := some (lits[j]'(by omega)).idx })
+            cases hres : initialItemsArrGo p init st lits j (by omega)
+                (addCItem acc { it with pidx := some (lits[j]'(by omega)).idx }) with
+            | none => trivial
+            | some out =>
+                rw [hres] at hrec
+                obtain ⟨hprev, hacc_mem, hacc_exp, hacc_false⟩ := hrec
+                have hlit : it.lit = (lits[j]'(by omega)).lit := explainLitFast_lit hexp
+                refine ⟨?_, ?_, ?_, ?_⟩
+                · intro m hm
+                  by_cases hmj : m < j
+                  · exact hprev m hmj
+                  · have hme : m = j := by omega
+                    subst hme
+                    have hmem_add : { it with pidx := some (lits[m]'(by omega)).idx } ∈
+                        (addCItem acc { it with pidx := some (lits[m]'(by omega)).idx }).toList := by
+                      simp [addCItem]
+                    simpa [hlit] using hacc_mem _ hmem_add
+                · intro x hx
+                  exact hacc_mem x (by simp [addCItem, hx])
+                · intro ha hconv hhist
+                  exact hacc_exp (addCItem_explained ha (itemOKB_spec hconv hhist hok).1) hconv hhist
+                · intro ha
+                  exact hacc_false (addCItem_false ha (itemOKB_false hok))
+          · simp only [hok, Bool.false_eq_true, ↓reduceIte]
+
+theorem initialItemsArr_inv {p : CompiledProblem DomConstraint} {init : Array DomC}
+    {st : EngineState p T} (hconv : InitConv p init) (hhist : SlotHistory init st)
+    {lits : Array PLit} {items : Array CItem}
+    (hconf : Entailed p (lits.toList.map PLit.decode))
+    (h : initialItemsArr p init st lits = some items) :
+    ItemsInv p init st items := by
+  have hsp := initialItemsArrGo_spec p init st lits lits.size (Nat.le_refl _) (Array.mkEmpty lits.size)
+  unfold initialItemsArr at h
+  rw [h] at hsp
+  obtain ⟨hlit_mem, _, hexp, hfalse⟩ := hsp
+  refine ⟨?_, hexp (by simp) hconv hhist, hfalse (by simp)⟩
+  refine Entailed_of_mem_subset hconf ?_
+  intro l hl
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hl
+  obtain ⟨j, hj, hqj⟩ := List.mem_iff_getElem.mp hq
+  have hj' : j < lits.size := by simpa using hj
+  have hqeq : lits[j]'hj' = q := by simpa using hqj
+  rw [← hqeq]
+  exact hlit_mem j hj'
+
 /-- The reason clause used by `resolveWith`: a stored/transient clause when
 it contains the complement of the resolved literal, and `none` on an exact
 miss (the chain clause is then used). -/
 def exactReason {p : CompiledProblem DomConstraint} {T : LitTable}
     (b : Literal) (rc : Option (EClause p T)) : Option (EClause p T) :=
   match rc with
-  | some c => if c.lits.any (fun q => litEqB q.lit b.negate) then some c else none
+  | some c =>
+      let bNeg := b.negate
+      if c.lits.any (fun q => litEqB q.lit bNeg) then some c else none
   | none => none
 
 /-- Add the literals of a reason clause that are not the resolved
@@ -2097,6 +2196,52 @@ def addReasonLits (p : CompiledProblem DomConstraint) (init : Array DomC)
               addReasonLits p init st b
                 (addCItem acc { ni with pidx := some q.idx }) qs
             else .error s!"unchecked item for {repr q.lit}"
+
+/-- Array-direct `addReasonLits` with hoisted `bNeg := b.negate`. -/
+def addReasonLitsArr (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (bNeg : Literal) (lits : Array PLit)
+    (i : Nat) (acc : Array CItem) : Except String (Array CItem) :=
+  if h : i < lits.size then
+    let q := lits[i]
+    if litEqB q.lit bNeg then
+      addReasonLitsArr p init st bNeg lits (i + 1) acc
+    else
+      match explainLitFast init st q.lit with
+      | none => .error s!"no explanation for {repr q.lit}"
+      | some ni =>
+          if itemOKB p init st { ni with pidx := some q.idx } then
+            addReasonLitsArr p init st bNeg lits (i + 1)
+              (addCItem acc { ni with pidx := some q.idx })
+          else .error s!"unchecked item for {repr q.lit}"
+  else .ok acc
+termination_by lits.size - i
+
+private theorem addReasonLitsArr_eq (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (b : Literal) (lits : Array PLit) :
+    ∀ k i acc, lits.size - i = k →
+      addReasonLitsArr p init st b.negate lits i acc =
+        addReasonLits p init st b acc (lits.toList.drop i) := by
+  intro k
+  induction k with
+  | zero =>
+      intro i acc hk
+      have hge : lits.size ≤ i := by omega
+      have hdrop : lits.toList.drop i = [] := List.drop_eq_nil_of_le (by simpa using hge)
+      rw [addReasonLitsArr, dite_eq_right (by omega), hdrop, addReasonLits]
+  | succ k ih =>
+      intro i acc hk
+      have hi : i < lits.size := by omega
+      have hdrop : lits.toList.drop i = lits[i] :: lits.toList.drop (i + 1) := by
+        rw [List.drop_eq_getElem_cons (by simpa using hi)]; simp
+      rw [addReasonLitsArr, dite_eq_left hi, hdrop, addReasonLits]
+      dsimp only
+      split
+      · exact ih (i + 1) acc (by omega)
+      · split
+        · rfl
+        · split
+          · exact ih (i + 1) _ (by omega)
+          · rfl
 
 
 /-- A true `any` over the carried literals yields membership of the
@@ -2368,19 +2513,76 @@ theorem removeLitItems_false {p : CompiledProblem DomConstraint}
   have hxarr : x ∈ removeLitItems items l := Array.mem_toList_iff.mp hx
   exact h x (Array.mem_toList_iff.mpr (removeLitItems_mem.mp hxarr).1)
 
+/-- Array-direct `addChainGo` with hoisted `bNeg := b.negate` (no `ch.toList`). -/
+def addChainArr (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (bNeg : Literal) (pos : Nat) (ch : Array Nat)
+    (i : Nat) (acc : Array CItem) : Except String (Array CItem) :=
+  if h : i < ch.size then
+    let p_i := ch[i]
+    if p_i ≤ pos then
+      match st.trail[p_i]? with
+      | some e =>
+          let negLit := e.lit.lit.negate
+          if litEqB negLit bNeg then
+            addChainArr p init st bNeg pos ch (i + 1) acc
+          else
+            match explainLitFrom init st negLit i with
+            | none => .error s!"no explanation for {repr negLit}"
+            | some ni =>
+                if itemOKB p init st { ni with pidx := negHint st.table e.lit } then
+                  addChainArr p init st bNeg pos ch (i + 1)
+                    (addCItem acc { ni with pidx := negHint st.table e.lit })
+                else .error s!"unchecked item for {repr negLit}"
+      | none => addChainArr p init st bNeg pos ch (i + 1) acc
+    else addChainArr p init st bNeg pos ch (i + 1) acc
+  else .ok acc
+termination_by ch.size - i
+
+private theorem addChainArr_eq (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (b : Literal) (slot pos : Nat) (ch : Array Nat) :
+    ∀ k i acc, ch.size - i = k →
+      addChainArr p init st b.negate pos ch i acc =
+        addChainGo p init st b slot pos acc (ch.toList.drop i) i := by
+  intro k
+  induction k with
+  | zero =>
+      intro i acc hk
+      have hge : ch.size ≤ i := by omega
+      have hdrop : ch.toList.drop i = [] := List.drop_eq_nil_of_le (by simpa using hge)
+      rw [addChainArr, dite_eq_right (by omega), hdrop, addChainGo]
+  | succ k ih =>
+      intro i acc hk
+      have hi : i < ch.size := by omega
+      have hdrop : ch.toList.drop i = ch[i] :: ch.toList.drop (i + 1) := by
+        rw [List.drop_eq_getElem_cons (by simpa using hi)]; simp
+      rw [addChainArr, dite_eq_left hi, hdrop, addChainGo]
+      dsimp only
+      split
+      · split
+        · split
+          · exact ih (i + 1) acc (by omega)
+          · split
+            · rfl
+            · split
+              · exact ih (i + 1) _ (by omega)
+              · rfl
+        · exact ih (i + 1) acc (by omega)
+      · exact ih (i + 1) acc (by omega)
+
 /-- Resolve the item `(b, pos)` out of `items`, using `rc` when it exposes
 `b.negate` and the slot chain clause otherwise.  All copies of `b` are
 removed; every other added literal is checked. -/
 def resolveWith (p : CompiledProblem DomConstraint) (init : Array DomC)
     (st : EngineState p T) (items : Array CItem) (_i : Nat) (b : Literal)
     (pos : Nat) (rc : Option (EClause p T)) : Except String (Array CItem) :=
+  let bNeg := b.negate
   match exactReason b rc with
   | some c =>
-      addReasonLits p init st b (removeLitItems items b) c.lits.toList
+      addReasonLitsArr p init st bNeg c.lits 0 (removeLitItems items b)
   | none =>
-      if chainCertCheckB p init st (atomSlot b.atom) then
-        addChainGo p init st b (atomSlot b.atom) pos (removeLitItems items b)
-          (st.changeList (atomSlot b.atom)).toList 0
+      let s := atomSlot b.atom
+      if chainCertCheckB p init st s then
+        addChainArr p init st bNeg pos (st.changeList s) 0 (removeLitItems items b)
       else .error "chain certificate failed"
 
 /-- Literal-level computation rule for `resolveWith`. -/
@@ -2396,14 +2598,18 @@ theorem resolveWith_lits_eq {p : CompiledProblem DomConstraint} {init : Array Do
          | none => (chainReasonLits st (atomSlot b.atom) pos b).toList.filter
              (fun q => !litEqB q b.negate)) := by
   unfold resolveWith at h
+  dsimp only at h
   cases hex : exactReason b rc with
   | some c =>
       simp only [hex] at h
+      rw [addReasonLitsArr_eq p init st b c.lits c.lits.size 0 _ (by omega), List.drop_zero] at h
       rw [addReasonLits_lits_eq _ _ _ h]
   | none =>
       simp only [hex] at h
       by_cases hcheck : chainCertCheckB p init st (atomSlot b.atom) = true
       · rw [if_pos hcheck] at h
+        rw [addChainArr_eq p init st b (atomSlot b.atom) pos (st.changeList (atomSlot b.atom))
+          (st.changeList (atomSlot b.atom)).size 0 _ (by omega), List.drop_zero] at h
         rw [addChainGo_lits_eq _ _ _ _ h, chainReasonLits_filter]
         rfl
       · rw [if_neg hcheck] at h
@@ -2483,14 +2689,18 @@ theorem resolveWith_explained {p : CompiledProblem DomConstraint} {init : Array 
       ItemExplained p init st x) :
     ∀ x, x ∈ items'.toList → ItemExplained p init st x := by
   unfold resolveWith at h
+  dsimp only at h
   cases hex : exactReason b rc with
   | some c =>
       simp only [hex] at h
+      rw [addReasonLitsArr_eq p init st b c.lits c.lits.size 0 _ (by omega), List.drop_zero] at h
       exact addReasonLits_explained hconv hhist _ _ _ h hacc
   | none =>
       simp only [hex] at h
       by_cases hcheck : chainCertCheckB p init st (atomSlot b.atom) = true
       · rw [if_pos hcheck] at h
+        rw [addChainArr_eq p init st b (atomSlot b.atom) pos (st.changeList (atomSlot b.atom))
+          (st.changeList (atomSlot b.atom)).size 0 _ (by omega), List.drop_zero] at h
         exact addChainGo_explained hconv hhist _ _ _ _ h hacc
       · rw [if_neg hcheck] at h
         simp at h
@@ -2503,14 +2713,18 @@ theorem resolveWith_false {p : CompiledProblem DomConstraint}
     (hacc : ∀ x, x ∈ (removeLitItems items b).toList → ItemFalse st x) :
     ∀ x, x ∈ items'.toList → ItemFalse st x := by
   unfold resolveWith at h
+  dsimp only at h
   cases hex : exactReason b rc with
   | some c =>
       simp only [hex] at h
+      rw [addReasonLitsArr_eq p init st b c.lits c.lits.size 0 _ (by omega), List.drop_zero] at h
       exact addReasonLits_false _ _ _ h hacc
   | none =>
       simp only [hex] at h
       by_cases hcheck : chainCertCheckB p init st (atomSlot b.atom) = true
       · rw [if_pos hcheck] at h
+        rw [addChainArr_eq p init st b (atomSlot b.atom) pos (st.changeList (atomSlot b.atom))
+          (st.changeList (atomSlot b.atom)).size 0 _ (by omega), List.drop_zero] at h
         exact addChainGo_false _ _ _ _ h hacc
       · rw [if_neg hcheck] at h
         simp at h
@@ -3783,94 +3997,998 @@ theorem minGoL_spec (init : Array DomC) (orig : List CItem) :
           exact Or.inr (Or.inr ⟨q, mem_minStepL_of_acc hqacc, hq⟩)
       exact ih (minStepL init acc it) hacc' hrest' hall'
 
-/-! ## Fast minimization state (R3)
+/-! ## Fast minimization state (O(1) per slot via `SlotSummary`)
 
-`minStepL` scans the whole kept list for every candidate and appends with `++`
-when it keeps one, which is quadratic in the clause size.  The runtime twin
-below keeps the same list plus a `slot → kept items` map.  A witness can only
-come from the same slot (`minWitnessB_slot_eq`), so scanning that bucket is
-equivalent to scanning the full kept list.  The twin is registered with
-`@[csimp]`; every proof keeps using `minGoL`. -/
+Every syntactic witness `minWitnessB init q it` on slot `s` is determined in
+O(1) by the extreme thresholds and sets of kind-valid kept literals on `s`:
+`maxPosLe`, `minNegLe`, `minPosNe`, `maxPosNe`, `posNeSet`, `negNeSet`, and
+a 2-bit `boolMask`.  This reduces `minGoFast` from O(K²) to O(K) per slot
+with zero `Literal.negate` allocations and in-place `Std.HashMap.alter`
+updates, while staying bit-for-bit identical to `minGoL`. -/
 
-/-- Kept items (stored in reverse) together with a per-slot index of those
-same items, also in reverse kept order. -/
+@[inline] def optMax (o : Option Int) (v : Int) : Option Int :=
+  match o with
+  | none => some v
+  | some cur => if cur < v then some v else some cur
+
+@[inline] def optMin (o : Option Int) (v : Int) : Option Int :=
+  match o with
+  | none => some v
+  | some cur => if v < cur then some v else some cur
+
+/-- Per-slot O(1) summary of kind-valid kept literals on one slot. -/
+structure SlotSummary where
+  maxPosLe : Option Int := none
+  minNegLe : Option Int := none
+  minPosNe : Option Int := none
+  maxPosNe : Option Int := none
+  posNeSet : Std.HashSet Int := ∅
+  negNeSet : Std.HashSet Int := ∅
+  boolMask : UInt8 := 0
+
+/-- Insert one kind-valid kept literal into its slot summary. -/
+def SlotSummary.insert (sum : SlotSummary) (lit : Literal) : SlotSummary :=
+  match lit.atom with
+  | .intLe _ k =>
+      if lit.positive then { sum with maxPosLe := optMax sum.maxPosLe k }
+      else { sum with minNegLe := optMin sum.minNegLe k }
+  | .intNe _ v =>
+      if lit.positive then
+        { sum with
+            minPosNe := optMin sum.minPosNe v
+            maxPosNe := optMax sum.maxPosNe v
+            posNeSet := sum.posNeSet.insert v }
+      else
+        { sum with negNeSet := sum.negNeSet.insert v }
+  | .boolEq _ b =>
+      let bit : UInt8 := if b == lit.positive then 1 else 2
+      { sum with boolMask := sum.boolMask ||| bit }
+
+/-- O(1) exact witness test: true iff some kind-valid kept literal summarized
+    by `sum` satisfies `litImpliesNot q.lit.negate lit = true`. -/
+@[inline] def SlotSummary.witnesses (sum : SlotSummary) (lit : Literal) : Bool :=
+  match lit.atom with
+  | .intLe _ kb =>
+      if lit.positive then
+        (match sum.maxPosLe with | some ka => decide (kb ≤ ka) | none => false) ||
+        (match sum.maxPosNe with | some va => decide (kb < va) | none => false)
+      else
+        (match sum.minNegLe with | some ka => decide (ka ≤ kb) | none => false) ||
+        (match sum.minPosNe with | some va => decide (va ≤ kb) | none => false)
+  | .intNe _ vb =>
+      if lit.positive then
+        sum.posNeSet.contains vb
+      else
+        (match sum.maxPosLe with | some ka => decide (vb ≤ ka) | none => false) ||
+        (match sum.minNegLe with | some ka => decide (ka < vb) | none => false) ||
+        (match sum.minPosNe, sum.maxPosNe with
+         | some lo, some hi => decide (lo ≠ vb) || decide (hi ≠ vb)
+         | _, _ => false) ||
+        sum.negNeSet.contains vb
+  | .boolEq _ bb =>
+      if bb == lit.positive then (sum.boolMask &&& 1) != 0
+      else (sum.boolMask &&& 2) != 0
+
+/-- Summary invariant on slot `s` with respect to the kept list `kept`. -/
+structure SlotSummary.Inv (init : Array DomC) (s : Nat) (sum : SlotSummary)
+    (kept : List CItem) : Prop where
+  maxPosLe_none : sum.maxPosLe = none →
+    ∀ q ∈ kept, atomSlot q.lit.atom = s → minKindB init q = true →
+      ∀ k, q.lit ≠ ⟨.intLe s k, true⟩
+  maxPosLe_some : ∀ M, sum.maxPosLe = some M →
+    (∃ q ∈ kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧ q.lit = ⟨.intLe s M, true⟩) ∧
+    (∀ q ∈ kept, atomSlot q.lit.atom = s → minKindB init q = true →
+      ∀ k, q.lit = ⟨.intLe s k, true⟩ → k ≤ M)
+  minNegLe_none : sum.minNegLe = none →
+    ∀ q ∈ kept, atomSlot q.lit.atom = s → minKindB init q = true →
+      ∀ k, q.lit ≠ ⟨.intLe s k, false⟩
+  minNegLe_some : ∀ m, sum.minNegLe = some m →
+    (∃ q ∈ kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧ q.lit = ⟨.intLe s m, false⟩) ∧
+    (∀ q ∈ kept, atomSlot q.lit.atom = s → minKindB init q = true →
+      ∀ k, q.lit = ⟨.intLe s k, false⟩ → m ≤ k)
+  minPosNe_none : sum.minPosNe = none →
+    ∀ q ∈ kept, atomSlot q.lit.atom = s → minKindB init q = true →
+      ∀ v, q.lit ≠ ⟨.intNe s v, true⟩
+  minPosNe_some : ∀ lo, sum.minPosNe = some lo →
+    (∃ q ∈ kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧ q.lit = ⟨.intNe s lo, true⟩) ∧
+    (∀ q ∈ kept, atomSlot q.lit.atom = s → minKindB init q = true →
+      ∀ v, q.lit = ⟨.intNe s v, true⟩ → lo ≤ v)
+  maxPosNe_none : sum.maxPosNe = none →
+    ∀ q ∈ kept, atomSlot q.lit.atom = s → minKindB init q = true →
+      ∀ v, q.lit ≠ ⟨.intNe s v, true⟩
+  maxPosNe_some : ∀ hi, sum.maxPosNe = some hi →
+    (∃ q ∈ kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧ q.lit = ⟨.intNe s hi, true⟩) ∧
+    (∀ q ∈ kept, atomSlot q.lit.atom = s → minKindB init q = true →
+      ∀ v, q.lit = ⟨.intNe s v, true⟩ → v ≤ hi)
+  posNeSet_iff : ∀ v, sum.posNeSet.contains v = true ↔
+    ∃ q ∈ kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧ q.lit = ⟨.intNe s v, true⟩
+  negNeSet_iff : ∀ v, sum.negNeSet.contains v = true ↔
+    ∃ q ∈ kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧ q.lit = ⟨.intNe s v, false⟩
+  boolMask1_iff : ((sum.boolMask &&& 1) != 0) = true ↔
+    ∃ q ∈ kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧
+      ∃ b p, q.lit = ⟨.boolEq s b, p⟩ ∧ (b == p) = true
+  boolMask2_iff : ((sum.boolMask &&& 2) != 0) = true ↔
+    ∃ q ∈ kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧
+      ∃ b p, q.lit = ⟨.boolEq s b, p⟩ ∧ (b == p) = false
+
+private theorem SlotSummary.inv_empty (init : Array DomC) (s : Nat) :
+    SlotSummary.Inv init s {} [] where
+  maxPosLe_none := fun _ _ h => by simp at h
+  maxPosLe_some := fun _ h => by cases h
+  minNegLe_none := fun _ _ h => by simp at h
+  minNegLe_some := fun _ h => by cases h
+  minPosNe_none := fun _ _ h => by simp at h
+  minPosNe_some := fun _ h => by cases h
+  maxPosNe_none := fun _ _ h => by simp at h
+  maxPosNe_some := fun _ h => by cases h
+  posNeSet_iff := fun _ => by simp
+  negNeSet_iff := fun _ => by simp
+  boolMask1_iff := by simp
+  boolMask2_iff := by simp
+
+private theorem SlotSummary.inv_cons_skip {init : Array DomC} {s : Nat} {sum : SlotSummary}
+    {kept : List CItem} (h : sum.Inv init s kept) (it : CItem)
+    (hskip : atomSlot it.lit.atom ≠ s ∨ minKindB init it = false) :
+    sum.Inv init s (it :: kept) := by
+  have hnot : ¬ (atomSlot it.lit.atom = s ∧ minKindB init it = true) := by
+    rintro ⟨hs, hk⟩
+    rcases hskip with hne | hf
+    · exact hne hs
+    · rw [hf] at hk; cases hk
+  refine
+    { maxPosLe_none := fun hn q hq hs hk k => by
+        rcases List.mem_cons.mp hq with rfl | hq'
+        · exact (hnot ⟨hs, hk⟩).elim
+        · exact h.maxPosLe_none hn q hq' hs hk k
+      maxPosLe_some := fun M hM => by
+        obtain ⟨⟨q, hq, h1, h2, h3⟩, hall⟩ := h.maxPosLe_some M hM
+        refine ⟨⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩, fun q hq hs hk k heq => ?_⟩
+        rcases List.mem_cons.mp hq with rfl | hq'
+        · exact (hnot ⟨hs, hk⟩).elim
+        · exact hall q hq' hs hk k heq
+      minNegLe_none := fun hn q hq hs hk k => by
+        rcases List.mem_cons.mp hq with rfl | hq'
+        · exact (hnot ⟨hs, hk⟩).elim
+        · exact h.minNegLe_none hn q hq' hs hk k
+      minNegLe_some := fun m hm => by
+        obtain ⟨⟨q, hq, h1, h2, h3⟩, hall⟩ := h.minNegLe_some m hm
+        refine ⟨⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩, fun q hq hs hk k heq => ?_⟩
+        rcases List.mem_cons.mp hq with rfl | hq'
+        · exact (hnot ⟨hs, hk⟩).elim
+        · exact hall q hq' hs hk k heq
+      minPosNe_none := fun hn q hq hs hk v => by
+        rcases List.mem_cons.mp hq with rfl | hq'
+        · exact (hnot ⟨hs, hk⟩).elim
+        · exact h.minPosNe_none hn q hq' hs hk v
+      minPosNe_some := fun lo hlo => by
+        obtain ⟨⟨q, hq, h1, h2, h3⟩, hall⟩ := h.minPosNe_some lo hlo
+        refine ⟨⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩, fun q hq hs hk v heq => ?_⟩
+        rcases List.mem_cons.mp hq with rfl | hq'
+        · exact (hnot ⟨hs, hk⟩).elim
+        · exact hall q hq' hs hk v heq
+      maxPosNe_none := fun hn q hq hs hk v => by
+        rcases List.mem_cons.mp hq with rfl | hq'
+        · exact (hnot ⟨hs, hk⟩).elim
+        · exact h.maxPosNe_none hn q hq' hs hk v
+      maxPosNe_some := fun hi hhi => by
+        obtain ⟨⟨q, hq, h1, h2, h3⟩, hall⟩ := h.maxPosNe_some hi hhi
+        refine ⟨⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩, fun q hq hs hk v heq => ?_⟩
+        rcases List.mem_cons.mp hq with rfl | hq'
+        · exact (hnot ⟨hs, hk⟩).elim
+        · exact hall q hq' hs hk v heq
+      posNeSet_iff := fun v => by
+        rw [h.posNeSet_iff v]
+        constructor
+        · rintro ⟨q, hq, h1, h2, h3⟩; exact ⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩
+        · rintro ⟨q, hq, h1, h2, h3⟩
+          rcases List.mem_cons.mp hq with rfl | hq'
+          · exact (hnot ⟨h1, h2⟩).elim
+          · exact ⟨q, hq', h1, h2, h3⟩
+      negNeSet_iff := fun v => by
+        rw [h.negNeSet_iff v]
+        constructor
+        · rintro ⟨q, hq, h1, h2, h3⟩; exact ⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩
+        · rintro ⟨q, hq, h1, h2, h3⟩
+          rcases List.mem_cons.mp hq with rfl | hq'
+          · exact (hnot ⟨h1, h2⟩).elim
+          · exact ⟨q, hq', h1, h2, h3⟩
+      boolMask1_iff := by
+        rw [h.boolMask1_iff]
+        constructor
+        · rintro ⟨q, hq, h1, h2, h3⟩; exact ⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩
+        · rintro ⟨q, hq, h1, h2, h3⟩
+          rcases List.mem_cons.mp hq with rfl | hq'
+          · exact (hnot ⟨h1, h2⟩).elim
+          · exact ⟨q, hq', h1, h2, h3⟩
+      boolMask2_iff := by
+        rw [h.boolMask2_iff]
+        constructor
+        · rintro ⟨q, hq, h1, h2, h3⟩; exact ⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩
+        · rintro ⟨q, hq, h1, h2, h3⟩
+          rcases List.mem_cons.mp hq with rfl | hq'
+          · exact (hnot ⟨h1, h2⟩).elim
+          · exact ⟨q, hq', h1, h2, h3⟩ }
+
+private theorem uint8_or_and_one (x : UInt8) :
+    (((x ||| 1) &&& 1) != 0) = true := by
+  have h : ((x ||| 1) &&& 1) = 1 := by
+    apply UInt8.toNat_inj.mp
+    change ((x.toNat ||| 1) &&& 1) = 1
+    apply Nat.eq_of_testBit_eq
+    intro i
+    rw [Nat.testBit_and, Nat.testBit_or]
+    cases i with
+    | zero => simp
+    | succ i =>
+        have h0 : (1 : Nat).testBit (i + 1) = false :=
+          Nat.testBit_lt_two_pow (by have := Nat.pow_le_pow_right (n := 2) (by decide) (show 1 ≤ i + 1 by omega); omega)
+        simp [h0]
+  rw [h]; decide
+
+private theorem uint8_or_two_and_one (x : UInt8) :
+    ((x ||| 2) &&& 1) = (x &&& 1) := by
+  apply UInt8.toNat_inj.mp
+  change ((x.toNat ||| 2) &&& 1) = (x.toNat &&& 1)
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_and, Nat.testBit_or, Nat.testBit_and]
+  cases i with
+  | zero => simp
+  | succ i =>
+      have h0 : (1 : Nat).testBit (i + 1) = false :=
+        Nat.testBit_lt_two_pow (by have := Nat.pow_le_pow_right (n := 2) (by decide) (show 1 ≤ i + 1 by omega); omega)
+      simp [h0]
+
+private theorem uint8_or_two_and_two (x : UInt8) :
+    (((x ||| 2) &&& 2) != 0) = true := by
+  have h : ((x ||| 2) &&& 2) = 2 := by
+    apply UInt8.toNat_inj.mp
+    change ((x.toNat ||| 2) &&& 2) = 2
+    apply Nat.eq_of_testBit_eq
+    intro i
+    rw [Nat.testBit_and, Nat.testBit_or]
+    cases i with
+    | zero => simp
+    | succ i =>
+        cases i with
+        | zero =>
+            have h21 : (2 : Nat).testBit 1 = true := by decide
+            simp [h21]
+        | succ i =>
+            have h0 : (2 : Nat).testBit (i + 2) = false :=
+              Nat.testBit_lt_two_pow (by have := Nat.pow_le_pow_right (n := 2) (by decide) (show 2 ≤ i + 2 by omega); omega)
+            simp [h0]
+  rw [h]; decide
+
+private theorem uint8_or_one_and_two (x : UInt8) :
+    ((x ||| 1) &&& 2) = (x &&& 2) := by
+  apply UInt8.toNat_inj.mp
+  change ((x.toNat ||| 1) &&& 2) = (x.toNat &&& 2)
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_and, Nat.testBit_or, Nat.testBit_and]
+  cases i with
+  | zero => simp
+  | succ i =>
+      cases i with
+      | zero =>
+          have h11 : (1 : Nat).testBit 1 = false := by decide
+          have h21 : (2 : Nat).testBit 1 = true := by decide
+          simp [h11, h21]
+      | succ i =>
+          have h0 : (2 : Nat).testBit (i + 2) = false :=
+            Nat.testBit_lt_two_pow (by have := Nat.pow_le_pow_right (n := 2) (by decide) (show 2 ≤ i + 2 by omega); omega)
+          simp [h0]
+
+private theorem SlotSummary.inv_insert {init : Array DomC} {s : Nat} {sum : SlotSummary}
+    {kept : List CItem} (h : sum.Inv init s kept) (it : CItem)
+    (hs : atomSlot it.lit.atom = s) (hk : minKindB init it = true) :
+    (sum.insert it.lit).Inv init s (it :: kept) := by
+  have hkeep_maxPosLe : (∀ k, it.lit ≠ ⟨.intLe s k, true⟩) →
+      (sum.maxPosLe = none → ∀ q ∈ it :: kept, atomSlot q.lit.atom = s → minKindB init q = true →
+        ∀ k, q.lit ≠ ⟨.intLe s k, true⟩) ∧
+      (∀ M, sum.maxPosLe = some M →
+        (∃ q ∈ it :: kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧ q.lit = ⟨.intLe s M, true⟩) ∧
+        (∀ q ∈ it :: kept, atomSlot q.lit.atom = s → minKindB init q = true →
+          ∀ k, q.lit = ⟨.intLe s k, true⟩ → k ≤ M)) := by
+    intro hne
+    refine ⟨fun hn q hq hs' hk' k => ?_, fun M hM => ?_⟩
+    · rcases List.mem_cons.mp hq with rfl | hq'
+      · exact hne k
+      · exact h.maxPosLe_none hn q hq' hs' hk' k
+    · obtain ⟨⟨q, hq, h1, h2, h3⟩, hall⟩ := h.maxPosLe_some M hM
+      refine ⟨⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩, fun q hq hs' hk' k heq => ?_⟩
+      rcases List.mem_cons.mp hq with rfl | hq'
+      · exact (hne k heq).elim
+      · exact hall q hq' hs' hk' k heq
+  have hkeep_minNegLe : (∀ k, it.lit ≠ ⟨.intLe s k, false⟩) →
+      (sum.minNegLe = none → ∀ q ∈ it :: kept, atomSlot q.lit.atom = s → minKindB init q = true →
+        ∀ k, q.lit ≠ ⟨.intLe s k, false⟩) ∧
+      (∀ m, sum.minNegLe = some m →
+        (∃ q ∈ it :: kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧ q.lit = ⟨.intLe s m, false⟩) ∧
+        (∀ q ∈ it :: kept, atomSlot q.lit.atom = s → minKindB init q = true →
+          ∀ k, q.lit = ⟨.intLe s k, false⟩ → m ≤ k)) := by
+    intro hne
+    refine ⟨fun hn q hq hs' hk' k => ?_, fun m hm => ?_⟩
+    · rcases List.mem_cons.mp hq with rfl | hq'
+      · exact hne k
+      · exact h.minNegLe_none hn q hq' hs' hk' k
+    · obtain ⟨⟨q, hq, h1, h2, h3⟩, hall⟩ := h.minNegLe_some m hm
+      refine ⟨⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩, fun q hq hs' hk' k heq => ?_⟩
+      rcases List.mem_cons.mp hq with rfl | hq'
+      · exact (hne k heq).elim
+      · exact hall q hq' hs' hk' k heq
+  have hkeep_posNe : (∀ v, it.lit ≠ ⟨.intNe s v, true⟩) →
+      (sum.minPosNe = none → ∀ q ∈ it :: kept, atomSlot q.lit.atom = s → minKindB init q = true →
+        ∀ v, q.lit ≠ ⟨.intNe s v, true⟩) ∧
+      (∀ lo, sum.minPosNe = some lo →
+        (∃ q ∈ it :: kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧ q.lit = ⟨.intNe s lo, true⟩) ∧
+        (∀ q ∈ it :: kept, atomSlot q.lit.atom = s → minKindB init q = true →
+          ∀ v, q.lit = ⟨.intNe s v, true⟩ → lo ≤ v)) ∧
+      (sum.maxPosNe = none → ∀ q ∈ it :: kept, atomSlot q.lit.atom = s → minKindB init q = true →
+        ∀ v, q.lit ≠ ⟨.intNe s v, true⟩) ∧
+      (∀ hi, sum.maxPosNe = some hi →
+        (∃ q ∈ it :: kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧ q.lit = ⟨.intNe s hi, true⟩) ∧
+        (∀ q ∈ it :: kept, atomSlot q.lit.atom = s → minKindB init q = true →
+          ∀ v, q.lit = ⟨.intNe s v, true⟩ → v ≤ hi)) ∧
+      (∀ v, sum.posNeSet.contains v = true ↔
+        ∃ q ∈ it :: kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧ q.lit = ⟨.intNe s v, true⟩) := by
+    intro hne
+    refine ⟨fun hn q hq hs' hk' v => ?_, fun lo hlo => ?_, fun hn q hq hs' hk' v => ?_,
+      fun hi hhi => ?_, fun v => ?_⟩
+    · rcases List.mem_cons.mp hq with rfl | hq'
+      · exact hne v
+      · exact h.minPosNe_none hn q hq' hs' hk' v
+    · obtain ⟨⟨q, hq, h1, h2, h3⟩, hall⟩ := h.minPosNe_some lo hlo
+      refine ⟨⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩, fun q hq hs' hk' v heq => ?_⟩
+      rcases List.mem_cons.mp hq with rfl | hq'
+      · exact (hne v heq).elim
+      · exact hall q hq' hs' hk' v heq
+    · rcases List.mem_cons.mp hq with rfl | hq'
+      · exact hne v
+      · exact h.maxPosNe_none hn q hq' hs' hk' v
+    · obtain ⟨⟨q, hq, h1, h2, h3⟩, hall⟩ := h.maxPosNe_some hi hhi
+      refine ⟨⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩, fun q hq hs' hk' v heq => ?_⟩
+      rcases List.mem_cons.mp hq with rfl | hq'
+      · exact (hne v heq).elim
+      · exact hall q hq' hs' hk' v heq
+    · rw [h.posNeSet_iff v]
+      constructor
+      · rintro ⟨q, hq, h1, h2, h3⟩; exact ⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩
+      · rintro ⟨q, hq, h1, h2, h3⟩
+        rcases List.mem_cons.mp hq with rfl | hq'
+        · exact (hne v h3).elim
+        · exact ⟨q, hq', h1, h2, h3⟩
+  have hkeep_negNe : (∀ v, it.lit ≠ ⟨.intNe s v, false⟩) →
+      (∀ v, sum.negNeSet.contains v = true ↔
+        ∃ q ∈ it :: kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧ q.lit = ⟨.intNe s v, false⟩) := by
+    intro hne v
+    rw [h.negNeSet_iff v]
+    constructor
+    · rintro ⟨q, hq, h1, h2, h3⟩; exact ⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩
+    · rintro ⟨q, hq, h1, h2, h3⟩
+      rcases List.mem_cons.mp hq with rfl | hq'
+      · exact (hne v h3).elim
+      · exact ⟨q, hq', h1, h2, h3⟩
+  have hkeep_bool : (∀ b p, it.lit ≠ ⟨.boolEq s b, p⟩) →
+      (((sum.boolMask &&& 1) != 0) = true ↔
+        ∃ q ∈ it :: kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧
+          ∃ b p, q.lit = ⟨.boolEq s b, p⟩ ∧ (b == p) = true) ∧
+      (((sum.boolMask &&& 2) != 0) = true ↔
+        ∃ q ∈ it :: kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧
+          ∃ b p, q.lit = ⟨.boolEq s b, p⟩ ∧ (b == p) = false) := by
+    intro hne
+    constructor
+    · rw [h.boolMask1_iff]
+      constructor
+      · rintro ⟨q, hq, h1, h2, h3⟩; exact ⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩
+      · rintro ⟨q, hq, h1, h2, b, p, h3, hbp⟩
+        rcases List.mem_cons.mp hq with rfl | hq'
+        · exact (hne b p h3).elim
+        · exact ⟨q, hq', h1, h2, b, p, h3, hbp⟩
+    · rw [h.boolMask2_iff]
+      constructor
+      · rintro ⟨q, hq, h1, h2, h3⟩; exact ⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩
+      · rintro ⟨q, hq, h1, h2, b, p, h3, hbp⟩
+        rcases List.mem_cons.mp hq with rfl | hq'
+        · exact (hne b p h3).elim
+        · exact ⟨q, hq', h1, h2, b, p, h3, hbp⟩
+  cases hlit : it.lit with
+  | mk atom pos =>
+      cases atom with
+      | intLe t k0 =>
+          have hts : t = s := by simpa [hlit, atomSlot] using hs
+          subst hts
+          cases pos with
+          | true =>
+              have hmN := hkeep_minNegLe (by intro k heq; rw [hlit] at heq; cases heq)
+              have hpN := hkeep_posNe (by intro v heq; rw [hlit] at heq; cases heq)
+              have hnN := hkeep_negNe (by intro v heq; rw [hlit] at heq; cases heq)
+              have hbN := hkeep_bool (by intro b p heq; rw [hlit] at heq; cases heq)
+              unfold SlotSummary.insert
+              dsimp only
+              refine ⟨?_, ?_, hmN.1, hmN.2, hpN.1, hpN.2.1, hpN.2.2.1, hpN.2.2.2.1, hpN.2.2.2.2, hnN, hbN.1, hbN.2⟩
+              · intro hn
+                unfold optMax at hn
+                cases hcur : sum.maxPosLe with
+                | none => simp [hcur] at hn
+                | some cur => simp [hcur] at hn; split at hn <;> cases hn
+              · intro M hM
+                unfold optMax at hM
+                cases hcur : sum.maxPosLe with
+                | none =>
+                    simp [hcur] at hM; subst hM
+                    refine ⟨⟨it, List.mem_cons_self, hs, hk, hlit⟩, fun q hq hs' hk' k heq => ?_⟩
+                    rcases List.mem_cons.mp hq with rfl | hq'
+                    · rw [hlit] at heq; cases heq; exact Int.le_refl _
+                    · exact (h.maxPosLe_none hcur q hq' hs' hk' k heq).elim
+                | some cur =>
+                    simp only [hcur] at hM
+                    obtain ⟨⟨q0, hq0, h1, h2, h3⟩, hall⟩ := h.maxPosLe_some cur hcur
+                    by_cases hlt : cur < k0
+                    · simp only [hlt, ↓reduceIte] at hM
+                      obtain rfl := Option.some.inj hM
+                      refine ⟨⟨it, List.mem_cons_self, hs, hk, hlit⟩, fun q hq hs' hk' k heq => ?_⟩
+                      rcases List.mem_cons.mp hq with rfl | hq'
+                      · rw [hlit] at heq; cases heq; exact Int.le_refl _
+                      · have := hall q hq' hs' hk' k heq; omega
+                    · simp only [hlt, ↓reduceIte] at hM
+                      obtain rfl := Option.some.inj hM
+                      refine ⟨⟨q0, List.mem_cons_of_mem _ hq0, h1, h2, h3⟩, fun q hq hs' hk' k heq => ?_⟩
+                      rcases List.mem_cons.mp hq with rfl | hq'
+                      · rw [hlit] at heq; cases heq; omega
+                      · exact hall q hq' hs' hk' k heq
+          | false =>
+              have hmP := hkeep_maxPosLe (by intro k heq; rw [hlit] at heq; cases heq)
+              have hpN := hkeep_posNe (by intro v heq; rw [hlit] at heq; cases heq)
+              have hnN := hkeep_negNe (by intro v heq; rw [hlit] at heq; cases heq)
+              have hbN := hkeep_bool (by intro b p heq; rw [hlit] at heq; cases heq)
+              unfold SlotSummary.insert
+              dsimp only
+              refine ⟨hmP.1, hmP.2, ?_, ?_, hpN.1, hpN.2.1, hpN.2.2.1, hpN.2.2.2.1, hpN.2.2.2.2, hnN, hbN.1, hbN.2⟩
+              · intro hn
+                unfold optMin at hn
+                cases hcur : sum.minNegLe with
+                | none => simp [hcur] at hn
+                | some cur => simp [hcur] at hn; split at hn <;> cases hn
+              · intro m hm
+                unfold optMin at hm
+                cases hcur : sum.minNegLe with
+                | none =>
+                    simp [hcur] at hm; subst hm
+                    refine ⟨⟨it, List.mem_cons_self, hs, hk, hlit⟩, fun q hq hs' hk' k heq => ?_⟩
+                    rcases List.mem_cons.mp hq with rfl | hq'
+                    · rw [hlit] at heq; cases heq; exact Int.le_refl _
+                    · exact (h.minNegLe_none hcur q hq' hs' hk' k heq).elim
+                | some cur =>
+                    simp only [hcur] at hm
+                    obtain ⟨⟨q0, hq0, h1, h2, h3⟩, hall⟩ := h.minNegLe_some cur hcur
+                    by_cases hlt : k0 < cur
+                    · simp only [hlt, ↓reduceIte] at hm
+                      obtain rfl := Option.some.inj hm
+                      refine ⟨⟨it, List.mem_cons_self, hs, hk, hlit⟩, fun q hq hs' hk' k heq => ?_⟩
+                      rcases List.mem_cons.mp hq with rfl | hq'
+                      · rw [hlit] at heq; cases heq; exact Int.le_refl _
+                      · have := hall q hq' hs' hk' k heq; omega
+                    · simp only [hlt, ↓reduceIte] at hm
+                      obtain rfl := Option.some.inj hm
+                      refine ⟨⟨q0, List.mem_cons_of_mem _ hq0, h1, h2, h3⟩, fun q hq hs' hk' k heq => ?_⟩
+                      rcases List.mem_cons.mp hq with rfl | hq'
+                      · rw [hlit] at heq; cases heq; omega
+                      · exact hall q hq' hs' hk' k heq
+      | intNe t v0 =>
+          have hts : t = s := by simpa [hlit, atomSlot] using hs
+          subst hts
+          have hmP := hkeep_maxPosLe (by intro k heq; rw [hlit] at heq; cases heq)
+          have hmN := hkeep_minNegLe (by intro k heq; rw [hlit] at heq; cases heq)
+          have hbN := hkeep_bool (by intro b p heq; rw [hlit] at heq; cases heq)
+          cases pos with
+          | true =>
+              have hnN := hkeep_negNe (by intro v heq; rw [hlit] at heq; cases heq)
+              unfold SlotSummary.insert
+              simp only [↓reduceIte]
+              refine ⟨hmP.1, hmP.2, hmN.1, hmN.2, ?_, ?_, ?_, ?_, ?_, hnN, hbN.1, hbN.2⟩
+              · intro hn; unfold optMin at hn
+                cases hcur : sum.minPosNe with
+                | none => simp [hcur] at hn
+                | some cur => simp [hcur] at hn; split at hn <;> cases hn
+              · intro lo hlo; unfold optMin at hlo
+                cases hcur : sum.minPosNe with
+                | none =>
+                    simp [hcur] at hlo; subst hlo
+                    refine ⟨⟨it, List.mem_cons_self, hs, hk, hlit⟩, fun q hq hs' hk' v heq => ?_⟩
+                    rcases List.mem_cons.mp hq with rfl | hq'
+                    · rw [hlit] at heq; cases heq; exact Int.le_refl _
+                    · exact (h.minPosNe_none hcur q hq' hs' hk' v heq).elim
+                | some cur =>
+                    simp only [hcur] at hlo
+                    obtain ⟨⟨q0, hq0, h1, h2, h3⟩, hall⟩ := h.minPosNe_some cur hcur
+                    by_cases hlt : v0 < cur
+                    · simp only [hlt, ↓reduceIte] at hlo
+                      obtain rfl := Option.some.inj hlo
+                      refine ⟨⟨it, List.mem_cons_self, hs, hk, hlit⟩, fun q hq hs' hk' v heq => ?_⟩
+                      rcases List.mem_cons.mp hq with rfl | hq'
+                      · rw [hlit] at heq; cases heq; exact Int.le_refl _
+                      · have := hall q hq' hs' hk' v heq; omega
+                    · simp only [hlt, ↓reduceIte] at hlo
+                      obtain rfl := Option.some.inj hlo
+                      refine ⟨⟨q0, List.mem_cons_of_mem _ hq0, h1, h2, h3⟩, fun q hq hs' hk' v heq => ?_⟩
+                      rcases List.mem_cons.mp hq with rfl | hq'
+                      · rw [hlit] at heq; cases heq; omega
+                      · exact hall q hq' hs' hk' v heq
+              · intro hn; unfold optMax at hn
+                cases hcur : sum.maxPosNe with
+                | none => simp [hcur] at hn
+                | some cur => simp [hcur] at hn; split at hn <;> cases hn
+              · intro hi hhi; unfold optMax at hhi
+                cases hcur : sum.maxPosNe with
+                | none =>
+                    simp [hcur] at hhi; subst hhi
+                    refine ⟨⟨it, List.mem_cons_self, hs, hk, hlit⟩, fun q hq hs' hk' v heq => ?_⟩
+                    rcases List.mem_cons.mp hq with rfl | hq'
+                    · rw [hlit] at heq; cases heq; exact Int.le_refl _
+                    · exact (h.maxPosNe_none hcur q hq' hs' hk' v heq).elim
+                | some cur =>
+                    simp only [hcur] at hhi
+                    obtain ⟨⟨q0, hq0, h1, h2, h3⟩, hall⟩ := h.maxPosNe_some cur hcur
+                    by_cases hlt : cur < v0
+                    · simp only [hlt, ↓reduceIte] at hhi
+                      obtain rfl := Option.some.inj hhi
+                      refine ⟨⟨it, List.mem_cons_self, hs, hk, hlit⟩, fun q hq hs' hk' v heq => ?_⟩
+                      rcases List.mem_cons.mp hq with rfl | hq'
+                      · rw [hlit] at heq; cases heq; exact Int.le_refl _
+                      · have := hall q hq' hs' hk' v heq; omega
+                    · simp only [hlt, ↓reduceIte] at hhi
+                      obtain rfl := Option.some.inj hhi
+                      refine ⟨⟨q0, List.mem_cons_of_mem _ hq0, h1, h2, h3⟩, fun q hq hs' hk' v heq => ?_⟩
+                      rcases List.mem_cons.mp hq with rfl | hq'
+                      · rw [hlit] at heq; cases heq; omega
+                      · exact hall q hq' hs' hk' v heq
+              · intro v
+                rw [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq, h.posNeSet_iff v]
+                constructor
+                · rintro (rfl | ⟨q, hq, h1, h2, h3⟩)
+                  · exact ⟨it, List.mem_cons_self, hs, hk, hlit⟩
+                  · exact ⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩
+                · rintro ⟨q, hq, h1, h2, h3⟩
+                  rcases List.mem_cons.mp hq with rfl | hq'
+                  · rw [hlit] at h3; cases h3; exact Or.inl rfl
+                  · exact Or.inr ⟨q, hq', h1, h2, h3⟩
+          | false =>
+              have hpN := hkeep_posNe (by intro v heq; rw [hlit] at heq; cases heq)
+              unfold SlotSummary.insert
+              simp only [Bool.false_eq_true, ↓reduceIte]
+              refine ⟨hmP.1, hmP.2, hmN.1, hmN.2, hpN.1, hpN.2.1, hpN.2.2.1, hpN.2.2.2.1, hpN.2.2.2.2, ?_, hbN.1, hbN.2⟩
+              intro v
+              rw [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq, h.negNeSet_iff v]
+              constructor
+              · rintro (rfl | ⟨q, hq, h1, h2, h3⟩)
+                · exact ⟨it, List.mem_cons_self, hs, hk, hlit⟩
+                · exact ⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩
+              · rintro ⟨q, hq, h1, h2, h3⟩
+                rcases List.mem_cons.mp hq with rfl | hq'
+                · rw [hlit] at h3; cases h3; exact Or.inl rfl
+                · exact Or.inr ⟨q, hq', h1, h2, h3⟩
+      | boolEq t b0 =>
+          have hts : t = s := by simpa [hlit, atomSlot] using hs
+          subst hts
+          have hmP := hkeep_maxPosLe (by intro k heq; rw [hlit] at heq; cases heq)
+          have hmN := hkeep_minNegLe (by intro k heq; rw [hlit] at heq; cases heq)
+          have hpN := hkeep_posNe (by intro v heq; rw [hlit] at heq; cases heq)
+          have hnN := hkeep_negNe (by intro v heq; rw [hlit] at heq; cases heq)
+          unfold SlotSummary.insert
+          dsimp only
+          refine ⟨hmP.1, hmP.2, hmN.1, hmN.2, hpN.1, hpN.2.1, hpN.2.2.1, hpN.2.2.2.1, hpN.2.2.2.2, hnN, ?_, ?_⟩
+          · by_cases hbp : (b0 == pos) = true
+            · simp only [hbp, ↓reduceIte, uint8_or_and_one, true_iff]
+              exact ⟨it, List.mem_cons_self, hs, hk, b0, pos, hlit, hbp⟩
+            · have hbpf : (b0 == pos) = false := by cases h' : (b0 == pos) <;> simp_all
+              simp only [hbpf, Bool.false_eq_true, ↓reduceIte, uint8_or_two_and_one]
+              rw [h.boolMask1_iff]
+              constructor
+              · rintro ⟨q, hq, h1, h2, h3⟩; exact ⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩
+              · rintro ⟨q, hq, h1, h2, b', p', h3, heq⟩
+                rcases List.mem_cons.mp hq with rfl | hq'
+                · rw [hlit] at h3; cases h3; rw [hbpf] at heq; cases heq
+                · exact ⟨q, hq', h1, h2, b', p', h3, heq⟩
+          · by_cases hbp : (b0 == pos) = true
+            · simp only [hbp, ↓reduceIte, uint8_or_one_and_two]
+              rw [h.boolMask2_iff]
+              constructor
+              · rintro ⟨q, hq, h1, h2, h3⟩; exact ⟨q, List.mem_cons_of_mem _ hq, h1, h2, h3⟩
+              · rintro ⟨q, hq, h1, h2, b', p', h3, heq⟩
+                rcases List.mem_cons.mp hq with rfl | hq'
+                · rw [hlit] at h3; cases h3; rw [hbp] at heq; cases heq
+                · exact ⟨q, hq', h1, h2, b', p', h3, heq⟩
+            · have hbpf : (b0 == pos) = false := by cases h' : (b0 == pos) <;> simp_all
+              simp only [hbpf, Bool.false_eq_true, ↓reduceIte, uint8_or_two_and_two, true_iff]
+              exact ⟨it, List.mem_cons_self, hs, hk, b0, pos, hlit, hbpf⟩
+
+private theorem litImpliesNot_negate_boolEq (s : Nat) (ba qp bb bp : Bool) :
+    litImpliesNot (Literal.mk (.boolEq s ba) qp).negate (Literal.mk (.boolEq s bb) bp) =
+      ((ba == qp) == (bb == bp)) := by
+  cases ba <;> cases qp <;> cases bb <;> cases bp <;> simp [Literal.negate, litImpliesNot]
+
+private theorem SlotSummary.witnesses_eq_any {init : Array DomC} {sum : SlotSummary}
+    {kept : List CItem} {it : CItem}
+    (h : sum.Inv init (atomSlot it.lit.atom) kept) :
+    sum.witnesses it.lit =
+      kept.any (fun q => (atomSlot q.lit.atom == atomSlot it.lit.atom) && minWitnessB init q it) := by
+  apply Bool.eq_iff_iff.mpr
+  rw [List.any_eq_true]
+  let s := atomSlot it.lit.atom
+  change sum.Inv init s kept at h
+  have hmem_iff : (∃ q ∈ kept, ((atomSlot q.lit.atom == s) && minWitnessB init q it) = true) ↔
+      ∃ q ∈ kept, atomSlot q.lit.atom = s ∧ minKindB init q = true ∧
+        litImpliesNot q.lit.negate it.lit = true := by
+    constructor
+    · rintro ⟨q, hq, hm⟩
+      simp only [Bool.and_eq_true, beq_iff_eq, minWitnessB] at hm
+      exact ⟨q, hq, hm.1, hm.2.1, hm.2.2⟩
+    · rintro ⟨q, hq, hs, hk, hi⟩
+      exact ⟨q, hq, by simp [hs, minWitnessB, hk, hi]⟩
+  rw [hmem_iff]
+  cases hlit : it.lit with
+  | mk atom pos =>
+      cases atom with
+      | intLe t kb =>
+          have hts : t = s := by simp [s, hlit, atomSlot]
+          subst hts
+          cases pos with
+          | true =>
+              unfold SlotSummary.witnesses
+              simp only [↓reduceIte]
+              rw [Bool.or_eq_true]
+              constructor
+              · rintro (h1 | h2)
+                · cases hm : sum.maxPosLe with
+                  | none => simp [hm] at h1
+                  | some ka =>
+                      simp only [hm, decide_eq_true_eq] at h1
+                      obtain ⟨⟨q, hq, hqs, hqk, hql⟩, _⟩ := h.maxPosLe_some ka hm
+                      exact ⟨q, hq, hqs, hqk, by simp [hql, Literal.negate, litImpliesNot, h1]⟩
+                · cases hm : sum.maxPosNe with
+                  | none => simp [hm] at h2
+                  | some va =>
+                      simp only [hm, decide_eq_true_eq] at h2
+                      obtain ⟨⟨q, hq, hqs, hqk, hql⟩, _⟩ := h.maxPosNe_some va hm
+                      exact ⟨q, hq, hqs, hqk, by simp [hql, Literal.negate, litImpliesNot, h2]⟩
+              · rintro ⟨q, hq, hqs, hqk, himp⟩
+                cases hql : q.lit with
+                | mk qa qp =>
+                    cases qa with
+                    | intLe u ka =>
+                        have hu : u = s := by simpa [hql, atomSlot] using hqs
+                        subst hu
+                        cases qp with
+                        | true =>
+                            have hle : kb ≤ ka := by
+                              simpa [hql, Literal.negate, litImpliesNot] using himp
+                            left
+                            cases hm : sum.maxPosLe with
+                            | none => exact (h.maxPosLe_none hm q hq hqs hqk ka hql).elim
+                            | some M =>
+                                have hkaM := (h.maxPosLe_some M hm).2 q hq hqs hqk ka hql
+                                simp [show kb ≤ M by omega]
+                        | false => simp [hql, Literal.negate, litImpliesNot] at himp
+                    | intNe u va =>
+                        have hu : u = s := by simpa [hql, atomSlot] using hqs
+                        subst hu
+                        cases qp with
+                        | true =>
+                            have hlt : kb < va := by
+                              simpa [hql, Literal.negate, litImpliesNot] using himp
+                            right
+                            cases hm : sum.maxPosNe with
+                            | none => exact (h.maxPosNe_none hm q hq hqs hqk va hql).elim
+                            | some hi =>
+                                have hvhi := (h.maxPosNe_some hi hm).2 q hq hqs hqk va hql
+                                simp [show kb < hi by omega]
+                        | false => simp [hql, Literal.negate, litImpliesNot] at himp
+                    | boolEq u ba => simp [hql, Literal.negate, litImpliesNot] at himp
+          | false =>
+              unfold SlotSummary.witnesses
+              simp only [Bool.false_eq_true, ↓reduceIte]
+              rw [Bool.or_eq_true]
+              constructor
+              · rintro (h1 | h2)
+                · cases hm : sum.minNegLe with
+                  | none => simp [hm] at h1
+                  | some ka =>
+                      simp only [hm, decide_eq_true_eq] at h1
+                      obtain ⟨⟨q, hq, hqs, hqk, hql⟩, _⟩ := h.minNegLe_some ka hm
+                      exact ⟨q, hq, hqs, hqk, by simp [hql, Literal.negate, litImpliesNot, h1]⟩
+                · cases hm : sum.minPosNe with
+                  | none => simp [hm] at h2
+                  | some va =>
+                      simp only [hm, decide_eq_true_eq] at h2
+                      obtain ⟨⟨q, hq, hqs, hqk, hql⟩, _⟩ := h.minPosNe_some va hm
+                      exact ⟨q, hq, hqs, hqk, by simp [hql, Literal.negate, litImpliesNot, h2]⟩
+              · rintro ⟨q, hq, hqs, hqk, himp⟩
+                cases hql : q.lit with
+                | mk qa qp =>
+                    cases qa with
+                    | intLe u ka =>
+                        have hu : u = s := by simpa [hql, atomSlot] using hqs
+                        subst hu
+                        cases qp with
+                        | true => simp [hql, Literal.negate, litImpliesNot] at himp
+                        | false =>
+                            have hle : ka ≤ kb := by
+                              simpa [hql, Literal.negate, litImpliesNot] using himp
+                            left
+                            cases hm : sum.minNegLe with
+                            | none => exact (h.minNegLe_none hm q hq hqs hqk ka hql).elim
+                            | some m =>
+                                have hmka := (h.minNegLe_some m hm).2 q hq hqs hqk ka hql
+                                simp [show m ≤ kb by omega]
+                    | intNe u va =>
+                        have hu : u = s := by simpa [hql, atomSlot] using hqs
+                        subst hu
+                        cases qp with
+                        | true =>
+                            have hle : va ≤ kb := by
+                              simpa [hql, Literal.negate, litImpliesNot] using himp
+                            right
+                            cases hm : sum.minPosNe with
+                            | none => exact (h.minPosNe_none hm q hq hqs hqk va hql).elim
+                            | some lo =>
+                                have hlova := (h.minPosNe_some lo hm).2 q hq hqs hqk va hql
+                                simp [show lo ≤ kb by omega]
+                        | false => simp [hql, Literal.negate, litImpliesNot] at himp
+                    | boolEq u ba => simp [hql, Literal.negate, litImpliesNot] at himp
+      | intNe t vb =>
+          have hts : t = s := by simp [s, hlit, atomSlot]
+          subst hts
+          cases pos with
+          | true =>
+              unfold SlotSummary.witnesses
+              simp only [↓reduceIte]
+              rw [h.posNeSet_iff vb]
+              constructor
+              · rintro ⟨q, hq, hqs, hqk, hql⟩
+                exact ⟨q, hq, hqs, hqk, by simp [hql, Literal.negate, litImpliesNot]⟩
+              · rintro ⟨q, hq, hqs, hqk, himp⟩
+                cases hql : q.lit with
+                | mk qa qp =>
+                    cases qa with
+                    | intLe u ka => cases qp <;> simp [hql, Literal.negate, litImpliesNot] at himp
+                    | intNe u va =>
+                        have hu : u = s := by simpa [hql, atomSlot] using hqs
+                        subst hu
+                        cases qp with
+                        | true =>
+                            have heq : va = vb := by
+                              simpa [hql, Literal.negate, litImpliesNot] using himp
+                            subst heq
+                            exact ⟨q, hq, hqs, hqk, hql⟩
+                        | false => simp [hql, Literal.negate, litImpliesNot] at himp
+                    | boolEq u ba => simp [hql, Literal.negate, litImpliesNot] at himp
+          | false =>
+              unfold SlotSummary.witnesses
+              simp only [Bool.false_eq_true, ↓reduceIte, Bool.or_eq_true]
+              constructor
+              · rintro (((h1 | h2) | h3) | h4)
+                · cases hm : sum.maxPosLe with
+                  | none => simp [hm] at h1
+                  | some ka =>
+                      simp only [hm, decide_eq_true_eq] at h1
+                      obtain ⟨⟨q, hq, hqs, hqk, hql⟩, _⟩ := h.maxPosLe_some ka hm
+                      exact ⟨q, hq, hqs, hqk, by simp [hql, Literal.negate, litImpliesNot, h1]⟩
+                · cases hm : sum.minNegLe with
+                  | none => simp [hm] at h2
+                  | some ka =>
+                      simp only [hm, decide_eq_true_eq] at h2
+                      obtain ⟨⟨q, hq, hqs, hqk, hql⟩, _⟩ := h.minNegLe_some ka hm
+                      exact ⟨q, hq, hqs, hqk, by simp [hql, Literal.negate, litImpliesNot, h2]⟩
+                · cases hlo : sum.minPosNe with
+                  | none => simp [hlo] at h3
+                  | some lo =>
+                      cases hhi : sum.maxPosNe with
+                      | none => simp [hlo, hhi] at h3
+                      | some hi =>
+                          simp only [hlo, hhi, Bool.or_eq_true, decide_eq_true_eq] at h3
+                          rcases h3 with hne | hne
+                          · obtain ⟨⟨q, hq, hqs, hqk, hql⟩, _⟩ := h.minPosNe_some lo hlo
+                            exact ⟨q, hq, hqs, hqk, by simp [hql, Literal.negate, litImpliesNot, hne]⟩
+                          · obtain ⟨⟨q, hq, hqs, hqk, hql⟩, _⟩ := h.maxPosNe_some hi hhi
+                            exact ⟨q, hq, hqs, hqk, by simp [hql, Literal.negate, litImpliesNot, hne]⟩
+                · obtain ⟨q, hq, hqs, hqk, hql⟩ := (h.negNeSet_iff vb).mp h4
+                  exact ⟨q, hq, hqs, hqk, by simp [hql, Literal.negate, litImpliesNot]⟩
+              · rintro ⟨q, hq, hqs, hqk, himp⟩
+                cases hql : q.lit with
+                | mk qa qp =>
+                    cases qa with
+                    | intLe u ka =>
+                        have hu : u = s := by simpa [hql, atomSlot] using hqs
+                        subst hu
+                        cases qp with
+                        | true =>
+                            have hle : vb ≤ ka := by
+                              simpa [hql, Literal.negate, litImpliesNot] using himp
+                            left; left; left
+                            cases hm : sum.maxPosLe with
+                            | none => exact (h.maxPosLe_none hm q hq hqs hqk ka hql).elim
+                            | some M =>
+                                have hkaM := (h.maxPosLe_some M hm).2 q hq hqs hqk ka hql
+                                simp [show vb ≤ M by omega]
+                        | false =>
+                            have hlt : ka < vb := by
+                              simpa [hql, Literal.negate, litImpliesNot] using himp
+                            left; left; right
+                            cases hm : sum.minNegLe with
+                            | none => exact (h.minNegLe_none hm q hq hqs hqk ka hql).elim
+                            | some m =>
+                                have hmka := (h.minNegLe_some m hm).2 q hq hqs hqk ka hql
+                                simp [show m < vb by omega]
+                    | intNe u va =>
+                        have hu : u = s := by simpa [hql, atomSlot] using hqs
+                        subst hu
+                        cases qp with
+                        | true =>
+                            have hne : va ≠ vb := by
+                              simpa [hql, Literal.negate, litImpliesNot] using himp
+                            left; right
+                            cases hlo : sum.minPosNe with
+                            | none => exact (h.minPosNe_none hlo q hq hqs hqk va hql).elim
+                            | some lo =>
+                                cases hhi : sum.maxPosNe with
+                                | none => exact (h.maxPosNe_none hhi q hq hqs hqk va hql).elim
+                                | some hi =>
+                                    have h1 := (h.minPosNe_some lo hlo).2 q hq hqs hqk va hql
+                                    have h2 := (h.maxPosNe_some hi hhi).2 q hq hqs hqk va hql
+                                    have hne' : lo ≠ vb ∨ hi ≠ vb := by omega
+                                    rcases hne' with hne1 | hne2
+                                    · simp [hne1]
+                                    · simp [hne2]
+                        | false =>
+                            have heq : va = vb := by
+                              simpa [hql, Literal.negate, litImpliesNot] using himp
+                            subst heq
+                            right
+                            exact (h.negNeSet_iff va).mpr ⟨q, hq, hqs, hqk, hql⟩
+                    | boolEq u ba => simp [hql, Literal.negate, litImpliesNot] at himp
+      | boolEq t bb =>
+          have hts : t = s := by simp [s, hlit, atomSlot]
+          subst hts
+          unfold SlotSummary.witnesses
+          dsimp only
+          by_cases hbp : (bb == pos) = true
+          · simp only [hbp, ↓reduceIte]
+            rw [h.boolMask1_iff]
+            constructor
+            · rintro ⟨q, hq, hqs, hqk, ba, qp, hql, hba⟩
+              refine ⟨q, hq, hqs, hqk, ?_⟩
+              rw [hql, litImpliesNot_negate_boolEq, hba, hbp]; rfl
+            · rintro ⟨q, hq, hqs, hqk, himp⟩
+              cases hql : q.lit with
+              | mk qa qp =>
+                  cases qa with
+                  | intLe u ka => simp [hql, Literal.negate, litImpliesNot] at himp
+                  | intNe u va => simp [hql, Literal.negate, litImpliesNot] at himp
+                  | boolEq u ba =>
+                      have hu : u = s := by simpa [hql, atomSlot] using hqs
+                      subst hu
+                      rw [hql, litImpliesNot_negate_boolEq, hbp] at himp
+                      exact ⟨q, hq, hqs, hqk, ba, qp, hql, by simpa using himp⟩
+          · have hbpf : (bb == pos) = false := by cases h' : (bb == pos) <;> simp_all
+            simp only [hbpf, Bool.false_eq_true, ↓reduceIte]
+            rw [h.boolMask2_iff]
+            constructor
+            · rintro ⟨q, hq, hqs, hqk, ba, qp, hql, hba⟩
+              refine ⟨q, hq, hqs, hqk, ?_⟩
+              rw [hql, litImpliesNot_negate_boolEq, hba, hbpf]; rfl
+            · rintro ⟨q, hq, hqs, hqk, himp⟩
+              cases hql : q.lit with
+              | mk qa qp =>
+                  cases qa with
+                  | intLe u ka => simp [hql, Literal.negate, litImpliesNot] at himp
+                  | intNe u va => simp [hql, Literal.negate, litImpliesNot] at himp
+                  | boolEq u ba =>
+                      have hu : u = s := by simpa [hql, atomSlot] using hqs
+                      subst hu
+                      rw [hql, litImpliesNot_negate_boolEq, hbpf] at himp
+                      exact ⟨q, hq, hqs, hqk, ba, qp, hql, by cases h' : (ba == qp) <;> simp_all⟩
+
+/-- Kept items (stored in reverse) together with a per-slot O(1) summary map. -/
 structure MinState where
   itemsRev : List CItem
-  bySlot : Std.HashMap Nat (List CItem)
+  bySlot : Std.HashMap Nat SlotSummary
 
-/-- Prepend `it` to its slot's bucket. -/
-def minStatePush (m : Std.HashMap Nat (List CItem)) (it : CItem) :
-    Std.HashMap Nat (List CItem) :=
-  m.insert (atomSlot it.lit.atom) (it :: m.getD (atomSlot it.lit.atom) [])
+@[inline] def slotWitnessed (m : Std.HashMap Nat SlotSummary) (s : Nat) (lit : Literal) : Bool :=
+  match m[s]? with
+  | some sum => sum.witnesses lit
+  | none => false
+
+/-- Update the per-slot summary in place via `Std.HashMap.alter` when `it` is kind-valid. -/
+def minStatePush (init : Array DomC) (m : Std.HashMap Nat SlotSummary) (it : CItem) :
+    Std.HashMap Nat SlotSummary :=
+  if minKindB init it then
+    m.alter (atomSlot it.lit.atom) (fun cur? => some ((cur?.getD {}).insert it.lit))
+  else m
 
 /-- Index an existing kept list, storing it reversed. -/
-def MinState.ofList (acc : List CItem) : MinState :=
-  { itemsRev := acc.reverse, bySlot := acc.foldl minStatePush ∅ }
+def MinState.ofList (init : Array DomC) (acc : List CItem) : MinState :=
+  { itemsRev := acc.reverse, bySlot := acc.foldl (minStatePush init) ∅ }
 
-/-- Every bucket is exactly the reversed kept list filtered to that slot. -/
-def MinState.Inv (a : MinState) : Prop :=
-  ∀ s, a.bySlot.getD s [] =
-    a.itemsRev.filter (fun q => (atomSlot q.lit.atom == s))
+/-- Every slot's stored summary (defaulting to empty) satisfies `SlotSummary.Inv`. -/
+def MinState.Inv (init : Array DomC) (a : MinState) : Prop :=
+  ∀ s, SlotSummary.Inv init s ((a.bySlot[s]?).getD {}) a.itemsRev
 
-theorem minStatePush_getD (m : Std.HashMap Nat (List CItem)) (it : CItem) (s : Nat) :
-    (minStatePush m it).getD s [] =
-      if atomSlot it.lit.atom == s then
-        it :: m.getD (atomSlot it.lit.atom) []
-      else m.getD s [] := by
+private theorem minStatePush_inv {init : Array DomC} {m : Std.HashMap Nat SlotSummary}
+    {d : List CItem} (h : ∀ s, SlotSummary.Inv init s ((m[s]?).getD {}) d) (it : CItem) :
+    ∀ s, SlotSummary.Inv init s (((minStatePush init m it)[s]?).getD {}) (it :: d) := by
+  intro s
   unfold minStatePush
-  exact Std.HashMap.getD_insert
+  by_cases hk : minKindB init it = true
+  · simp only [hk, ↓reduceIte]
+    rw [Std.HashMap.getElem?_alter]
+    by_cases hs : atomSlot it.lit.atom = s
+    · simp only [hs, beq_self_eq_true, ↓reduceIte, Option.getD_some]
+      exact SlotSummary.inv_insert (h s) it hs hk
+    · have hbeq : (atomSlot it.lit.atom == s) = false := beq_false_of_ne hs
+      simp only [hbeq, Bool.false_eq_true, ↓reduceIte]
+      exact SlotSummary.inv_cons_skip (h s) it (Or.inl hs)
+  · have hkf : minKindB init it = false := by cases h' : minKindB init it <;> simp_all
+    simp only [hkf, Bool.false_eq_true, ↓reduceIte]
+    exact SlotSummary.inv_cons_skip (h s) it (Or.inr hkf)
 
-theorem minState_fold_getD (l : List CItem) (m : Std.HashMap Nat (List CItem))
-    (d : List CItem)
-    (h : ∀ s, m.getD s [] = d.filter (fun q => (atomSlot q.lit.atom == s)))
-    (s : Nat) :
-    (l.foldl minStatePush m).getD s [] =
-      (l.reverse ++ d).filter (fun q => (atomSlot q.lit.atom == s)) := by
+private theorem minState_fold_inv (init : Array DomC) (l : List CItem)
+    (m : Std.HashMap Nat SlotSummary) (d : List CItem)
+    (h : ∀ s, SlotSummary.Inv init s ((m[s]?).getD {}) d) :
+    ∀ s, SlotSummary.Inv init s (((l.foldl (minStatePush init) m)[s]?).getD {}) (l.reverse ++ d) := by
   induction l generalizing d m with
-  | nil => simpa using h s
+  | nil => intro s; simpa using h s
   | cons it rest ih =>
-      have hstep : ∀ t, (minStatePush m it).getD t [] =
-          (it :: d).filter (fun q => (atomSlot q.lit.atom == t)) := by
-        intro t
-        rw [minStatePush_getD]
-        by_cases ht : t = atomSlot it.lit.atom
-        · subst t
-          simp [h (atomSlot it.lit.atom)]
-        · have hbeq : (atomSlot it.lit.atom == t) = false := by
-            rw [beq_eq_false_iff_ne]
-            exact fun hs => ht hs.symm
-          simp [hbeq, h t]
-      have hrest := ih (d := it :: d) (m := minStatePush m it) hstep
+      intro s
+      have hrest := ih (minStatePush init m it) (it :: d) (minStatePush_inv h it) s
       simpa [List.reverse_cons, List.append_assoc] using hrest
 
-theorem MinState.inv_ofList (acc : List CItem) : (MinState.ofList acc).Inv := by
+theorem MinState.inv_ofList (init : Array DomC) (acc : List CItem) :
+    (MinState.ofList init acc).Inv init := by
   intro s
-  dsimp only [MinState.ofList, MinState.Inv]
-  have h0 : ∀ t, (∅ : Std.HashMap Nat (List CItem)).getD t [] =
-      ([] : List CItem).filter (fun q => (atomSlot q.lit.atom == t)) := by
+  dsimp only [MinState.ofList]
+  have h0 : ∀ t, SlotSummary.Inv init t (((∅ : Std.HashMap Nat SlotSummary)[t]?).getD {}) [] := by
     intro t
-    rw [Std.HashMap.getD_empty]
-    rfl
-  have h := minState_fold_getD acc ∅ [] h0 s
-  simpa using h
+    rw [Std.HashMap.getElem?_empty]
+    exact SlotSummary.inv_empty init t
+  simpa using minState_fold_inv init acc ∅ [] h0 s
 
-/-- One greedy step over the indexed state. -/
+/-- One O(1) greedy step over the summary-indexed state (linear ownership of `bySlot`). -/
 def minStepA (init : Array DomC) (a : MinState) (it : CItem) : MinState :=
   let s := atomSlot it.lit.atom
-  if (a.bySlot.getD s []).any (fun q => minWitnessB init q it) then a
+  if slotWitnessed a.bySlot s it.lit then a
   else
-    { itemsRev := it :: a.itemsRev
-      bySlot := minStatePush a.bySlot it }
+    let ⟨itemsRev, bySlot⟩ := a
+    let bySlot' := minStatePush init bySlot it
+    { itemsRev := it :: itemsRev, bySlot := bySlot' }
 
-theorem minStepA_guard (init : Array DomC) (a : MinState) (h : a.Inv)
+theorem minStepA_guard (init : Array DomC) (a : MinState) (h : a.Inv init)
     (it : CItem) :
-    (a.bySlot.getD (atomSlot it.lit.atom) []).any
-        (fun q => minWitnessB init q it) =
+    slotWitnessed a.bySlot (atomSlot it.lit.atom) it.lit =
       a.itemsRev.any (fun q =>
         (atomSlot q.lit.atom == atomSlot it.lit.atom) && minWitnessB init q it) := by
-  rw [h (atomSlot it.lit.atom), List.any_filter]
+  have hinv := h (atomSlot it.lit.atom)
+  unfold slotWitnessed
+  cases hg : a.bySlot[atomSlot it.lit.atom]? with
+  | some sum =>
+      rw [hg, Option.getD_some] at hinv
+      exact SlotSummary.witnesses_eq_any hinv
+  | none =>
+      rw [hg, Option.getD_none] at hinv
+      have hw := SlotSummary.witnesses_eq_any hinv
+      have hemp : SlotSummary.witnesses {} it.lit = false := by
+        unfold SlotSummary.witnesses
+        cases it.lit.atom with
+        | intLe _ _ => cases it.lit.positive <;> rfl
+        | intNe _ v =>
+            cases it.lit.positive with
+            | true => simp
+            | false => simp
+        | boolEq _ b => cases b <;> cases it.lit.positive <;> rfl
+      rw [← hw, hemp]
 
-theorem minStepA_itemsRev (init : Array DomC) (a : MinState) (h : a.Inv)
+theorem minStepA_itemsRev (init : Array DomC) (a : MinState) (h : a.Inv init)
     (it : CItem) (acc : List CItem) (hacc : a.itemsRev = acc.reverse) :
     (minStepA init a it).itemsRev = (minStepL init acc it).reverse := by
   have hg := minStepA_guard init a h it
@@ -3881,34 +4999,21 @@ theorem minStepA_itemsRev (init : Array DomC) (a : MinState) (h : a.Inv)
   · exact hacc
   · simp
 
-theorem minStepA_inv (init : Array DomC) (a : MinState) (h : a.Inv) (it : CItem) :
-    (minStepA init a it).Inv := by
+theorem minStepA_inv (init : Array DomC) (a : MinState) (h : a.Inv init) (it : CItem) :
+    (minStepA init a it).Inv init := by
   intro t
   simp only [minStepA]
   split
   · exact h t
-  · by_cases ht : t = atomSlot it.lit.atom
-    · subst t
-      rw [minStatePush_getD]
-      simp only [beq_self_eq_true, ite_true]
-      rw [h (atomSlot it.lit.atom)]
-      simp
-    · have hbeq : (atomSlot it.lit.atom == t) = false := by
-        rw [beq_eq_false_iff_ne]
-        exact fun hs => ht hs.symm
-      rw [minStatePush_getD]
-      simp only [hbeq]
-      rw [h t]
-      simp [hbeq]
+  · exact minStatePush_inv h it t
 
-/-- Greedy minimization over the indexed state, returning the kept items in
-reverse order. -/
+/-- Greedy minimization over the summary-indexed state, returning kept items in reverse. -/
 def minGoA (init : Array DomC) (a : MinState) : List CItem → List CItem
   | [] => a.itemsRev
   | it :: rest => minGoA init (minStepA init a it) rest
 
 theorem minGoA_eq_minGoL (init : Array DomC) (rest : List CItem) :
-    ∀ (a : MinState) (acc : List CItem), a.itemsRev = acc.reverse → a.Inv →
+    ∀ (a : MinState) (acc : List CItem), a.itemsRev = acc.reverse → a.Inv init →
       minGoA init a rest = (minGoL init acc rest).reverse := by
   induction rest with
   | nil =>
@@ -3922,15 +5027,15 @@ theorem minGoA_eq_minGoL (init : Array DomC) (rest : List CItem) :
         (minGoL init (minStepL init acc it) rest).reverse
       exact ih (minStepA init a it) (minStepL init acc it) hstep hinv'
 
-/-- The map-backed minimizer returns exactly `minGoL`'s list. -/
+/-- The summary-backed minimizer returns exactly `minGoL`'s list. -/
 def minGoFast (init : Array DomC) (acc rest : List CItem) : List CItem :=
-  (minGoA init (MinState.ofList acc) rest).reverse
+  (minGoA init (MinState.ofList init acc) rest).reverse
 
-/-- Compiled code uses the map-backed minimizer; proofs keep `minGoL`. -/
+/-- Compiled code uses the summary-backed minimizer; proofs keep `minGoL`. -/
 @[csimp] theorem minGoL_eq_minGoFast : @minGoL = @minGoFast := by
   funext init acc rest
-  have h := minGoA_eq_minGoL init rest (MinState.ofList acc) acc rfl
-    (MinState.inv_ofList acc)
+  have h := minGoA_eq_minGoL init rest (MinState.ofList init acc) acc rfl
+    (MinState.inv_ofList init acc)
   simp [minGoFast, h]
 
 /-- Item order for minimization: the asserting item first, when present. -/
@@ -4251,21 +5356,55 @@ theorem minimize_backjump_eq_zero_some {p : CompiledProblem DomConstraint}
   exact foldl_backjump_zero_of_lits (ai := it.lit)
     (fun x hx => hall x (minimizeItems_subset hx))
 
+/-- Backjump level of an item clause (pure fold, no clause allocation). -/
+def backjumpOfItems (items : Array CItem) (assertIdx : Option Nat) : Nat :=
+  match assertIdx with
+  | some i =>
+      let ai := (items.getD i default).lit
+      items.foldl (fun acc (it : CItem) =>
+        if litEqB it.lit ai then acc
+        else if acc < it.level then it.level else acc) 0
+  | none => items.foldl (fun acc (it : CItem) =>
+      if acc < it.level then it.level else acc) 0
+
 /-- Minimization variant that keeps the backjump and LBD computed from the
-original item set.  The learned clause is still the minimized one, but the
-search policy (backjump level and clause-deletion bucket) follows the
-unminimized analysis, so minimization cannot move the backtrack target. -/
+original item set without rebuilding the unminimized clause or discarding
+intermediate `finishOrder`/`lbdOfItems`/`bumpLits` allocations. -/
 def finishAnalysisMinKeep (p : CompiledProblem DomConstraint) (T : LitTable)
     (init : Array DomC) (st : EngineState p T) (items : Array CItem)
     (assertIdx : Option Nat) (fuel : Nat) (hinv : ItemsInv p init st items)
     (hunit : ∀ it ∈ items.toList, it.level = 0 → Entailed p [it.lit.negate])
     (why : String := "") : Analysis p T :=
-  let a := finishAnalysisMin p T init st items assertIdx fuel hinv hunit why
-  { a with
-    backjump := (finishAnalysis p T items assertIdx fuel hinv.ent hunit why).backjump
+  let m := minimizeItems init items assertIdx
+  let assertLit? :=
+    match m.2 with
+    | some i => (m.1[i]?).map (fun (it : CItem) => it.lit)
+    | none => none
+  { learned := some (finishClause p T m.1 m.2 (minimizeItems_entailed hinv)
+      (fun it hit hlev => hunit it (minimizeItems_subset hit) hlev))
+    backjump := backjumpOfItems items assertIdx
+    asserting := assertLit?.map pLit
     lbd := lbdOfItems items
     litsBefore := items.size
-    bumpLits := items.map (fun it => pLit it.lit) }
+    bumpLits := items.map (fun it => pLit it.lit)
+    fuel := fuel
+    ok := true
+    why := why }
+
+theorem finishAnalysisMinKeep_eq_fields {p : CompiledProblem DomConstraint}
+    {T : LitTable} {init : Array DomC} {st : EngineState p T}
+    {items : Array CItem} {assertIdx : Option Nat} {fuel : Nat}
+    (hinv : ItemsInv p init st items)
+    (hunit : ∀ it ∈ items.toList, it.level = 0 → Entailed p [it.lit.negate])
+    (why : String := "") :
+    let a := finishAnalysisMin p T init st items assertIdx fuel hinv hunit why
+    finishAnalysisMinKeep p T init st items assertIdx fuel hinv hunit why =
+      { a with
+        backjump := (finishAnalysis p T items assertIdx fuel hinv.ent hunit why).backjump
+        lbd := lbdOfItems items
+        litsBefore := items.size
+        bumpLits := items.map (fun it => pLit it.lit) } := by
+  rfl
 
 theorem finishAnalysisMinKeep_spec {p : CompiledProblem DomConstraint}
     {T : LitTable} {init : Array DomC} {st : EngineState p T}
@@ -4275,22 +5414,32 @@ theorem finishAnalysisMinKeep_spec {p : CompiledProblem DomConstraint}
     (why : String := "") :
     AnalysisSpec p T st
       (finishAnalysisMinKeep p T init st items assertIdx fuel hinv hunit why) := by
+  rw [finishAnalysisMinKeep_eq_fields hinv hunit why]
   have h := finishAnalysisMin_spec (p := p) (T := T) (init := init) (st := st)
     (items := items) (assertIdx := assertIdx) (fuel := fuel) hinv hunit why
   have hunitroot : ∀ ec l,
-      (finishAnalysisMinKeep p T init st items assertIdx fuel hinv hunit why).learned = some ec →
-      (finishAnalysisMinKeep p T init st items assertIdx fuel hinv hunit why).asserting = some l →
-      (finishAnalysisMinKeep p T init st items assertIdx fuel hinv hunit why).backjump = 0 →
+      ({ finishAnalysisMin p T init st items assertIdx fuel hinv hunit why with
+          backjump := (finishAnalysis p T items assertIdx fuel hinv.ent hunit why).backjump
+          lbd := lbdOfItems items
+          litsBefore := items.size
+          bumpLits := items.map (fun (it : CItem) => pLit it.lit) }).learned = some ec →
+      ({ finishAnalysisMin p T init st items assertIdx fuel hinv hunit why with
+          backjump := (finishAnalysis p T items assertIdx fuel hinv.ent hunit why).backjump
+          lbd := lbdOfItems items
+          litsBefore := items.size
+          bumpLits := items.map (fun (it : CItem) => pLit it.lit) }).asserting = some l →
+      ({ finishAnalysisMin p T init st items assertIdx fuel hinv hunit why with
+          backjump := (finishAnalysis p T items assertIdx fuel hinv.ent hunit why).backjump
+          lbd := lbdOfItems items
+          litsBefore := items.size
+          bumpLits := items.map (fun (it : CItem) => pLit it.lit) }).backjump = 0 →
       Entailed p [l.lit] := by
    intro ec l hec has hbj
    have hec' : (finishAnalysisMin p T init st items assertIdx fuel hinv hunit why).learned
-       = some ec := by
-     simpa [finishAnalysisMinKeep] using hec
+       = some ec := hec
    have has' : (finishAnalysisMin p T init st items assertIdx fuel hinv hunit why).asserting
-       = some l := by
-     simpa [finishAnalysisMinKeep] using has
-   have hbj' : (finishAnalysis p T items assertIdx fuel hinv.ent hunit why).backjump = 0 := by
-     simpa [finishAnalysisMinKeep] using hbj
+       = some l := has
+   have hbj' : (finishAnalysis p T items assertIdx fuel hinv.ent hunit why).backjump = 0 := hbj
    have hmin0 : (finishAnalysisMin p T init st items assertIdx fuel hinv hunit why).backjump
        = 0 := by
      cases ha : assertIdx with
@@ -4391,6 +5540,1400 @@ theorem finishAnalysis_backjump_lt
     · right
       exact hothers j jt hjget hji
 
+/-! ## Level-partitioned analysis loop (S8c) -/
+
+/-- Hinted chain explanation using `postDomAt` (`findExplainIdxCached`) instead
+    of allocating `e.prev.applyLit e.lit.lit`. -/
+def explainLitFromFast (init : Array DomC) (st : EngineState p T) (l : Literal)
+    (start : Nat) : Option CItem :=
+  let s := atomSlot l.atom
+  if (init.getD s DomC.empty).falsifiesLit l then
+    some { lit := l, pos := st.trail.size, level := 0, cidx := 0 }
+  else
+    let a := st.changeList s
+    let live := st.doms.getD s DomC.empty
+    findExplainIdxCached a st.trail live l (a.size - start) start
+
+private theorem explainLitFromFast_lit {init : Array DomC} {st : EngineState p T}
+    {l : Literal} {start : Nat} {it : CItem}
+    (h : explainLitFromFast init st l start = some it) : it.lit = l := by
+  unfold explainLitFromFast at h
+  dsimp only at h
+  split at h
+  · simp only [Option.some.injEq] at h; subst h; rfl
+  · rw [findExplainIdxCached_eq] at h
+    exact findExplainIdx_lit h
+
+/-- Level-partitioned conflict-analysis state for `st.level > 0`.
+    `below` holds items not at the current decision level (or sentinel items);
+    `current` holds current-level trail candidates (`it.level = st.level ∧ it.pos < st.trail.size`);
+    `seen` tracks the exact set of literals present in `below ++ current`. -/
+structure PartState where
+  below : Array CItem
+  current : Array CItem
+  seen : Std.HashSet Literal
+
+/-- Loop-internal invariant for level-partitioned item sets (without entailment,
+    which is established once at the end of a resolution or initialization pass). -/
+private def PartCoreInv (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (below current : Array CItem) (seen : Std.HashSet Literal) : Prop :=
+  (∀ x ∈ (below ++ current).toList, ItemExplained p init st x) ∧
+  (∀ x ∈ (below ++ current).toList, ItemFalse st x) ∧
+  ((below ++ current).toList.map CItem.lit).Nodup ∧
+  (∀ l : Literal, seen.contains l = true ↔ l ∈ (below ++ current).toList.map CItem.lit) ∧
+  (∀ it ∈ current.toList, it.pos < st.trail.size)
+
+/-- Full invariant for `analyzeGoPart`. -/
+def PartInv (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (ps : PartState) : Prop :=
+  ItemsInv p init st (ps.below ++ ps.current) ∧
+  ((ps.below ++ ps.current).toList.map CItem.lit).Nodup ∧
+  (∀ l : Literal, ps.seen.contains l = true ↔ l ∈ (ps.below ++ ps.current).toList.map CItem.lit) ∧
+  (∀ it ∈ ps.current.toList, it.pos < st.trail.size)
+
+private theorem partCoreInv_of_partInv {p : CompiledProblem DomConstraint} {init : Array DomC}
+    {st : EngineState p T} {ps : PartState} (h : PartInv p init st ps) :
+    PartCoreInv p init st ps.below ps.current ps.seen :=
+  ⟨h.1.explained, h.1.isFalse, h.2.1, h.2.2.1, h.2.2.2⟩
+
+private theorem partCoreInv_push_current {p : CompiledProblem DomConstraint} {init : Array DomC}
+    {st : EngineState p T} {below current : Array CItem} {seen : Std.HashSet Literal}
+    {item : CItem}
+    (h : PartCoreInv p init st below current seen)
+    (hnot : seen.contains item.lit = false)
+    (hexp : ItemExplained p init st item)
+    (hfalse : ItemFalse st item)
+    (hpos : item.pos < st.trail.size) :
+    PartCoreInv p init st below (current.push item) (seen.insert item.lit) := by
+  obtain ⟨hE, hF, hND, hS, hP⟩ := h
+  have hnotMem : item.lit ∉ (below ++ current).toList.map CItem.lit := by
+    intro hm
+    have := (hS item.lit).mpr hm
+    rw [hnot] at this; cases this
+  have hlist : (below ++ current.push item).toList = (below ++ current).toList ++ [item] := by
+    simp [Array.toList_append, Array.toList_push, List.append_assoc]
+  have hmap : (below ++ current.push item).toList.map CItem.lit =
+      (below ++ current).toList.map CItem.lit ++ [item.lit] := by
+    rw [hlist, List.map_append]; rfl
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro x hx
+    rw [hlist, List.mem_append, List.mem_singleton] at hx
+    rcases hx with hx | rfl
+    · exact hE x hx
+    · exact hexp
+  · intro x hx
+    rw [hlist, List.mem_append, List.mem_singleton] at hx
+    rcases hx with hx | rfl
+    · exact hF x hx
+    · exact hfalse
+  · rw [hmap, List.nodup_append]
+    refine ⟨hND, List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩, ?_⟩
+    intro a ha b hb heq
+    rw [List.mem_singleton] at hb
+    subst hb; subst heq
+    exact hnotMem ha
+  · intro l
+    rw [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq, hS l, hmap, List.mem_append,
+      List.mem_singleton]
+    constructor
+    · rintro (rfl | hm)
+      · exact Or.inr rfl
+      · exact Or.inl hm
+    · rintro (hm | rfl)
+      · exact Or.inr hm
+      · exact Or.inl rfl
+  · intro it hit
+    rw [Array.toList_push, List.mem_append, List.mem_singleton] at hit
+    rcases hit with hit | rfl
+    · exact hP it hit
+    · exact hpos
+
+private theorem partCoreInv_push_below {p : CompiledProblem DomConstraint} {init : Array DomC}
+    {st : EngineState p T} {below current : Array CItem} {seen : Std.HashSet Literal}
+    {item : CItem}
+    (h : PartCoreInv p init st below current seen)
+    (hnot : seen.contains item.lit = false)
+    (hexp : ItemExplained p init st item)
+    (hfalse : ItemFalse st item) :
+    PartCoreInv p init st (below.push item) current (seen.insert item.lit) := by
+  obtain ⟨hE, hF, hND, hS, hP⟩ := h
+  have hnotMem : item.lit ∉ (below ++ current).toList.map CItem.lit := by
+    intro hm
+    have := (hS item.lit).mpr hm
+    rw [hnot] at this; cases this
+  have hnotB : item.lit ∉ below.toList.map CItem.lit := by
+    intro hm; exact hnotMem (by simp [Array.toList_append, hm])
+  have hnotC : item.lit ∉ current.toList.map CItem.lit := by
+    intro hm; exact hnotMem (by simp [Array.toList_append, hm])
+  have hND' : (below.toList.map CItem.lit ++ current.toList.map CItem.lit).Nodup := by
+    simpa [Array.toList_append, List.map_append] using hND
+  rw [List.nodup_append] at hND'
+  have hmap : (below.push item ++ current).toList.map CItem.lit =
+      below.toList.map CItem.lit ++ (item.lit :: current.toList.map CItem.lit) := by
+    simp [Array.toList_append, Array.toList_push, List.map_append, List.append_assoc]
+  refine ⟨?_, ?_, ?_, ?_, hP⟩
+  · intro x hx
+    simp only [Array.toList_append, Array.toList_push, List.mem_append, List.mem_singleton] at hx
+    rcases hx with (hx | rfl) | hx
+    · exact hE x (by simp [Array.toList_append, hx])
+    · exact hexp
+    · exact hE x (by simp [Array.toList_append, hx])
+  · intro x hx
+    simp only [Array.toList_append, Array.toList_push, List.mem_append, List.mem_singleton] at hx
+    rcases hx with (hx | rfl) | hx
+    · exact hF x (by simp [Array.toList_append, hx])
+    · exact hfalse
+    · exact hF x (by simp [Array.toList_append, hx])
+  · rw [hmap, List.nodup_append]
+    refine ⟨hND'.1, List.nodup_cons.mpr ⟨hnotC, hND'.2.1⟩, ?_⟩
+    intro a ha b hb heq
+    rw [List.mem_cons] at hb
+    rcases hb with rfl | hb
+    · subst heq; exact hnotB ha
+    · exact hND'.2.2 a ha b hb heq
+  · intro l
+    rw [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq, hS l, hmap]
+    simp only [Array.toList_append, List.map_append, List.mem_append, List.mem_cons]
+    constructor
+    · rintro (rfl | (hb | hc))
+      · exact Or.inr (Or.inl rfl)
+      · exact Or.inl hb
+      · exact Or.inr (Or.inr hc)
+    · rintro (hb | (rfl | hc))
+      · exact Or.inr (Or.inl hb)
+      · exact Or.inl rfl
+      · exact Or.inr (Or.inr hc)
+
+private theorem list_map_eraseIdx {α β : Type} (f : α → β) :
+    ∀ (l : List α) (i : Nat), (l.eraseIdx i).map f = (l.map f).eraseIdx i
+  | [], _ => rfl
+  | _ :: _, 0 => rfl
+  | _ :: t, i + 1 => by simp [List.eraseIdx, list_map_eraseIdx f t i]
+
+private theorem list_mem_append_eraseIdx_iff {α : Type} {l1 l2 : List α} {i : Nat}
+    (hi : i < l2.length) (hnd : (l1 ++ l2).Nodup) (y : α) :
+    y ∈ l1 ++ l2.eraseIdx i ↔ y ∈ l1 ++ l2 ∧ y ≠ l2[i] := by
+  rw [List.nodup_append] at hnd
+  obtain ⟨_, hnd2, hdisj⟩ := hnd
+  have hpw := List.pairwise_iff_getElem.mp hnd2
+  constructor
+  · intro hy
+    rw [List.mem_append] at hy
+    rcases hy with hy1 | hy2
+    · refine ⟨List.mem_append_left _ hy1, ?_⟩
+      intro heq
+      exact hdisj y hy1 l2[i] (List.getElem_mem hi) heq
+    · have hsub : List.Sublist (l2.eraseIdx i) l2 := List.eraseIdx_sublist l2 i
+      refine ⟨List.mem_append_right _ (hsub.subset hy2), ?_⟩
+      intro heq
+      subst heq
+      obtain ⟨j, hj, hget⟩ := List.mem_iff_getElem.mp hy2
+      have hj' : j < l2.length - 1 := by simpa [List.length_eraseIdx, hi] using hj
+      by_cases hji : j < i
+      · have h1 : (l2.eraseIdx i)[j]'hj = l2[j]'(by omega) := List.getElem_eraseIdx_of_lt hj hji
+        rw [h1] at hget
+        exact hpw j i (by omega) hi hji hget
+      · have h1 : (l2.eraseIdx i)[j]'hj = l2[j + 1]'(by omega) := List.getElem_eraseIdx_of_ge hj (by omega)
+        rw [h1] at hget
+        exact hpw i (j + 1) hi (by omega) (by omega) hget.symm
+  · rintro ⟨hy, hne⟩
+    rw [List.mem_append] at hy ⊢
+    rcases hy with hy1 | hy2
+    · exact Or.inl hy1
+    · right
+      obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hy2
+      have hji : j ≠ i := by intro h; subst h; exact hne rfl
+      by_cases hlt : j < i
+      · have hj' : j < (l2.eraseIdx i).length := by rw [List.length_eraseIdx_of_lt hi]; omega
+        rw [← List.getElem_eraseIdx_of_lt hj' hlt]
+        exact List.getElem_mem hj'
+      · have hj' : j - 1 < (l2.eraseIdx i).length := by rw [List.length_eraseIdx_of_lt hi]; omega
+        have hget : (l2.eraseIdx i)[j - 1]'hj' = l2[j]'hj := by
+          have h1 := List.getElem_eraseIdx_of_ge hj' (by omega)
+          simpa [show j - 1 + 1 = j by omega] using h1
+        rw [← hget]
+        exact List.getElem_mem hj'
+
+private theorem partEraseCur_spec {p : CompiledProblem DomConstraint} {init : Array DomC}
+    {st : EngineState p T} {below current : Array CItem} {seen : Std.HashSet Literal}
+    {i : Nat} (h : PartInv p init st ⟨below, current, seen⟩) (hi : i < current.size) :
+    let b := (current[i]'hi).lit
+    let curRest := current.eraseIdx i hi
+    let seenRest := seen.erase b
+    PartCoreInv p init st below curRest seenRest ∧
+    (∀ l, l ∈ ((below ++ current).toList.map CItem.lit).filter (fun q => !litEqB q b) →
+      l ∈ (below ++ curRest).toList.map CItem.lit) ∧
+    b ∈ (below ++ current).toList.map CItem.lit := by
+  dsimp only
+  obtain ⟨hI, hND, hS, hP⟩ := h
+  have hcur_erase : (current.eraseIdx i hi).toList = current.toList.eraseIdx i :=
+    Array.toList_eraseIdx
+  have hsub : List.Sublist (current.eraseIdx i hi).toList current.toList := by
+    rw [hcur_erase]; exact List.eraseIdx_sublist _ _
+  have hi_len : i < (current.toList.map CItem.lit).length := by simpa using hi
+  have hget_b : (current.toList.map CItem.lit)[i]'hi_len = (current[i]'hi).lit := by simp
+  have hnd_app : (below.toList.map CItem.lit ++ current.toList.map CItem.lit).Nodup := by
+    simpa [Array.toList_append, List.map_append] using hND
+  have hmem_iff : ∀ l, l ∈ (below ++ current.eraseIdx i hi).toList.map CItem.lit ↔
+      l ∈ (below ++ current).toList.map CItem.lit ∧ l ≠ (current[i]'hi).lit := by
+    intro l
+    have hmap_e : (below ++ current.eraseIdx i hi).toList.map CItem.lit =
+        below.toList.map CItem.lit ++ (current.toList.map CItem.lit).eraseIdx i := by
+      rw [Array.toList_append, List.map_append, hcur_erase, list_map_eraseIdx]
+    rw [hmap_e, list_mem_append_eraseIdx_iff hi_len hnd_app l, hget_b]
+    simp [Array.toList_append, List.map_append]
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
+  · intro x hx
+    rw [Array.toList_append, List.mem_append] at hx
+    rcases hx with hx | hx
+    · exact hI.explained x (by simp [Array.toList_append, hx])
+    · exact hI.explained x (by simp [Array.toList_append, hsub.subset hx])
+  · intro x hx
+    rw [Array.toList_append, List.mem_append] at hx
+    rcases hx with hx | hx
+    · exact hI.isFalse x (by simp [Array.toList_append, hx])
+    · exact hI.isFalse x (by simp [Array.toList_append, hsub.subset hx])
+  · have hsub_all : List.Sublist ((below ++ current.eraseIdx i hi).toList.map CItem.lit)
+        ((below ++ current).toList.map CItem.lit) := by
+      simp only [Array.toList_append, List.map_append]
+      exact List.Sublist.append (List.Sublist.refl _) (hsub.map _)
+    exact hND.sublist hsub_all
+  · intro l
+    rw [Std.HashSet.contains_erase, Bool.and_eq_true, Bool.not_eq_true', beq_eq_false_iff_ne,
+      hS l, hmem_iff l]
+    exact ⟨fun ⟨hne, hm⟩ => ⟨hm, Ne.symm hne⟩, fun ⟨hm, hne⟩ => ⟨Ne.symm hne, hm⟩⟩
+  · intro it hit
+    exact hP it (hsub.subset hit)
+  · intro l hl
+    rw [List.mem_filter] at hl
+    obtain ⟨hm, hne⟩ := hl
+    simp only [Bool.not_eq_true'] at hne
+    have hne' : l ≠ (current[i]'hi).lit := by
+      intro heq
+      rw [heq] at hne
+      unfold litEqB at hne
+      simp at hne
+    exact (hmem_iff l).mpr ⟨hm, hne'⟩
+  · rw [Array.toList_append, List.map_append]
+    exact List.mem_append_right _ (List.mem_map.mpr ⟨current[i]'hi, Array.mem_toList_iff.mpr (Array.getElem_mem hi), rfl⟩)
+
+/-- Direct array scan building the initial partitioned state `(below, current, seen)`
+    in reverse order of `lits` (matching `initialItemsArr`) while deduplicating eagerly
+    before calling `explainLitFast` / `itemOKB`. -/
+def initialPartArrGo (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (lits : Array PLit) :
+    (i : Nat) → i ≤ lits.size → Array CItem → Array CItem → Std.HashSet Literal → Option PartState
+  | 0, _, below, current, seen => some ⟨below, current, seen⟩
+  | j + 1, hj, below, current, seen =>
+      let q := lits[j]'(by omega)
+      if seen.contains q.lit then
+        initialPartArrGo p init st lits j (by omega) below current seen
+      else
+        match explainLitFast init st q.lit with
+        | none => none
+        | some it =>
+            let item := { it with pidx := some q.idx }
+            if itemOKB p init st item then
+              let seen' := seen.insert item.lit
+              if item.level == st.level && item.pos < st.trail.size then
+                initialPartArrGo p init st lits j (by omega) below (current.push item) seen'
+              else
+                initialPartArrGo p init st lits j (by omega) (below.push item) current seen'
+            else none
+
+def initialPartArr (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (lits : Array PLit) : Option PartState :=
+  initialPartArrGo p init st lits lits.size (Nat.le_refl _)
+    (Array.mkEmpty lits.size) (Array.mkEmpty 8) (Std.HashSet.emptyWithCapacity (lits.size * 2))
+
+private theorem initialPartArrGo_spec (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (hconv : InitConv p init) (hhist : SlotHistory init st)
+    (lits : Array PLit) :
+    ∀ (i : Nat) (hi : i ≤ lits.size) (below current : Array CItem) (seen : Std.HashSet Literal),
+      PartCoreInv p init st below current seen →
+      (match initialPartArrGo p init st lits i hi below current seen with
+       | none => True
+       | some out =>
+           PartCoreInv p init st out.below out.current out.seen ∧
+           (∀ l ∈ (below ++ current).toList.map CItem.lit,
+             l ∈ (out.below ++ out.current).toList.map CItem.lit) ∧
+           (∀ (m : Nat) (hm : m < i),
+             (lits[m]'(by omega)).lit ∈ (out.below ++ out.current).toList.map CItem.lit)) := by
+  intro i
+  induction i with
+  | zero =>
+      intro hi below current seen hcore
+      simp only [initialPartArrGo]
+      exact ⟨hcore, fun _ hl => hl, fun m hm => by omega⟩
+  | succ j ih =>
+      intro hi below current seen hcore
+      unfold initialPartArrGo
+      dsimp only
+      by_cases hseen : seen.contains (lits[j]'(by omega)).lit = true
+      · simp only [hseen, ↓reduceIte]
+        have hrec := ih (by omega) below current seen hcore
+        cases hres : initialPartArrGo p init st lits j (by omega) below current seen with
+        | none => trivial
+        | some out =>
+            rw [hres] at hrec
+            obtain ⟨hcore', hmono, hprev⟩ := hrec
+            refine ⟨hcore', hmono, fun m hm => ?_⟩
+            by_cases hmj : m < j
+            · exact hprev m hmj
+            · have hme : m = j := by omega
+              subst hme
+              exact hmono _ ((hcore.2.2.2.1 _).mp hseen)
+      · have hseenF : seen.contains (lits[j]'(by omega)).lit = false := by
+          cases h' : seen.contains (lits[j]'(by omega)).lit <;> simp_all
+        simp only [hseenF, Bool.false_eq_true, ↓reduceIte]
+        cases hexp : explainLitFast init st (lits[j]'(by omega)).lit with
+        | none => trivial
+        | some it =>
+            dsimp only
+            let item : CItem := { it with pidx := some (lits[j]'(by omega)).idx }
+            have hlit : item.lit = (lits[j]'(by omega)).lit := by
+              simpa [item] using explainLitFast_lit hexp
+            by_cases hok : itemOKB p init st item = true
+            · rw [ite_eq_left hok]
+              have hnot' : seen.contains item.lit = false := by rw [hlit]; exact hseenF
+              have hokS := itemOKB_spec hconv hhist hok
+              by_cases hcur : (item.level == st.level && decide (item.pos < st.trail.size)) = true
+              · rw [ite_eq_left hcur]
+                have hpos : item.pos < st.trail.size := by
+                  simp only [Bool.and_eq_true, decide_eq_true_eq] at hcur; exact hcur.2
+                have hcore1 := partCoreInv_push_current hcore hnot' hokS.1 hokS.2 hpos
+                have hrec := ih (by omega) below (current.push item) (seen.insert item.lit) hcore1
+                cases hres : initialPartArrGo p init st lits j (by omega) below (current.push item)
+                    (seen.insert item.lit) with
+                | none => trivial
+                | some out =>
+                    rw [hres] at hrec
+                    obtain ⟨hcore', hmono, hprev⟩ := hrec
+                    refine ⟨hcore', fun l hl => hmono l (by
+                      simp only [Array.toList_append, Array.toList_push, List.map_append, List.mem_append] at hl ⊢
+                      rcases hl with hl | hl
+                      · exact Or.inl hl
+                      · exact Or.inr (Or.inl hl)), fun m hm => ?_⟩
+                    by_cases hmj : m < j
+                    · exact hprev m hmj
+                    · have hme : m = j := by omega
+                      subst hme
+                      rw [← hlit]
+                      exact hmono item.lit (by simp [Array.toList_append, Array.toList_push])
+              · rw [ite_eq_right hcur]
+                have hcore1 := partCoreInv_push_below hcore hnot' hokS.1 hokS.2
+                have hrec := ih (by omega) (below.push item) current (seen.insert item.lit) hcore1
+                cases hres : initialPartArrGo p init st lits j (by omega) (below.push item) current
+                    (seen.insert item.lit) with
+                | none => trivial
+                | some out =>
+                    rw [hres] at hrec
+                    obtain ⟨hcore', hmono, hprev⟩ := hrec
+                    refine ⟨hcore', fun l hl => hmono l (by
+                      simp only [Array.toList_append, Array.toList_push, List.map_append, List.mem_append] at hl ⊢
+                      rcases hl with hl | hl
+                      · exact Or.inl (Or.inl hl)
+                      · exact Or.inr hl), fun m hm => ?_⟩
+                    by_cases hmj : m < j
+                    · exact hprev m hmj
+                    · have hme : m = j := by omega
+                      subst hme
+                      rw [← hlit]
+                      exact hmono item.lit (by simp [Array.toList_append, Array.toList_push])
+            · rw [ite_eq_right hok]; trivial
+
+private theorem initialPartArr_inv {p : CompiledProblem DomConstraint} {init : Array DomC}
+    {st : EngineState p T} (hconv : InitConv p init) (hhist : SlotHistory init st)
+    {lits : Array PLit} {ps : PartState}
+    (hconf : Entailed p (lits.toList.map PLit.decode))
+    (h : initialPartArr p init st lits = some ps) :
+    PartInv p init st ps := by
+  have hcore0 : PartCoreInv p init st (Array.mkEmpty lits.size) (Array.mkEmpty 8)
+      (Std.HashSet.emptyWithCapacity (lits.size * 2)) := by
+    refine ⟨by simp, by simp, by simp, ?_, by simp⟩
+    intro l
+    simp [Std.HashSet.contains_emptyWithCapacity]
+  have hsp := initialPartArrGo_spec p init st hconv hhist lits lits.size (Nat.le_refl _) _ _ _ hcore0
+  unfold initialPartArr at h
+  rw [h] at hsp
+  obtain ⟨⟨hE, hF, hND, hS, hP⟩, _, hlit_mem⟩ := hsp
+  refine ⟨⟨?_, hE, hF⟩, hND, hS, hP⟩
+  refine Entailed_of_mem_subset hconf ?_
+  intro l hl
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hl
+  obtain ⟨j, hj, hqj⟩ := List.mem_iff_getElem.mp hq
+  have hj' : j < lits.size := by simpa using hj
+  have hqeq : lits[j]'hj' = q := by simpa using hqj
+  rw [← hqeq]
+  exact hlit_mem j hj'
+
+/-- Scan `current` (typically tiny) for the first item with maximum trail position.
+    Structurally recursive on `rem` so kernel `decide` reduces it directly. -/
+def maxCurIdxGo (current : Array CItem) : Nat → Nat → Nat → Nat → Nat
+  | 0, _, best, _ => best
+  | rem + 1, i, best, bestPos =>
+      if h : i < current.size then
+        let pos := current[i].pos
+        if bestPos < pos then
+          maxCurIdxGo current rem (i + 1) i pos
+        else
+          maxCurIdxGo current rem (i + 1) best bestPos
+      else best
+
+private theorem maxCurIdxGo_lt (current : Array CItem) :
+    ∀ rem i best bestPos, best < current.size →
+      maxCurIdxGo current rem i best bestPos < current.size
+  | 0, _, _, _, hbest => hbest
+  | rem + 1, i, best, bestPos, hbest => by
+      unfold maxCurIdxGo
+      split
+      · rename_i h
+        dsimp only
+        split
+        · exact maxCurIdxGo_lt current rem (i + 1) i _ h
+        · exact maxCurIdxGo_lt current rem (i + 1) best bestPos hbest
+      · exact hbest
+
+/-- Add reason literals directly into `(below, current, seen)`, skipping both `bNeg`
+    and already-seen literals BEFORE calling `explainLitFast` / `itemOKB`. -/
+def addReasonPartGo (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (bNeg : Literal) (lits : Array PLit) (i : Nat)
+    (below current : Array CItem) (seen : Std.HashSet Literal) :
+    Except String PartState :=
+  if h : i < lits.size then
+    let q := lits[i]
+    if litEqB q.lit bNeg || seen.contains q.lit then
+      addReasonPartGo p init st bNeg lits (i + 1) below current seen
+    else
+      match explainLitFast init st q.lit with
+      | none => .error s!"no explanation for {repr q.lit}"
+      | some ni =>
+          let item := { ni with pidx := some q.idx }
+          if itemOKB p init st item then
+            let seen' := seen.insert item.lit
+            if item.level == st.level && item.pos < st.trail.size then
+              addReasonPartGo p init st bNeg lits (i + 1) below (current.push item) seen'
+            else
+              addReasonPartGo p init st bNeg lits (i + 1) (below.push item) current seen'
+          else .error s!"unchecked item for {repr q.lit}"
+  else .ok ⟨below, current, seen⟩
+termination_by lits.size - i
+
+private theorem addReasonPartGo_spec (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (hconv : InitConv p init) (hhist : SlotHistory init st)
+    (bNeg : Literal) (lits : Array PLit) :
+    ∀ k i below current seen out, lits.size - i = k →
+      PartCoreInv p init st below current seen →
+      addReasonPartGo p init st bNeg lits i below current seen = .ok out →
+      PartCoreInv p init st out.below out.current out.seen ∧
+      (∀ l ∈ (below ++ current).toList.map CItem.lit,
+        l ∈ (out.below ++ out.current).toList.map CItem.lit) ∧
+      (∀ (m : Nat) (hm : i ≤ m) (hmlt : m < lits.size),
+        litEqB (lits[m]'hmlt).lit bNeg = false →
+        (lits[m]'hmlt).lit ∈ (out.below ++ out.current).toList.map CItem.lit) := by
+  intro k
+  induction k with
+  | zero =>
+      intro i below current seen out hk hcore hres
+      rw [addReasonPartGo, dite_eq_right (by omega)] at hres
+      cases hres
+      exact ⟨hcore, fun _ hl => hl, fun m _hm hmlt _ => by omega⟩
+  | succ k ih =>
+      intro i below current seen out hk hcore hres
+      have hi : i < lits.size := by omega
+      rw [addReasonPartGo, dite_eq_left hi] at hres
+      dsimp only at hres
+      by_cases hskip : (litEqB (lits[i]'hi).lit bNeg || seen.contains (lits[i]'hi).lit) = true
+      · simp only [hskip, ↓reduceIte] at hres
+        obtain ⟨hcore', hmono, hrest⟩ := ih (i + 1) below current seen out (by omega) hcore hres
+        refine ⟨hcore', hmono, fun m hm hmlt hne => ?_⟩
+        by_cases hmi : m = i
+        · subst hmi
+          simp only [hne, Bool.false_or] at hskip
+          exact hmono _ ((hcore.2.2.2.1 _).mp hskip)
+        · exact hrest m (by omega) hmlt hne
+      · have hskipF : (litEqB (lits[i]'hi).lit bNeg || seen.contains (lits[i]'hi).lit) = false := by
+          cases h' : (litEqB (lits[i]'hi).lit bNeg || seen.contains (lits[i]'hi).lit) <;> simp_all
+        simp only [hskipF, Bool.false_eq_true, ↓reduceIte] at hres
+        have hseenF : seen.contains (lits[i]'hi).lit = false := by
+          simp only [Bool.or_eq_false_iff] at hskipF; exact hskipF.2
+        cases hexp : explainLitFast init st (lits[i]'hi).lit with
+        | none => simp [hexp] at hres
+        | some ni =>
+            simp only [hexp] at hres
+            let item : CItem := { ni with pidx := some (lits[i]'hi).idx }
+            have hlit : item.lit = (lits[i]'hi).lit := by
+              simpa [item] using explainLitFast_lit hexp
+            by_cases hok : itemOKB p init st item = true
+            · rw [ite_eq_left hok] at hres
+              have hnot' : seen.contains item.lit = false := by rw [hlit]; exact hseenF
+              have hokS := itemOKB_spec hconv hhist hok
+              by_cases hcur : (item.level == st.level && decide (item.pos < st.trail.size)) = true
+              · rw [ite_eq_left hcur] at hres
+                have hpos : item.pos < st.trail.size := by
+                  simp only [Bool.and_eq_true, decide_eq_true_eq] at hcur; exact hcur.2
+                have hcore1 := partCoreInv_push_current hcore hnot' hokS.1 hokS.2 hpos
+                obtain ⟨hcore', hmono, hrest⟩ := ih (i + 1) below (current.push item)
+                  (seen.insert item.lit) out (by omega) hcore1 hres
+                refine ⟨hcore', fun l hl => hmono l (by
+                  simp only [Array.toList_append, Array.toList_push, List.map_append, List.mem_append] at hl ⊢
+                  rcases hl with hl | hl
+                  · exact Or.inl hl
+                  · exact Or.inr (Or.inl hl)), fun m hm hmlt hne => ?_⟩
+                by_cases hmi : m = i
+                · subst hmi
+                  rw [← hlit]
+                  exact hmono item.lit (by simp [Array.toList_append, Array.toList_push])
+                · exact hrest m (by omega) hmlt hne
+              · rw [ite_eq_right hcur] at hres
+                have hcore1 := partCoreInv_push_below hcore hnot' hokS.1 hokS.2
+                obtain ⟨hcore', hmono, hrest⟩ := ih (i + 1) (below.push item) current
+                  (seen.insert item.lit) out (by omega) hcore1 hres
+                refine ⟨hcore', fun l hl => hmono l (by
+                  simp only [Array.toList_append, Array.toList_push, List.map_append, List.mem_append] at hl ⊢
+                  rcases hl with hl | hl
+                  · exact Or.inl (Or.inl hl)
+                  · exact Or.inr hl), fun m hm hmlt hne => ?_⟩
+                by_cases hmi : m = i
+                · subst hmi
+                  rw [← hlit]
+                  exact hmono item.lit (by simp [Array.toList_append, Array.toList_push])
+                · exact hrest m (by omega) hmlt hne
+            · rw [ite_eq_right hok] at hres; cases hres
+
+/-- Add slot chain-reason literals directly into `(below, current, seen)`,
+    skipping both `bNeg` and already-seen literals BEFORE calling `explainLitFromFast` / `itemOKB`. -/
+def addChainPartGo (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (bNeg : Literal) (pos : Nat) (ch : Array Nat) (i : Nat)
+    (below current : Array CItem) (seen : Std.HashSet Literal) :
+    Except String PartState :=
+  if h : i < ch.size then
+    let p_i := ch[i]
+    if p_i ≤ pos then
+      match st.trail[p_i]? with
+      | some e =>
+          let negLit := e.lit.lit.negate
+          if litEqB negLit bNeg || seen.contains negLit then
+            addChainPartGo p init st bNeg pos ch (i + 1) below current seen
+          else
+            match explainLitFromFast init st negLit i with
+            | none => .error s!"no explanation for {repr negLit}"
+            | some ni =>
+                let item := { ni with pidx := negHint st.table e.lit }
+                if itemOKB p init st item then
+                  let seen' := seen.insert item.lit
+                  if item.level == st.level && item.pos < st.trail.size then
+                    addChainPartGo p init st bNeg pos ch (i + 1) below (current.push item) seen'
+                  else
+                    addChainPartGo p init st bNeg pos ch (i + 1) (below.push item) current seen'
+                else .error s!"unchecked item for {repr negLit}"
+      | none => addChainPartGo p init st bNeg pos ch (i + 1) below current seen
+    else addChainPartGo p init st bNeg pos ch (i + 1) below current seen
+  else .ok ⟨below, current, seen⟩
+termination_by ch.size - i
+
+private theorem addChainPartGo_spec (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (hconv : InitConv p init) (hhist : SlotHistory init st)
+    (bNeg : Literal) (pos : Nat) (ch : Array Nat) :
+    ∀ k i below current seen out, ch.size - i = k →
+      PartCoreInv p init st below current seen →
+      addChainPartGo p init st bNeg pos ch i below current seen = .ok out →
+      PartCoreInv p init st out.below out.current out.seen ∧
+      (∀ l ∈ (below ++ current).toList.map CItem.lit,
+        l ∈ (out.below ++ out.current).toList.map CItem.lit) ∧
+      (∀ (m : Nat) (hm : i ≤ m) (hmlt : m < ch.size) (l : Literal),
+        chainReasonAt st pos (ch[m]'hmlt) = some l →
+        litEqB l bNeg = false →
+        l ∈ (out.below ++ out.current).toList.map CItem.lit) := by
+  intro k
+  induction k with
+  | zero =>
+      intro i below current seen out hk hcore hres
+      rw [addChainPartGo, dite_eq_right (by omega)] at hres
+      cases hres
+      exact ⟨hcore, fun _ hl => hl, fun m _hm hmlt _ _ _ => by omega⟩
+  | succ k ih =>
+      intro i below current seen out hk hcore hres
+      have hi : i < ch.size := by omega
+      rw [addChainPartGo, dite_eq_left hi] at hres
+      dsimp only at hres
+      by_cases hle : ch[i]'hi ≤ pos
+      · simp only [hle, ↓reduceIte] at hres
+        cases htr : st.trail[ch[i]'hi]? with
+        | none =>
+            simp only [htr] at hres
+            obtain ⟨hcore', hmono, hrest⟩ := ih (i + 1) below current seen out (by omega) hcore hres
+            refine ⟨hcore', hmono, fun m hm hmlt l hcr hne => ?_⟩
+            by_cases hmi : m = i
+            · subst hmi; simp [chainReasonAt, hle, htr] at hcr
+            · exact hrest m (by omega) hmlt l hcr hne
+        | some e =>
+            simp only [htr] at hres
+            by_cases hskip : (litEqB e.lit.lit.negate bNeg || seen.contains e.lit.lit.negate) = true
+            · simp only [hskip, ↓reduceIte] at hres
+              obtain ⟨hcore', hmono, hrest⟩ := ih (i + 1) below current seen out (by omega) hcore hres
+              refine ⟨hcore', hmono, fun m hm hmlt l hcr hne => ?_⟩
+              by_cases hmi : m = i
+              · subst hmi
+                simp only [chainReasonAt, hle, htr, ↓reduceIte, Option.some.injEq] at hcr
+                subst hcr
+                simp only [hne, Bool.false_or] at hskip
+                exact hmono _ ((hcore.2.2.2.1 _).mp hskip)
+              · exact hrest m (by omega) hmlt l hcr hne
+            · have hskipF : (litEqB e.lit.lit.negate bNeg || seen.contains e.lit.lit.negate) = false := by
+                cases h' : (litEqB e.lit.lit.negate bNeg || seen.contains e.lit.lit.negate) <;> simp_all
+              simp only [hskipF, Bool.false_eq_true, ↓reduceIte] at hres
+              have hseenF : seen.contains e.lit.lit.negate = false := by
+                simp only [Bool.or_eq_false_iff] at hskipF; exact hskipF.2
+              cases hexp : explainLitFromFast init st e.lit.lit.negate i with
+              | none => simp [hexp] at hres
+              | some ni =>
+                  simp only [hexp] at hres
+                  let item : CItem := { ni with pidx := negHint st.table e.lit }
+                  have hlit : item.lit = e.lit.lit.negate := by
+                    simpa [item] using explainLitFromFast_lit hexp
+                  by_cases hok : itemOKB p init st item = true
+                  · rw [ite_eq_left hok] at hres
+                    have hnot' : seen.contains item.lit = false := by rw [hlit]; exact hseenF
+                    have hokS := itemOKB_spec hconv hhist hok
+                    by_cases hcur : (item.level == st.level && decide (item.pos < st.trail.size)) = true
+                    · rw [ite_eq_left hcur] at hres
+                      have hpos : item.pos < st.trail.size := by
+                        simp only [Bool.and_eq_true, decide_eq_true_eq] at hcur; exact hcur.2
+                      have hcore1 := partCoreInv_push_current hcore hnot' hokS.1 hokS.2 hpos
+                      obtain ⟨hcore', hmono, hrest⟩ := ih (i + 1) below (current.push item)
+                        (seen.insert item.lit) out (by omega) hcore1 hres
+                      refine ⟨hcore', fun l hl => hmono l (by
+                        simp only [Array.toList_append, Array.toList_push, List.map_append, List.mem_append] at hl ⊢
+                        rcases hl with hl | hl
+                        · exact Or.inl hl
+                        · exact Or.inr (Or.inl hl)), fun m hm hmlt l hcr hne => ?_⟩
+                      by_cases hmi : m = i
+                      · subst hmi
+                        simp only [chainReasonAt, hle, htr, ↓reduceIte, Option.some.injEq] at hcr
+                        subst hcr
+                        rw [← hlit]
+                        exact hmono item.lit (by simp [Array.toList_append, Array.toList_push])
+                      · exact hrest m (by omega) hmlt l hcr hne
+                    · rw [ite_eq_right hcur] at hres
+                      have hcore1 := partCoreInv_push_below hcore hnot' hokS.1 hokS.2
+                      obtain ⟨hcore', hmono, hrest⟩ := ih (i + 1) (below.push item) current
+                        (seen.insert item.lit) out (by omega) hcore1 hres
+                      refine ⟨hcore', fun l hl => hmono l (by
+                        simp only [Array.toList_append, Array.toList_push, List.map_append, List.mem_append] at hl ⊢
+                        rcases hl with hl | hl
+                        · exact Or.inl (Or.inl hl)
+                        · exact Or.inr hl), fun m hm hmlt l hcr hne => ?_⟩
+                      by_cases hmi : m = i
+                      · subst hmi
+                        simp only [chainReasonAt, hle, htr, ↓reduceIte, Option.some.injEq] at hcr
+                        subst hcr
+                        rw [← hlit]
+                        exact hmono item.lit (by simp [Array.toList_append, Array.toList_push])
+                      · exact hrest m (by omega) hmlt l hcr hne
+                  · rw [ite_eq_right hok] at hres; cases hres
+      · rw [ite_eq_right hle] at hres
+        obtain ⟨hcore', hmono, hrest⟩ := ih (i + 1) below current seen out (by omega) hcore hres
+        refine ⟨hcore', hmono, fun m hm hmlt l hcr hne => ?_⟩
+        by_cases hmi : m = i
+        · subst hmi; simp [chainReasonAt, hle] at hcr
+        · exact hrest m (by omega) hmlt l hcr hne
+
+/-- Partitioned resolution step after removing `b` from `current` and `seen`. -/
+def resolvePart (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (below curRest : Array CItem) (seenRest : Std.HashSet Literal)
+    (b : Literal) (pos : Nat) (rc : Option (EClause p T)) : Except String PartState :=
+  let bNeg := b.negate
+  match exactReason b rc with
+  | some c =>
+      addReasonPartGo p init st bNeg c.lits 0 below curRest seenRest
+  | none =>
+      let s := atomSlot b.atom
+      if chainCertCheckB p init st s then
+        addChainPartGo p init st bNeg pos (st.changeList s) 0 below curRest seenRest
+      else .error "chain certificate failed"
+
+private theorem chainCert_of_resolvePart_ok_none {p : CompiledProblem DomConstraint}
+    {init : Array DomC} {st : EngineState p T} {below curRest : Array CItem}
+    {seenRest : Std.HashSet Literal} {b : Literal} {pos : Nat}
+    {rc : Option (EClause p T)} {out : PartState}
+    (hconv : InitConv p init)
+    (h : resolvePart p init st below curRest seenRest b pos rc = .ok out)
+    (hn : exactReason b rc = none) :
+    ChainCert p init st (atomSlot b.atom) := by
+  unfold resolvePart at h
+  simp only [hn] at h
+  by_cases hcheck : chainCertCheckB p init st (atomSlot b.atom) = true
+  · exact chainCertCheckB_spec hconv hcheck
+  · simp [hcheck] at h
+
+private theorem resolvePart_inv {p : CompiledProblem DomConstraint} {init : Array DomC}
+    {st : EngineState p T} {below current : Array CItem} {seen : Std.HashSet Literal}
+    {i : Nat} {pos : Nat} {rc : Option (EClause p T)} {out : PartState}
+    (hconv : InitConv p init) (hhist : SlotHistory init st)
+    (hinv : PartInv p init st ⟨below, current, seen⟩) (hi : i < current.size)
+    (hres : resolvePart p init st below (current.eraseIdx i hi) (seen.erase (current[i]'hi).lit)
+      (current[i]'hi).lit pos rc = .ok out)
+    (hchain : exactReason (current[i]'hi).lit rc = none →
+      Entailed p (chainReasonLits st (atomSlot (current[i]'hi).lit.atom) pos (current[i]'hi).lit).toList) :
+    PartInv p init st out := by
+  let b := (current[i]'hi).lit
+  obtain ⟨hcore0, hfilt_sub, hbmem⟩ := partEraseCur_spec hinv hi
+  change resolvePart p init st below (current.eraseIdx i hi) (seen.erase b) b pos rc = .ok out at hres
+  unfold resolvePart at hres
+  dsimp only at hres
+  cases hex : exactReason b rc with
+  | some c =>
+      simp only [hex] at hres
+      obtain ⟨⟨hE, hF, hND, hS, hP⟩, hmono, hadded⟩ :=
+        addReasonPartGo_spec p init st hconv hhist b.negate c.lits c.lits.size 0 _ _ _ out (by omega) hcore0 hres
+      have hresE := resolve_entailed hinv.1.ent (eClause_entailed_lits c) hbmem
+        (mem_of_any_litEqB (exactReason_some_any hex))
+      refine ⟨⟨Entailed_of_mem_subset hresE ?_, hE, hF⟩, hND, hS, hP⟩
+      intro l hl
+      rw [List.mem_append] at hl
+      rcases hl with hl1 | hl2
+      · exact hmono l (hfilt_sub l hl1)
+      · rw [List.mem_filter] at hl2
+        obtain ⟨hm, hne⟩ := hl2
+        simp only [Bool.not_eq_true'] at hne
+        obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
+        obtain ⟨m, hm', hqm⟩ := List.mem_iff_getElem.mp hq
+        have hmlt : m < c.lits.size := by simpa using hm'
+        have hqeq : c.lits[m]'hmlt = q := by simpa using hqm
+        rw [← hqeq] at hne ⊢
+        exact hadded m (Nat.zero_le _) hmlt hne
+  | none =>
+      simp only [hex] at hres
+      by_cases hcheck : chainCertCheckB p init st (atomSlot b.atom) = true
+      · simp only [hcheck, ↓reduceIte] at hres
+        obtain ⟨⟨hE, hF, hND, hS, hP⟩, hmono, hadded⟩ :=
+          addChainPartGo_spec p init st hconv hhist b.negate pos (st.changeList (atomSlot b.atom))
+            (st.changeList (atomSlot b.atom)).size 0 _ _ _ out (by omega) hcore0 hres
+        have hresE := resolve_entailed hinv.1.ent (hchain hex) hbmem
+          (mem_chainReasonLits.mpr (Or.inl rfl))
+        refine ⟨⟨Entailed_of_mem_subset hresE ?_, hE, hF⟩, hND, hS, hP⟩
+        intro l hl
+        rw [List.mem_append] at hl
+        rcases hl with hl1 | hl2
+        · exact hmono l (hfilt_sub l hl1)
+        · rw [chainReasonLits_filter, List.mem_filter] at hl2
+          obtain ⟨hm, hne⟩ := hl2
+          simp only [Bool.not_eq_true'] at hne
+          obtain ⟨p_m, hpm, hcr⟩ := List.mem_filterMap.mp hm
+          obtain ⟨m, hm', hpm_eq⟩ := List.mem_iff_getElem.mp hpm
+          have hmlt : m < (st.changeList (atomSlot b.atom)).size := by
+            rw [← Array.length_toList]; exact hm'
+          have hpeq : (st.changeList (atomSlot b.atom))[m]'hmlt = p_m := by
+            rw [← Array.getElem_toList]; exact hpm_eq
+          rw [← hpeq] at hcr
+          exact hadded m (Nat.zero_le _) hmlt l hcr hne
+      · simp [hcheck] at hres
+
+/-- Level-partitioned First-UIP loop for `st.level > 0`.  `below` is never scanned
+    or copied across resolution steps, `current` is tiny, and `seen` filters duplicates
+    before explanation and certificate checking. -/
+def analyzeGoPart (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) (st : EngineState p T) (hconv : InitConv p init)
+    (hhist : SlotHistory init st) (hroot : RootInv p T init st) :
+    Nat → (ps : PartState) → PartInv p init st ps →
+      { a : Analysis p T // AnalysisSpec p T st a }
+  | 0, _, _ =>
+      ⟨failAnalysis p T 0 "analysis fuel exhausted", failAnalysis_spec 0 _⟩
+  | f + 1, ⟨below, current, seen⟩, hinv =>
+      if h0 : current.size = 0 then
+        have hitems : ItemsInv p init st below := by
+          have he : current = #[] := Array.eq_empty_of_size_eq_zero h0
+          simpa [he] using hinv.1
+        ⟨finishAnalysisMinKeep p T init st below none (f + 1) hitems
+            (fun it hit hlev => hroot.item_unit (hitems.explained it hit) hlev),
+          finishAnalysisMinKeep_spec hitems
+            (fun it hit hlev => hroot.item_unit (hitems.explained it hit) hlev)⟩
+      else if h1 : current.size = 1 then
+        let u := current[0]'(by omega)
+        let finalItems := below.push u
+        have hitems : ItemsInv p init st finalItems := by
+          have heq : below ++ current = finalItems := by
+            apply Array.toList_inj.mp
+            have hct : current.toList = [u] := by
+              cases hl : current.toList with
+              | nil =>
+                  have hsz : current.toList.length = current.size := Array.length_toList
+                  rw [hl] at hsz; simp at hsz; omega
+              | cons a t =>
+                  cases t with
+                  | nil =>
+                      have ha : a = u := by
+                        have hget := Array.getElem_toList (xs := current) (i := 0) (h := by simp [hl])
+                        simp [hl] at hget; exact hget
+                      rw [ha]
+                  | cons b t' =>
+                      have hsz : current.toList.length = current.size := Array.length_toList
+                      simp only [hl, List.length_cons] at hsz
+                      omega
+            rw [Array.toList_append, hct]
+            exact Array.toList_push.symm
+          exact heq ▸ hinv.1
+        ⟨finishAnalysisMinKeep p T init st finalItems (some below.size) (f + 1) hitems
+            (fun it hit hlev => hroot.item_unit (hitems.explained it hit) hlev)
+            "first-UIP",
+          finishAnalysisMinKeep_spec hitems
+            (fun it hit hlev => hroot.item_unit (hitems.explained it hit) hlev)
+            "first-UIP"⟩
+      else
+        let i := maxCurIdxGo current (current.size - 1) 1 0 (current[0]'(by omega)).pos
+        have hi : i < current.size := maxCurIdxGo_lt current (current.size - 1) 1 0 _ (by omega)
+        let it := current[i]
+        match htr : st.trail[it.pos]? with
+        | none =>
+            ⟨failAnalysis p T f s!"missing trail entry {it.pos}",
+              failAnalysis_spec f _⟩
+        | some e =>
+            let curRest := current.eraseIdx i hi
+            let seenRest := seen.erase it.lit
+            match hres : resolvePart p init st below curRest seenRest it.lit it.pos
+                (reasonClause? st e.reason) with
+            | .error msg =>
+                ⟨failAnalysis p T f msg, failAnalysis_spec f _⟩
+            | .ok ps' =>
+                analyzeGoPart p T init st hconv hhist hroot f ps'
+                  (resolvePart_inv hconv hhist hinv hi hres
+                    (fun hn => chain_entailed_of_item
+                      (chainCert_of_resolvePart_ok_none hconv hres hn)
+                      (hinv.1.explained it (by
+                        rw [Array.toList_append]
+                        exact List.mem_append_right _ (Array.mem_toList_iff.mpr (Array.getElem_mem hi))))
+                      htr
+                      (by
+                        have hposlt : it.pos < st.trail.size :=
+                          hinv.2.2.2 it (Array.mem_toList_iff.mpr (Array.getElem_mem hi))
+                        dsimp only [it] at hposlt ⊢
+                        omega)))
+
+/-! ### Kernel-reducible specification of `analyzePartFast` (`@[csimp]` seam) -/
+
+/-- Kernel-reducible membership check replacing `Std.HashSet.contains` in the
+    specification twin `analyzePartSpec` so `decide +kernel` tests reduce directly. -/
+def partMemB (below current : Array CItem) (l : Literal) : Bool :=
+  below.any (fun it => litEqB it.lit l) || current.any (fun it => litEqB it.lit l)
+
+private theorem partMemB_eq_contains {p : CompiledProblem DomConstraint} {init : Array DomC}
+    {st : EngineState p T} {below current : Array CItem} {seen : Std.HashSet Literal}
+    (h : PartCoreInv p init st below current seen) (l : Literal) :
+    partMemB below current l = seen.contains l := by
+  apply Bool.eq_iff_iff.mpr
+  rw [h.2.2.2.1 l]
+  unfold partMemB
+  rw [Bool.or_eq_true, Array.any_eq_true, Array.any_eq_true]
+  simp only [Array.toList_append, List.map_append, List.mem_append, List.mem_map]
+  constructor
+  · rintro (⟨i, hi, heq⟩ | ⟨i, hi, heq⟩)
+    · left
+      exact ⟨below[i]'hi, Array.mem_toList_iff.mpr (Array.getElem_mem hi),
+        by simpa [litEqB] using heq⟩
+    · right
+      exact ⟨current[i]'hi, Array.mem_toList_iff.mpr (Array.getElem_mem hi),
+        by simpa [litEqB] using heq⟩
+  · rintro (⟨it, hit, hlit⟩ | ⟨it, hit, hlit⟩)
+    · left
+      obtain ⟨i, hi, hget⟩ := Array.mem_iff_getElem.mp (Array.mem_toList_iff.mp hit)
+      exact ⟨i, hi, by rw [hget, hlit]; unfold litEqB; simp⟩
+    · right
+      obtain ⟨i, hi, hget⟩ := Array.mem_iff_getElem.mp (Array.mem_toList_iff.mp hit)
+      exact ⟨i, hi, by rw [hget, hlit]; unfold litEqB; simp⟩
+
+def initialPartSpecGo (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (lits : Array PLit) :
+    (i : Nat) → i ≤ lits.size → Array CItem → Array CItem →
+      Option (Array CItem × Array CItem)
+  | 0, _, below, current => some (below, current)
+  | j + 1, hj, below, current =>
+      let q := lits[j]'(by omega)
+      if partMemB below current q.lit then
+        initialPartSpecGo p init st lits j (by omega) below current
+      else
+        match explainLitFast init st q.lit with
+        | none => none
+        | some it =>
+            let item := { it with pidx := some q.idx }
+            if itemOKB p init st item then
+              if item.level == st.level && item.pos < st.trail.size then
+                initialPartSpecGo p init st lits j (by omega) below (current.push item)
+              else
+                initialPartSpecGo p init st lits j (by omega) (below.push item) current
+            else none
+
+def initialPartSpec (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (lits : Array PLit) : Option (Array CItem × Array CItem) :=
+  initialPartSpecGo p init st lits lits.size (Nat.le_refl _) #[] #[]
+
+private theorem initialPartSpecGo_eq_fast (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (hconv : InitConv p init) (hhist : SlotHistory init st)
+    (lits : Array PLit) :
+    ∀ (i : Nat) (hi : i ≤ lits.size) (below current : Array CItem) (seen : Std.HashSet Literal),
+      PartCoreInv p init st below current seen →
+      initialPartSpecGo p init st lits i hi below current =
+        (initialPartArrGo p init st lits i hi below current seen).map
+          (fun ps => (ps.below, ps.current)) := by
+  intro i
+  induction i with
+  | zero => intro hi below current seen _; rfl
+  | succ j ih =>
+      intro hi below current seen hcore
+      unfold initialPartSpecGo initialPartArrGo
+      dsimp only
+      rw [partMemB_eq_contains hcore]
+      by_cases hseen : seen.contains (lits[j]'(by omega)).lit = true
+      · rw [ite_eq_left hseen, ite_eq_left hseen]
+        exact ih (by omega) below current seen hcore
+      · have hseenF : seen.contains (lits[j]'(by omega)).lit = false := by
+          cases h' : seen.contains (lits[j]'(by omega)).lit <;> simp_all
+        rw [ite_eq_right hseen, ite_eq_right hseen]
+        cases hexp : explainLitFast init st (lits[j]'(by omega)).lit with
+        | none => rfl
+        | some it =>
+            dsimp only
+            let item : CItem := { it with pidx := some (lits[j]'(by omega)).idx }
+            have hlit : item.lit = (lits[j]'(by omega)).lit := by
+              simpa [item] using explainLitFast_lit hexp
+            by_cases hok : itemOKB p init st item = true
+            · rw [ite_eq_left hok, ite_eq_left hok]
+              have hnot' : seen.contains item.lit = false := by rw [hlit]; exact hseenF
+              have hokS := itemOKB_spec hconv hhist hok
+              by_cases hcur : (item.level == st.level && decide (item.pos < st.trail.size)) = true
+              · rw [ite_eq_left hcur, ite_eq_left hcur]
+                have hpos : item.pos < st.trail.size := by
+                  simp only [Bool.and_eq_true, decide_eq_true_eq] at hcur; exact hcur.2
+                exact ih (by omega) below (current.push item) (seen.insert item.lit)
+                  (partCoreInv_push_current hcore hnot' hokS.1 hokS.2 hpos)
+              · rw [ite_eq_right hcur, ite_eq_right hcur]
+                exact ih (by omega) (below.push item) current (seen.insert item.lit)
+                  (partCoreInv_push_below hcore hnot' hokS.1 hokS.2)
+            · rw [ite_eq_right hok, ite_eq_right hok]; rfl
+
+def addReasonPartSpecGo (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (bNeg : Literal) (lits : Array PLit) :
+    Nat → Nat → Array CItem → Array CItem → Except String (Array CItem × Array CItem)
+  | 0, _, below, current => .ok (below, current)
+  | rem + 1, i, below, current =>
+      if h : i < lits.size then
+        let q := lits[i]
+        if litEqB q.lit bNeg || partMemB below current q.lit then
+          addReasonPartSpecGo p init st bNeg lits rem (i + 1) below current
+        else
+          match explainLitFast init st q.lit with
+          | none => .error s!"no explanation for {repr q.lit}"
+          | some ni =>
+              let item := { ni with pidx := some q.idx }
+              if itemOKB p init st item then
+                if item.level == st.level && item.pos < st.trail.size then
+                  addReasonPartSpecGo p init st bNeg lits rem (i + 1) below (current.push item)
+                else
+                  addReasonPartSpecGo p init st bNeg lits rem (i + 1) (below.push item) current
+              else .error s!"unchecked item for {repr q.lit}"
+      else .ok (below, current)
+
+private theorem addReasonPartSpecGo_eq_fast (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (hconv : InitConv p init) (hhist : SlotHistory init st)
+    (bNeg : Literal) (lits : Array PLit) :
+    ∀ rem i below current seen, lits.size - i = rem →
+      PartCoreInv p init st below current seen →
+      addReasonPartSpecGo p init st bNeg lits rem i below current =
+        (addReasonPartGo p init st bNeg lits i below current seen).map
+          (fun ps => (ps.below, ps.current)) := by
+  intro rem
+  induction rem with
+  | zero =>
+      intro i below current seen hk _
+      rw [addReasonPartSpecGo, addReasonPartGo, dite_eq_right (by omega)]
+      rfl
+  | succ rem ih =>
+      intro i below current seen hk hcore
+      have hi : i < lits.size := by omega
+      rw [addReasonPartSpecGo, addReasonPartGo, dite_eq_left hi, dite_eq_left hi]
+      dsimp only
+      rw [partMemB_eq_contains hcore]
+      by_cases hskip : (litEqB (lits[i]'hi).lit bNeg || seen.contains (lits[i]'hi).lit) = true
+      · rw [ite_eq_left hskip, ite_eq_left hskip]
+        exact ih (i + 1) below current seen (by omega) hcore
+      · have hskipF : (litEqB (lits[i]'hi).lit bNeg || seen.contains (lits[i]'hi).lit) = false := by
+          cases h' : (litEqB (lits[i]'hi).lit bNeg || seen.contains (lits[i]'hi).lit) <;> simp_all
+        have hseenF : seen.contains (lits[i]'hi).lit = false := by
+          simp only [Bool.or_eq_false_iff] at hskipF; exact hskipF.2
+        rw [ite_eq_right hskip, ite_eq_right hskip]
+        cases hexp : explainLitFast init st (lits[i]'hi).lit with
+        | none => rfl
+        | some ni =>
+            dsimp only
+            let item : CItem := { ni with pidx := some (lits[i]'hi).idx }
+            have hlit : item.lit = (lits[i]'hi).lit := by
+              simpa [item] using explainLitFast_lit hexp
+            by_cases hok : itemOKB p init st item = true
+            · rw [ite_eq_left hok, ite_eq_left hok]
+              have hnot' : seen.contains item.lit = false := by rw [hlit]; exact hseenF
+              have hokS := itemOKB_spec hconv hhist hok
+              by_cases hcur : (item.level == st.level && decide (item.pos < st.trail.size)) = true
+              · rw [ite_eq_left hcur, ite_eq_left hcur]
+                have hpos : item.pos < st.trail.size := by
+                  simp only [Bool.and_eq_true, decide_eq_true_eq] at hcur; exact hcur.2
+                exact ih (i + 1) below (current.push item) (seen.insert item.lit) (by omega)
+                  (partCoreInv_push_current hcore hnot' hokS.1 hokS.2 hpos)
+              · rw [ite_eq_right hcur, ite_eq_right hcur]
+                exact ih (i + 1) (below.push item) current (seen.insert item.lit) (by omega)
+                  (partCoreInv_push_below hcore hnot' hokS.1 hokS.2)
+            · rw [ite_eq_right hok, ite_eq_right hok]; rfl
+
+def addChainPartSpecGo (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (bNeg : Literal) (pos : Nat) (ch : Array Nat) :
+    Nat → Nat → Array CItem → Array CItem → Except String (Array CItem × Array CItem)
+  | 0, _, below, current => .ok (below, current)
+  | rem + 1, i, below, current =>
+      if h : i < ch.size then
+        let p_i := ch[i]
+        if p_i ≤ pos then
+          match st.trail[p_i]? with
+          | some e =>
+              let negLit := e.lit.lit.negate
+              if litEqB negLit bNeg || partMemB below current negLit then
+                addChainPartSpecGo p init st bNeg pos ch rem (i + 1) below current
+              else
+                match explainLitFromFast init st negLit i with
+                | none => .error s!"no explanation for {repr negLit}"
+                | some ni =>
+                    let item := { ni with pidx := negHint st.table e.lit }
+                    if itemOKB p init st item then
+                      if item.level == st.level && item.pos < st.trail.size then
+                        addChainPartSpecGo p init st bNeg pos ch rem (i + 1) below (current.push item)
+                      else
+                        addChainPartSpecGo p init st bNeg pos ch rem (i + 1) (below.push item) current
+                    else .error s!"unchecked item for {repr negLit}"
+          | none => addChainPartSpecGo p init st bNeg pos ch rem (i + 1) below current
+        else addChainPartSpecGo p init st bNeg pos ch rem (i + 1) below current
+      else .ok (below, current)
+
+private theorem addChainPartSpecGo_eq_fast (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (hconv : InitConv p init) (hhist : SlotHistory init st)
+    (bNeg : Literal) (pos : Nat) (ch : Array Nat) :
+    ∀ rem i below current seen, ch.size - i = rem →
+      PartCoreInv p init st below current seen →
+      addChainPartSpecGo p init st bNeg pos ch rem i below current =
+        (addChainPartGo p init st bNeg pos ch i below current seen).map
+          (fun ps => (ps.below, ps.current)) := by
+  intro rem
+  induction rem with
+  | zero =>
+      intro i below current seen hk _
+      rw [addChainPartSpecGo, addChainPartGo, dite_eq_right (by omega)]
+      rfl
+  | succ rem ih =>
+      intro i below current seen hk hcore
+      have hi : i < ch.size := by omega
+      rw [addChainPartSpecGo, addChainPartGo, dite_eq_left hi, dite_eq_left hi]
+      dsimp only
+      by_cases hle : ch[i]'hi ≤ pos
+      · rw [ite_eq_left hle, ite_eq_left hle]
+        cases htr : st.trail[ch[i]'hi]? with
+        | none => exact ih (i + 1) below current seen (by omega) hcore
+        | some e =>
+            dsimp only
+            rw [partMemB_eq_contains hcore]
+            by_cases hskip : (litEqB e.lit.lit.negate bNeg || seen.contains e.lit.lit.negate) = true
+            · rw [ite_eq_left hskip, ite_eq_left hskip]
+              exact ih (i + 1) below current seen (by omega) hcore
+            · have hskipF : (litEqB e.lit.lit.negate bNeg || seen.contains e.lit.lit.negate) = false := by
+                cases h' : (litEqB e.lit.lit.negate bNeg || seen.contains e.lit.lit.negate) <;> simp_all
+              have hseenF : seen.contains e.lit.lit.negate = false := by
+                simp only [Bool.or_eq_false_iff] at hskipF; exact hskipF.2
+              rw [ite_eq_right hskip, ite_eq_right hskip]
+              cases hexp : explainLitFromFast init st e.lit.lit.negate i with
+              | none => rfl
+              | some ni =>
+                  dsimp only
+                  let item : CItem := { ni with pidx := negHint st.table e.lit }
+                  have hlit : item.lit = e.lit.lit.negate := by
+                    simpa [item] using explainLitFromFast_lit hexp
+                  by_cases hok : itemOKB p init st item = true
+                  · rw [ite_eq_left hok, ite_eq_left hok]
+                    have hnot' : seen.contains item.lit = false := by rw [hlit]; exact hseenF
+                    have hokS := itemOKB_spec hconv hhist hok
+                    by_cases hcur : (item.level == st.level && decide (item.pos < st.trail.size)) = true
+                    · rw [ite_eq_left hcur, ite_eq_left hcur]
+                      have hpos : item.pos < st.trail.size := by
+                        simp only [Bool.and_eq_true, decide_eq_true_eq] at hcur; exact hcur.2
+                      exact ih (i + 1) below (current.push item) (seen.insert item.lit) (by omega)
+                        (partCoreInv_push_current hcore hnot' hokS.1 hokS.2 hpos)
+                    · rw [ite_eq_right hcur, ite_eq_right hcur]
+                      exact ih (i + 1) (below.push item) current (seen.insert item.lit) (by omega)
+                        (partCoreInv_push_below hcore hnot' hokS.1 hokS.2)
+                  · rw [ite_eq_right hok, ite_eq_right hok]; rfl
+      · rw [ite_eq_right hle, ite_eq_right hle]
+        exact ih (i + 1) below current seen (by omega) hcore
+
+def resolvePartSpec (p : CompiledProblem DomConstraint) (init : Array DomC)
+    (st : EngineState p T) (below curRest : Array CItem)
+    (b : Literal) (pos : Nat) (rc : Option (EClause p T)) :
+    Except String (Array CItem × Array CItem) :=
+  let bNeg := b.negate
+  match exactReason b rc with
+  | some c =>
+      addReasonPartSpecGo p init st bNeg c.lits c.lits.size 0 below curRest
+  | none =>
+      let s := atomSlot b.atom
+      if chainCertCheckB p init st s then
+        let ch := st.changeList s
+        addChainPartSpecGo p init st bNeg pos ch ch.size 0 below curRest
+      else .error "chain certificate failed"
+
+private theorem resolvePartSpec_eq_fast {p : CompiledProblem DomConstraint} {init : Array DomC}
+    {st : EngineState p T} (hconv : InitConv p init) (hhist : SlotHistory init st)
+    {below curRest : Array CItem} {seenRest : Std.HashSet Literal}
+    {b : Literal} {pos : Nat} {rc : Option (EClause p T)}
+    (hcore : PartCoreInv p init st below curRest seenRest) :
+    resolvePartSpec p init st below curRest b pos rc =
+      (resolvePart p init st below curRest seenRest b pos rc).map
+        (fun ps => (ps.below, ps.current)) := by
+  unfold resolvePartSpec resolvePart
+  dsimp only
+  cases hex : exactReason b rc with
+  | some c =>
+      exact addReasonPartSpecGo_eq_fast p init st hconv hhist b.negate c.lits c.lits.size 0
+        below curRest seenRest (by omega) hcore
+  | none =>
+      by_cases hcheck : chainCertCheckB p init st (atomSlot b.atom) = true
+      · rw [ite_eq_left hcheck, ite_eq_left hcheck]
+        exact addChainPartSpecGo_eq_fast p init st hconv hhist b.negate pos
+          (st.changeList (atomSlot b.atom)) (st.changeList (atomSlot b.atom)).size 0
+          below curRest seenRest (by omega) hcore
+      · rw [ite_eq_right hcheck, ite_eq_right hcheck]; rfl
+
+/-- Kernel-reducible twin of `analyzeGoPart` (no `Std.HashSet` or `termination_by`). -/
+def analyzeGoPartSpec (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) (st : EngineState p T) (hconv : InitConv p init)
+    (hhist : SlotHistory init st) (hroot : RootInv p T init st) :
+    Nat → (below current : Array CItem) → (∃ seen, PartInv p init st ⟨below, current, seen⟩) →
+      Analysis p T
+  | 0, _, _, _ => failAnalysis p T 0 "analysis fuel exhausted"
+  | f + 1, below, current, hinvEx =>
+      if h0 : current.size = 0 then
+        have hitems : ItemsInv p init st below := by
+          obtain ⟨_, hinv⟩ := hinvEx
+          have he : current = #[] := Array.eq_empty_of_size_eq_zero h0
+          simpa [he] using hinv.1
+        finishAnalysisMinKeep p T init st below none (f + 1) hitems
+          (fun it hit hlev => hroot.item_unit (hitems.explained it hit) hlev)
+      else if h1 : current.size = 1 then
+        let u := current[0]'(by omega)
+        let finalItems := below.push u
+        have hitems : ItemsInv p init st finalItems := by
+          obtain ⟨_, hinv⟩ := hinvEx
+          have heq : below ++ current = finalItems := by
+            apply Array.toList_inj.mp
+            have hct : current.toList = [u] := by
+              cases hl : current.toList with
+              | nil =>
+                  have hsz : current.toList.length = current.size := Array.length_toList
+                  rw [hl] at hsz; simp at hsz; omega
+              | cons a t =>
+                  cases t with
+                  | nil =>
+                      have ha : a = u := by
+                        have hget := Array.getElem_toList (xs := current) (i := 0) (h := by simp [hl])
+                        simp [hl] at hget; exact hget
+                      rw [ha]
+                  | cons b t' =>
+                      have hsz : current.toList.length = current.size := Array.length_toList
+                      simp only [hl, List.length_cons] at hsz
+                      omega
+            rw [Array.toList_append, hct]
+            exact Array.toList_push.symm
+          exact heq ▸ hinv.1
+        finishAnalysisMinKeep p T init st finalItems (some below.size) (f + 1) hitems
+          (fun it hit hlev => hroot.item_unit (hitems.explained it hit) hlev)
+          "first-UIP"
+      else
+        let i := maxCurIdxGo current (current.size - 1) 1 0 (current[0]'(by omega)).pos
+        have hi : i < current.size := maxCurIdxGo_lt current (current.size - 1) 1 0 _ (by omega)
+        let it := current[i]
+        match htr : st.trail[it.pos]? with
+        | none => failAnalysis p T f s!"missing trail entry {it.pos}"
+        | some e =>
+            let curRest := current.eraseIdx i hi
+            match hres : resolvePartSpec p init st below curRest it.lit it.pos
+                (reasonClause? st e.reason) with
+            | .error msg => failAnalysis p T f msg
+            | .ok bc' =>
+                analyzeGoPartSpec p T init st hconv hhist hroot f bc'.1 bc'.2 (by
+                  obtain ⟨seen, hinv⟩ := hinvEx
+                  have hcore0 := (partEraseCur_spec hinv hi).1
+                  have heq := resolvePartSpec_eq_fast hconv hhist hcore0
+                    (b := it.lit) (pos := it.pos) (rc := reasonClause? st e.reason)
+                  rw [hres] at heq
+                  cases hfast : resolvePart p init st below curRest (seen.erase it.lit)
+                      it.lit it.pos (reasonClause? st e.reason) with
+                  | error _ => rw [hfast] at heq; cases heq
+                  | ok ps' =>
+                      rw [hfast] at heq
+                      simp only [Except.map] at heq
+                      injection heq with hpair
+                      rw [hpair]
+                      exact ⟨ps'.seen, resolvePart_inv hconv hhist hinv hi hfast
+                        (fun hn => chain_entailed_of_item
+                          (chainCert_of_resolvePart_ok_none hconv hfast hn)
+                          (hinv.1.explained it (by
+                            rw [Array.toList_append]
+                            exact List.mem_append_right _ (Array.mem_toList_iff.mpr (Array.getElem_mem hi))))
+                          htr
+                          (by
+                            have hposlt : it.pos < st.trail.size :=
+                              hinv.2.2.2 it (Array.mem_toList_iff.mpr (Array.getElem_mem hi))
+                            dsimp only [it] at hposlt ⊢
+                            omega))⟩)
+
+private theorem analyzeGoPartSpec_eq_fast (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) (st : EngineState p T) (hconv : InitConv p init)
+    (hhist : SlotHistory init st) (hroot : RootInv p T init st) :
+    ∀ (fuel : Nat) (ps : PartState) (hinv : PartInv p init st ps)
+      (hinvEx : ∃ seen, PartInv p init st ⟨ps.below, ps.current, seen⟩),
+      analyzeGoPartSpec p T init st hconv hhist hroot fuel ps.below ps.current hinvEx =
+        (analyzeGoPart p T init st hconv hhist hroot fuel ps hinv).1 := by
+  intro fuel
+  induction fuel with
+  | zero => intro ps _ _; rfl
+  | succ f ih =>
+      intro ⟨below, current, seen⟩ hinv hinvEx
+      unfold analyzeGoPartSpec analyzeGoPart
+      by_cases h0 : current.size = 0
+      · rw [dite_eq_left h0, dite_eq_left h0]
+      · rw [dite_eq_right h0, dite_eq_right h0]
+        by_cases h1 : current.size = 1
+        · rw [dite_eq_left h1, dite_eq_left h1]
+        · rw [dite_eq_right h1, dite_eq_right h1]
+          dsimp only
+          let i := maxCurIdxGo current (current.size - 1) 1 0 (current[0]'(by omega)).pos
+          have hi : i < current.size := maxCurIdxGo_lt current (current.size - 1) 1 0 _ (by omega)
+          let it := current[i]
+          split
+          · rename_i htr1
+            split
+            · rfl
+            · rename_i e2 htr2
+              rw [htr1] at htr2; cases htr2
+          · rename_i e htr1
+            split
+            · rename_i msg1 hres1
+              split
+              · rename_i htr2
+                rw [htr1] at htr2; cases htr2
+              · rename_i e2 htr2
+                rw [htr1] at htr2; injection htr2 with he; subst he
+                have hcore0 := (partEraseCur_spec hinv hi).1
+                have heq := resolvePartSpec_eq_fast hconv hhist hcore0
+                  (b := it.lit) (pos := it.pos) (rc := reasonClause? st e.reason)
+                split
+                · rename_i msg2 hres2
+                  rw [hres1, hres2] at heq
+                  simp only [Except.map] at heq
+                  injection heq with hmsg; subst hmsg; rfl
+                · rename_i ps' hres2
+                  rw [hres1, hres2] at heq
+                  simp only [Except.map] at heq; cases heq
+            · rename_i bc' hres1
+              split
+              · rename_i htr2
+                rw [htr1] at htr2; cases htr2
+              · rename_i e2 htr2
+                rw [htr1] at htr2; injection htr2 with he; subst he
+                have hcore0 := (partEraseCur_spec hinv hi).1
+                have heq := resolvePartSpec_eq_fast hconv hhist hcore0
+                  (b := it.lit) (pos := it.pos) (rc := reasonClause? st e.reason)
+                split
+                · rename_i msg2 hres2
+                  rw [hres1, hres2] at heq
+                  simp only [Except.map] at heq; cases heq
+                · rename_i ps' hres2
+                  rw [hres1, hres2] at heq
+                  simp only [Except.map, Except.ok.injEq] at heq
+                  subst heq
+                  exact ih ps' _ _
+
+/-- Kernel-reducible level-partitioned analysis entry (used by `analyze` for `st.level > 0`). -/
+def analyzePartSpec (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) (st : EngineState p T) (hconv : InitConv p init)
+    (hhist : SlotHistory init st) (hroot : RootInv p T init st)
+    (conflict : EClause p T) (fuel : Nat) : Analysis p T :=
+  match hinit : initialPartSpec p init st conflict.lits with
+  | none => failAnalysis p T fuel "initial conflict explanation incomplete"
+  | some bc =>
+      analyzeGoPartSpec p T init st hconv hhist hroot fuel bc.1 bc.2 (by
+        have hcore0 : PartCoreInv p init st (Array.mkEmpty conflict.lits.size) (Array.mkEmpty 8)
+            (Std.HashSet.emptyWithCapacity (conflict.lits.size * 2)) := by
+          refine ⟨by simp, by simp, by simp, ?_, by simp⟩
+          intro l; simp [Std.HashSet.contains_emptyWithCapacity]
+        have heq := initialPartSpecGo_eq_fast p init st hconv hhist conflict.lits
+          conflict.lits.size (Nat.le_refl _) #[] #[] _ hcore0
+        change initialPartSpec p init st conflict.lits =
+          (initialPartArr p init st conflict.lits).map (fun ps => (ps.below, ps.current)) at heq
+        rw [hinit] at heq
+        cases hfast : initialPartArr p init st conflict.lits with
+        | none => rw [hfast] at heq; cases heq
+        | some ps =>
+            rw [hfast] at heq
+            simp only [Option.map_some, Option.some.injEq] at heq
+            rw [heq]
+            exact ⟨ps.seen, initialPartArr_inv hconv hhist conflict.ent_toList hfast⟩)
+
+/-- Fast compiled twin of `analyzePartSpec`: uses a persistent `Std.HashSet Literal`
+    for O(1) duplicate filtering before explanation and certificate checking. -/
+def analyzePartFast (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) (st : EngineState p T) (hconv : InitConv p init)
+    (hhist : SlotHistory init st) (hroot : RootInv p T init st)
+    (conflict : EClause p T) (fuel : Nat) : Analysis p T :=
+  match hinit : initialPartArr p init st conflict.lits with
+  | none => failAnalysis p T fuel "initial conflict explanation incomplete"
+  | some ps =>
+      (analyzeGoPart p T init st hconv hhist hroot fuel ps
+        (initialPartArr_inv hconv hhist conflict.ent_toList hinit)).1
+
+@[csimp] theorem analyzePart_eq_fast : @analyzePartSpec = @analyzePartFast := by
+  funext p T init st hconv hhist hroot conflict fuel
+  unfold analyzePartSpec analyzePartFast
+  have hcore0 : PartCoreInv p init st (Array.mkEmpty conflict.lits.size) (Array.mkEmpty 8)
+      (Std.HashSet.emptyWithCapacity (conflict.lits.size * 2)) := by
+    refine ⟨by simp, by simp, by simp, ?_, by simp⟩
+    intro l; simp [Std.HashSet.contains_emptyWithCapacity]
+  have heq := initialPartSpecGo_eq_fast p init st hconv hhist conflict.lits
+    conflict.lits.size (Nat.le_refl _) #[] #[] _ hcore0
+  change initialPartSpec p init st conflict.lits =
+    (initialPartArr p init st conflict.lits).map (fun ps => (ps.below, ps.current)) at heq
+  split
+  · rename_i hinit1
+    split
+    · rfl
+    · rename_i ps hinit2
+      rw [hinit1, hinit2] at heq; simp at heq
+  · rename_i bc hinit1
+    split
+    · rename_i hinit2
+      rw [hinit1, hinit2] at heq; simp at heq
+    · rename_i ps hinit2
+      rw [hinit1, hinit2] at heq
+      simp only [Option.map_some, Option.some.injEq] at heq
+      subst heq
+      exact analyzeGoPartSpec_eq_fast p T init st hconv hhist hroot fuel ps _ _
+
+private theorem analyzePartSpec_spec {p : CompiledProblem DomConstraint} {T : LitTable}
+    {init : Array DomC} {st : EngineState p T} (hconv : InitConv p init)
+    (hhist : SlotHistory init st) (hroot : RootInv p T init st)
+    (conflict : EClause p T) (fuel : Nat) :
+    AnalysisSpec p T st (analyzePartSpec p T init st hconv hhist hroot conflict fuel) := by
+  rw [analyzePart_eq_fast]
+  unfold analyzePartFast
+  split
+  · exact failAnalysis_spec _ _
+  · rename_i ps hinit
+    exact (analyzeGoPart p T init st hconv hhist hroot fuel ps
+      (initialPartArr_inv hconv hhist conflict.ent_toList hinit)).2
+
 /-! ## The analysis loop -/
 
 /-- One generalized first-UIP run.  The subtype carries the proof contract,
@@ -4431,9 +6974,9 @@ def analyzeGo (p : CompiledProblem DomConstraint) (T : LitTable)
                       | .error msg =>
                           ⟨failAnalysis p T f msg, failAnalysis_spec f _⟩
                       | .ok items' =>
+                          let db := dedupWithBudget items' budget
                           analyzeGo p T init st hconv hhist hroot f
-                            (dedupWithBudget items' budget).2
-                            (dedupWithBudget items' budget).1
+                            db.2 db.1
                             (dedupWithBudget_inv (resolveWith_inv hconv hhist hinv
                               (List.mem_map.mpr
                                 ⟨it, mem_of_getElem?_zero hget, rfl⟩)
@@ -4474,9 +7017,9 @@ def analyzeGo (p : CompiledProblem DomConstraint) (T : LitTable)
                   | .error msg =>
                       ⟨failAnalysis p T f msg, failAnalysis_spec f _⟩
                   | .ok items' =>
+                      let db := dedupWithBudget items' budget
                       analyzeGo p T init st hconv hhist hroot f
-                        (dedupWithBudget items' budget).2
-                        (dedupWithBudget items' budget).1
+                        db.2 db.1
                         (dedupWithBudget_inv (resolveWith_inv hconv hhist hinv
                           (List.mem_map.mpr
                             ⟨it, Array.mem_toList_iff.mpr (Array.getElem_mem hi), rfl⟩)
@@ -4503,21 +7046,43 @@ def analyze (p : CompiledProblem DomConstraint) (T : LitTable)
     (init : Array DomC) (st : EngineState p T) (hconv : InitConv p init)
     (hhist : SlotHistory init st) (hroot : RootInv p T init st)
     (conflict : EClause p T) (fuel : Nat) : Analysis p T :=
-  match hinit : initialItems p init st conflict.lits.toList with
-  | none => failAnalysis p T fuel "initial conflict explanation incomplete"
-  | some items =>
-      (analyzeGo p T init st hconv hhist hroot fuel (initialBudget (dedupItems items)) (dedupItems items)
-        (dedupItems_inv (initialItems_inv hconv hhist conflict.ent_toList hinit))).1
+  if st.level = 0 then
+    match hinit : initialItemsArr p init st conflict.lits with
+    | none => failAnalysis p T fuel "initial conflict explanation incomplete"
+    | some items =>
+        let d := dedupItems items
+        let budget := d.size + d.size / 2 + 16
+        (analyzeGo p T init st hconv hhist hroot fuel budget d
+          (dedupItems_inv (initialItemsArr_inv hconv hhist conflict.ent_toList hinit))).1
+  else
+    analyzePartSpec p T init st hconv hhist hroot conflict fuel
+
+/-- The full `AnalysisSpec` for `analyze`. -/
+theorem analyze_spec {p : CompiledProblem DomConstraint} {T : LitTable}
+    {init : Array DomC} {st : EngineState p T} (hconv : InitConv p init)
+    (hhist : SlotHistory init st) (hroot : RootInv p T init st)
+    (conflict : EClause p T) (fuel : Nat) :
+    AnalysisSpec p T st (analyze p T init st hconv hhist hroot conflict fuel) := by
+  unfold analyze
+  split
+  · split
+    · exact failAnalysis_spec _ _
+    · rename_i items hinit
+      exact (analyzeGo p T init st hconv hhist hroot fuel
+        ((dedupItems items).size + (dedupItems items).size / 2 + 16) (dedupItems items)
+        (dedupItems_inv (initialItemsArr_inv hconv hhist conflict.ent_toList hinit))).2
+  · exact analyzePartSpec_spec hconv hhist hroot conflict fuel
 
 theorem analyze_of_initialItems_none {p : CompiledProblem DomConstraint}
     {T : LitTable} {init : Array DomC} {st : EngineState p T}
     (hconv : InitConv p init) (hhist : SlotHistory init st)
-    (hroot : RootInv p T init st)
+    (hroot : RootInv p T init st) (hlev : st.level = 0)
     {conflict : EClause p T} {fuel : Nat}
-    (h : initialItems p init st conflict.lits.toList = none) :
+    (h : initialItemsArr p init st conflict.lits = none) :
     analyze p T init st hconv hhist hroot conflict fuel =
       failAnalysis p T fuel "initial conflict explanation incomplete" := by
   unfold analyze
+  rw [ite_eq_left hlev]
   split
   · rfl
   · rename_i hsome
@@ -4527,13 +7092,15 @@ theorem analyze_of_initialItems_none {p : CompiledProblem DomConstraint}
 theorem analyze_of_initialItems_some {p : CompiledProblem DomConstraint}
     {T : LitTable} {init : Array DomC} {st : EngineState p T}
     (hconv : InitConv p init) (hhist : SlotHistory init st)
-    (hroot : RootInv p T init st)
+    (hroot : RootInv p T init st) (hlev : st.level = 0)
     {conflict : EClause p T} {fuel : Nat} {items : Array CItem}
-    (h : initialItems p init st conflict.lits.toList = some items) :
+    (h : initialItemsArr p init st conflict.lits = some items) :
+    let d := dedupItems items
     analyze p T init st hconv hhist hroot conflict fuel =
-      (analyzeGo p T init st hconv hhist hroot fuel (initialBudget (dedupItems items)) (dedupItems items)
-        (dedupItems_inv (initialItems_inv hconv hhist conflict.ent_toList h))).1 := by
+      (analyzeGo p T init st hconv hhist hroot fuel (d.size + d.size / 2 + 16) d
+        (dedupItems_inv (initialItemsArr_inv hconv hhist conflict.ent_toList h))).1 := by
   unfold analyze
+  rw [ite_eq_left hlev]
   split
   · rename_i hnone
     rw [h] at hnone
@@ -4542,8 +7109,8 @@ theorem analyze_of_initialItems_some {p : CompiledProblem DomConstraint}
     rw [h] at hsome
     injection hsome with heq
     subst heq
-    have hp : (dedupItems_inv (initialItems_inv hconv hhist conflict.ent_toList hsome)) =
-        (dedupItems_inv (initialItems_inv hconv hhist conflict.ent_toList h)) := Subsingleton.elim _ _
+    have hp : (dedupItems_inv (initialItemsArr_inv hconv hhist conflict.ent_toList hsome)) =
+        (dedupItems_inv (initialItemsArr_inv hconv hhist conflict.ent_toList h)) := Subsingleton.elim _ _
     rw [hp]
 
 theorem analyze_sound {p : CompiledProblem DomConstraint} {T : LitTable}
@@ -4552,14 +7119,8 @@ theorem analyze_sound {p : CompiledProblem DomConstraint} {T : LitTable}
     {conflict : EClause p T} {fuel : Nat}
     (h : (analyze p T init st hconv hhist hroot conflict fuel).ok = true) :
     ∃ ec, (analyze p T init st hconv hhist hroot conflict fuel).learned = some ec ∧
-      Entailed p (T.decodeClause ec.lits) := by
-  by_cases hnone : initialItems p init st conflict.lits.toList = none
-  · rw [analyze_of_initialItems_none hconv hhist hroot hnone] at h ⊢
-    simp [failAnalysis] at h
-  · obtain ⟨items, hsome⟩ := Option.ne_none_iff_exists'.mp hnone
-    rw [analyze_of_initialItems_some hconv hhist hroot hsome] at h ⊢
-    exact (analyzeGo p T init st hconv hhist hroot fuel (initialBudget (dedupItems items)) (dedupItems items)
-      (dedupItems_inv (initialItems_inv hconv hhist conflict.ent_toList hsome))).2.sound_ok h
+      Entailed p (T.decodeClause ec.lits) :=
+  (analyze_spec hconv hhist hroot conflict fuel).sound_ok h
 
 theorem analyze_learned_none_of_not_ok {p : CompiledProblem DomConstraint}
     {T : LitTable} {init : Array DomC} {st : EngineState p T}
@@ -4567,14 +7128,8 @@ theorem analyze_learned_none_of_not_ok {p : CompiledProblem DomConstraint}
     (hroot : RootInv p T init st)
     {conflict : EClause p T} {fuel : Nat}
     (h : (analyze p T init st hconv hhist hroot conflict fuel).ok = false) :
-    (analyze p T init st hconv hhist hroot conflict fuel).learned = none := by
-  by_cases hnone : initialItems p init st conflict.lits.toList = none
-  · rw [analyze_of_initialItems_none hconv hhist hroot hnone] at h ⊢
-    rfl
-  · obtain ⟨items, hsome⟩ := Option.ne_none_iff_exists'.mp hnone
-    rw [analyze_of_initialItems_some hconv hhist hroot hsome] at h ⊢
-    exact (analyzeGo p T init st hconv hhist hroot fuel (initialBudget (dedupItems items)) (dedupItems items)
-      (dedupItems_inv (initialItems_inv hconv hhist conflict.ent_toList hsome))).2.no_claim h
+    (analyze p T init st hconv hhist hroot conflict fuel).learned = none :=
+  (analyze_spec hconv hhist hroot conflict fuel).no_claim h
 
 /-- Alias for the §C operational name. -/
 theorem analyze_no_claim_on_failure {p : CompiledProblem DomConstraint}
@@ -4591,14 +7146,8 @@ theorem analyze_ok_learned {p : CompiledProblem DomConstraint} {T : LitTable}
     (hhist : SlotHistory init st) (hroot : RootInv p T init st)
     {conflict : EClause p T} {fuel : Nat} :
     (analyze p T init st hconv hhist hroot conflict fuel).ok = true ↔
-      (analyze p T init st hconv hhist hroot conflict fuel).learned.isSome := by
-  by_cases hnone : initialItems p init st conflict.lits.toList = none
-  · rw [analyze_of_initialItems_none hconv hhist hroot hnone]
-    simp [failAnalysis]
-  · obtain ⟨items, hsome⟩ := Option.ne_none_iff_exists'.mp hnone
-    rw [analyze_of_initialItems_some hconv hhist hroot hsome]
-    exact (analyzeGo p T init st hconv hhist hroot fuel (initialBudget (dedupItems items)) (dedupItems items)
-      (dedupItems_inv (initialItems_inv hconv hhist conflict.ent_toList hsome))).2.ok_iff
+      (analyze p T init st hconv hhist hroot conflict fuel).learned.isSome :=
+  (analyze_spec hconv hhist hroot conflict fuel).ok_iff
 
 theorem analyze_empty_unsat {p : CompiledProblem DomConstraint} {T : LitTable}
     {init : Array DomC} {st : EngineState p T} (hconv : InitConv p init)
@@ -4625,14 +7174,8 @@ theorem analyze_asserting_mem {p : CompiledProblem DomConstraint} {T : LitTable}
     {fuel : Nat} {ec : EClause p T} {l : PLit}
     (hlearned : (analyze p T init st hconv hhist hroot conflict fuel).learned = some ec)
     (hasserting : (analyze p T init st hconv hhist hroot conflict fuel).asserting = some l) :
-    l.lit ∈ ec.lits.toList.map PLit.decode := by
-  by_cases hnone : initialItems p init st conflict.lits.toList = none
-  · rw [analyze_of_initialItems_none hconv hhist hroot hnone] at hlearned
-    simp [failAnalysis] at hlearned
-  · obtain ⟨items, hsome⟩ := Option.ne_none_iff_exists'.mp hnone
-    rw [analyze_of_initialItems_some hconv hhist hroot hsome] at hlearned hasserting
-    exact (analyzeGo p T init st hconv hhist hroot fuel (initialBudget (dedupItems items)) (dedupItems items)
-      (dedupItems_inv (initialItems_inv hconv hhist conflict.ent_toList hsome))).2.asserting_mem ec l hlearned hasserting
+    l.lit ∈ ec.lits.toList.map PLit.decode :=
+  (analyze_spec hconv hhist hroot conflict fuel).asserting_mem ec l hlearned hasserting
 
 /-- **§C, stronger form.**  Every literal of the learned clause is false on
 the current live domains.  No separate reason-falsity hypothesis is needed:
@@ -4645,27 +7188,7 @@ theorem analyze_learned_lits_false {p : CompiledProblem DomConstraint}
     {conflict : EClause p T} {fuel : Nat} {ec : EClause p T}
     (hlearned : (analyze p T init st hconv hhist hroot conflict fuel).learned = some ec) :
     ∀ l ∈ ec.lits.toList.map PLit.decode,
-      (st.doms.getD (atomSlot l.atom) DomC.empty).evalLit l = some false := by
-  by_cases hnone : initialItems p init st conflict.lits.toList = none
-  · rw [analyze_of_initialItems_none hconv hhist hroot hnone] at hlearned
-    simp [failAnalysis] at hlearned
-  · obtain ⟨items, hsome⟩ := Option.ne_none_iff_exists'.mp hnone
-    rw [analyze_of_initialItems_some hconv hhist hroot hsome] at hlearned
-    exact (analyzeGo p T init st hconv hhist hroot fuel (initialBudget (dedupItems items)) (dedupItems items)
-      (dedupItems_inv (initialItems_inv hconv hhist conflict.ent_toList hsome))).2.lits_false ec hlearned
-
-/-- The full `AnalysisSpec` for `analyze`. -/
-theorem analyze_spec {p : CompiledProblem DomConstraint} {T : LitTable}
-    {init : Array DomC} {st : EngineState p T} (hconv : InitConv p init)
-    (hhist : SlotHistory init st) (hroot : RootInv p T init st)
-    (conflict : EClause p T) (fuel : Nat) :
-    AnalysisSpec p T st (analyze p T init st hconv hhist hroot conflict fuel) := by
-  unfold analyze
-  split
-  · exact failAnalysis_spec _ _
-  · rename_i items hinit
-    exact (analyzeGo p T init st hconv hhist hroot fuel
-      (initialBudget (dedupItems items)) (dedupItems items)
-      (dedupItems_inv (initialItems_inv hconv hhist conflict.ent_toList hinit))).2
+      (st.doms.getD (atomSlot l.atom) DomC.empty).evalLit l = some false :=
+  (analyze_spec hconv hhist hroot conflict fuel).lits_false ec hlearned
 
 end LeanFzn.Engine

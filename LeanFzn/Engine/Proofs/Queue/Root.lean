@@ -355,25 +355,24 @@ theorem insertPending_trail_cases (st : EngineState p T) (item : Pending) :
   unfold insertPending
   dsimp only
   split
-  · left; simp [canonLit_trail]
+  · left; rfl
   · split
-    · left; simp [canonLit_trail, canonClause_trail]
-    · left; simp [canonLit_trail]
+    · left; simp [canonClause_trail]
+    · left; rfl
   · split
     · split
-      · left; simp [canonLit_trail, canonClause_trail]
-      · left; simp [canonLit_trail]
+      · left; simp [canonClause_trail]
+      · left; rfl
     · rename_i hz
-      refine Or.inr ⟨{ lit := (canonLit st item.lit).1,
-                       level := (canonLit st item.lit).2.level,
+      refine Or.inr ⟨{ lit := (canonPack st item.lit).1,
+                       level := (canonPack st item.lit).2.level,
                        reason := item.reason,
-                       slot := (canonLit st item.lit).1.slot,
-                       prev := ((canonLit st item.lit).2.doms.getD
-                         (canonLit st item.lit).1.slot DomC.empty) }, ?_, ?_, ?_, ?_⟩
-      · simp [trailPush, emitSlot_trail, canonNegLit_trail, canonLit_trail]
-      · simp [canonLit_level]
-      · simp [canonLit_lit]
-      · simpa [PLit.slot, canonLit_lit] using atomSlot_eq_atom_slot item.lit.lit.atom
+                       slot := item.lit.slot,
+                       prev := st.doms.getD item.lit.slot DomC.empty }, ?_, ?_, ?_, ?_⟩
+      · simp [trailPush, emitSlot_trail, canonNegLit_trail, canonPack_trail]
+      · simp [canonPack_level]
+      · simp [canonPack_lit]
+      · exact atomSlot_eq_atom_slot item.lit.lit.atom
 
 /-- `insertPending` preserves the root invariant when the inserted pending
 literal is entailed at the root. -/
@@ -483,7 +482,7 @@ theorem pushPropStep_rootInv {p : CompiledProblem DomConstraint} {T : LitTable}
   unfold pushPropStep
   dsimp only
   simp only [hf, Bool.false_eq_true, if_false]
-  exact reasonsPush_rootInv (canonLit_rootInv h pe.1) _
+  exact reasonsPush_rootInv h _
 
 /-- `pushPropPrunes` only grows the intern table and the reason store, so it
 preserves `RootInv`. -/
@@ -533,9 +532,7 @@ theorem pushPropStep_level {p : CompiledProblem DomConstraint} {T : LitTable}
     (pushPropStep (st, pending, failed) pe).1.level = st.level := by
   unfold pushPropStep
   dsimp only
-  split
-  · rfl
-  · simp [canonClause_level, canonLit_level]
+  split <;> rfl
 
 /-- A step of `pushPropStep` keeps the propagator table. -/
 theorem pushPropStep_props {p : CompiledProblem DomConstraint} {T : LitTable}
@@ -544,9 +541,7 @@ theorem pushPropStep_props {p : CompiledProblem DomConstraint} {T : LitTable}
     (pushPropStep (st, pending, failed) pe).1.props = st.props := by
   unfold pushPropStep
   dsimp only
-  split
-  · rfl
-  · simp [canonClause_props, canonLit_props]
+  split <;> rfl
 
 /-- Clause prunes carry entailed literals at the root. -/
 theorem pushClausePrunes_pendingRoot {p : CompiledProblem DomConstraint}
@@ -589,12 +584,10 @@ theorem pushPropStep_pendingRoot {p : CompiledProblem DomConstraint}
   intro h0 item hit
   rw [Array.toList_push, List.mem_append] at hit
   rcases hit with hit | hit
-  · exact h (by simpa [canonClause_level, canonLit_level] using h0) item hit
+  · exact h h0 item hit
   · simp only [List.mem_singleton] at hit
     subst hit
-    have h0' : st.level = 0 := by
-      simpa [canonClause_level, canonLit_level] using h0
-    simpa [canonLit_lit] using hent h0'
+    exact hent h0
 
 /-- A whole batch of propagator prunes preserves root entailment of pending
 literals. -/

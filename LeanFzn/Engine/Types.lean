@@ -66,6 +66,11 @@ structure LitTable where
   filled by `internNeg` (called from `insertPending`) and is only a lookup
   hint: `lits` and `lookup` remain authoritative. -/
   neg : Array Nat := #[]
+  /-- Direct index cache for `.boolEq` literals (S15): keyed by
+  `s * 4 + (if val then 2 else 0) + (if pos then 1 else 0)`, storing
+  `idx + 1` (`0` = uncached).  Like `neg`, this is a lookup hint validated
+  against `lits[idx]? == some l`; `lits` and `lookup` remain authoritative. -/
+  boolIdx : Array Nat := #[]
 
 /-- The literal denoted by a packed literal.  Decoding reads the
 denotation carried by `PLit` (see the `PLit` docstring), so this is

@@ -165,15 +165,37 @@ theorem linLeReifOutWith_run_conflict (p : CompiledProblem DomConstraint) (T : L
   unfold linLeReifOutWith at h
   dsimp only at h
   split at h
-  · cases h
+  · rename_i htrueCode
+    have htrue : (view.doms.getD r DomC.empty).evalLit (posBool r true) = some true :=
+      (DomC.evalPosBoolCode_eq_two_iff _ r).mp htrueCode
+    obtain ⟨ls, hls, hdec, hent⟩ := linPlanOut_run_conflict p T _ _ _ h
+    obtain ⟨ls0, h0, hlsEq⟩ := linPlanAppendLit_conf_mem hls
+    have h0' : (linLePlan (linTerms coeffs.toArray is.toArray bds) b).conflict? =
+        some ls0 := by simpa using h0
+    obtain ⟨hconf, hls0⟩ := linLePlan_conflict_cases h0'
+    refine ⟨true, htrue, ls0, by simpa using h0', ?_, ?_, ?_⟩
+    · rw [hdec, hlsEq]; simp
+    · rw [hdec]; exact hent
+    · intro l hl
+      rw [hdec, hlsEq] at hl
+      rcases List.mem_append.mp hl with hl0 | hlLit
+      · rw [hls0] at hl0
+        obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hl0
+        simpa [atomSlot_linMinNegLit] using
+          linConflict_lits_evalLit_false p coeffs is b view hsize bds hbds hWF t ht
+      · rw [List.mem_singleton.mp hlLit]
+        simpa [atomSlot, posBool] using domC_evalLit_posBool_compl
+          (d := view.doms.getD r DomC.empty) htrue
   · split at h
-    · rename_i htrue
+    · rename_i _ hfalseCode
+      have hfalse : (view.doms.getD r DomC.empty).evalLit (posBool r true) = some false :=
+        (DomC.evalPosBoolCode_eq_one_iff _ r).mp hfalseCode
       obtain ⟨ls, hls, hdec, hent⟩ := linPlanOut_run_conflict p T _ _ _ h
       obtain ⟨ls0, h0, hlsEq⟩ := linPlanAppendLit_conf_mem hls
-      have h0' : (linLePlan (linTerms coeffs.toArray is.toArray bds) b).conflict? =
+      have h0' : (linGePlan (linTerms coeffs.toArray is.toArray bds) (b + 1)).conflict? =
           some ls0 := by simpa using h0
-      obtain ⟨hconf, hls0⟩ := linLePlan_conflict_cases h0'
-      refine ⟨true, htrue, ls0, by simpa using h0', ?_, ?_, ?_⟩
+      obtain ⟨hconf, hls0⟩ := linGePlan_conflict_cases h0'
+      refine ⟨false, hfalse, ls0, by simpa using h0', ?_, ?_, ?_⟩
       · rw [hdec, hlsEq]; simp
       · rw [hdec]; exact hent
       · intro l hl
@@ -181,36 +203,16 @@ theorem linLeReifOutWith_run_conflict (p : CompiledProblem DomConstraint) (T : L
         rcases List.mem_append.mp hl with hl0 | hlLit
         · rw [hls0] at hl0
           obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hl0
-          simpa [atomSlot_linMinNegLit] using
-            linConflict_lits_evalLit_false p coeffs is b view hsize bds hbds hWF t ht
+          simpa [atomSlot_linMaxNegLit] using
+            linMaxConflict_lits_evalLit_false p coeffs is b view hsize bds hbds hWF t ht
         · rw [List.mem_singleton.mp hlLit]
           simpa [atomSlot, posBool] using domC_evalLit_posBool_compl
-            (d := view.doms.getD r DomC.empty) htrue
-    · split at h
-      · rename_i hfalse
-        obtain ⟨ls, hls, hdec, hent⟩ := linPlanOut_run_conflict p T _ _ _ h
-        obtain ⟨ls0, h0, hlsEq⟩ := linPlanAppendLit_conf_mem hls
-        have h0' : (linGePlan (linTerms coeffs.toArray is.toArray bds) (b + 1)).conflict? =
-            some ls0 := by simpa using h0
-        obtain ⟨hconf, hls0⟩ := linGePlan_conflict_cases h0'
-        refine ⟨false, hfalse, ls0, by simpa using h0', ?_, ?_, ?_⟩
-        · rw [hdec, hlsEq]; simp
-        · rw [hdec]; exact hent
-        · intro l hl
-          rw [hdec, hlsEq] at hl
-          rcases List.mem_append.mp hl with hl0 | hlLit
-          · rw [hls0] at hl0
-            obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hl0
-            simpa [atomSlot_linMaxNegLit] using
-              linMaxConflict_lits_evalLit_false p coeffs is b view hsize bds hbds hWF t ht
-          · rw [List.mem_singleton.mp hlLit]
-            simpa [atomSlot, posBool] using domC_evalLit_posBool_compl
-              (d := view.doms.getD r DomC.empty) hfalse
-      · exfalso
-        obtain ⟨ls, hls, hdec, hent⟩ := linPlanOut_run_conflict p T _ _ _ h
-        rw [linLeReifDecidePlan_conflict_none r
-          (linTerms coeffs.toArray is.toArray bds) b] at hls
-        cases hls
+            (d := view.doms.getD r DomC.empty) hfalse
+    · exfalso
+      obtain ⟨ls, hls, hdec, hent⟩ := linPlanOut_run_conflict p T _ _ _ h
+      rw [linLeReifDecidePlan_conflict_none r
+        (linTerms coeffs.toArray is.toArray bds) b] at hls
+      cases hls
 
 theorem linPlanAppendLit_conflict_none {plan : LinPlan} {l : Literal}
     (h : (linPlanAppendLit plan l).conflict? = none) : plan.conflict? = none := by
@@ -248,91 +250,96 @@ theorem linLeReifOutWith_run_prune (p : CompiledProblem DomConstraint) (T : LitT
   unfold linLeReifOutWith at h
   dsimp only at h
   split at h
-  · cases h
+  · rename_i htrueCode
+    have htrue : (view.doms.getD r DomC.empty).evalLit (posBool r true) = some true :=
+      (DomC.evalPosBoolCode_eq_two_iff _ r).mp htrueCode
+    obtain ⟨hconf, _hne, hqfacts⟩ := linPlanOut_run_prune p T _ _ _ h
+    have hconfInner : (linLePlan (linTerms coeffs.toArray is.toArray bds) b).conflict? =
+        none := linPlanAppendLit_conflict_none hconf
+    have hnot := linLePlan_conflict_none_cases hconfInner
+    have hb : linTotalMin (linTerms coeffs.toArray is.toArray bds) ≤ b := by omega
+    refine ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, ?_⟩
+    intro q hq
+    obtain ⟨l, reason, hpr, hlit, hdec, hent⟩ := hqfacts q hq
+    obtain ⟨reason0, hpr0, hreason⟩ := linPlanAppendLit_prunes_mem hpr
+    have hpr0' : (l, reason0) ∈ linPrunes (linTerms coeffs.toArray is.toArray bds) b := by
+      unfold linLePlan at hpr0
+      split at hpr0
+      · simp at hpr0
+      · exact hpr0
+    refine ⟨l, reason, Or.inl ⟨true, htrue, l, reason0, hpr0, rfl, hreason⟩,
+      hlit, hdec, hent, ?_, ?_⟩
+    · exact linPrune_lit_evalLit_none p coeffs is b view hsize bds hbds hWF hb hpr0'
+    · intro q' hq' hne
+      rw [hreason] at hq'
+      rcases List.mem_append.mp hq' with hq0 | hqlit
+      · exact linPrune_other_lits_evalLit_false p coeffs is b view hsize bds hbds hWF
+          hpr0' q' hq0 hne
+      · rw [List.mem_singleton.mp hqlit]
+        simpa [atomSlot, posBool] using domC_evalLit_posBool_compl
+          (d := view.doms.getD r DomC.empty) htrue
   · split at h
-    · rename_i htrue
+    · rename_i _ hfalseCode
+      have hfalse : (view.doms.getD r DomC.empty).evalLit (posBool r true) = some false :=
+        (DomC.evalPosBoolCode_eq_one_iff _ r).mp hfalseCode
       obtain ⟨hconf, _hne, hqfacts⟩ := linPlanOut_run_prune p T _ _ _ h
-      have hconfInner : (linLePlan (linTerms coeffs.toArray is.toArray bds) b).conflict? =
-          none := linPlanAppendLit_conflict_none hconf
-      have hnot := linLePlan_conflict_none_cases hconfInner
-      have hb : linTotalMin (linTerms coeffs.toArray is.toArray bds) ≤ b := by omega
+      have hconfInner :
+          (linGePlan (linTerms coeffs.toArray is.toArray bds) (b + 1)).conflict? = none :=
+        linPlanAppendLit_conflict_none hconf
+      have hnot := linGePlan_conflict_none_cases hconfInner
+      have hb : b + 1 ≤ linTotalMax (linTerms coeffs.toArray is.toArray bds) := by omega
       refine ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, ?_⟩
       intro q hq
       obtain ⟨l, reason, hpr, hlit, hdec, hent⟩ := hqfacts q hq
       obtain ⟨reason0, hpr0, hreason⟩ := linPlanAppendLit_prunes_mem hpr
-      have hpr0' : (l, reason0) ∈ linPrunes (linTerms coeffs.toArray is.toArray bds) b := by
-        unfold linLePlan at hpr0
+      have hpr0' : (l, reason0) ∈
+          linPrunesGe (linTerms coeffs.toArray is.toArray bds) (b + 1) := by
+        unfold linGePlan at hpr0
         split at hpr0
         · simp at hpr0
         · exact hpr0
-      refine ⟨l, reason, Or.inl ⟨true, htrue, l, reason0, hpr0, rfl, hreason⟩,
+      refine ⟨l, reason, Or.inl ⟨false, hfalse, l, reason0, hpr0, rfl, hreason⟩,
         hlit, hdec, hent, ?_, ?_⟩
-      · exact linPrune_lit_evalLit_none p coeffs is b view hsize bds hbds hWF hb hpr0'
+      · exact linPruneGe_lit_evalLit_none p coeffs is (b + 1) view hsize bds hbds hWF hb hpr0'
       · intro q' hq' hne
         rw [hreason] at hq'
         rcases List.mem_append.mp hq' with hq0 | hqlit
-        · exact linPrune_other_lits_evalLit_false p coeffs is b view hsize bds hbds hWF
+        · exact linPruneGe_other_lits_evalLit_false p coeffs is (b + 1) view hsize bds hbds hWF
             hpr0' q' hq0 hne
         · rw [List.mem_singleton.mp hqlit]
           simpa [atomSlot, posBool] using domC_evalLit_posBool_compl
-            (d := view.doms.getD r DomC.empty) htrue
-    · split at h
-      · rename_i hfalse
-        obtain ⟨hconf, _hne, hqfacts⟩ := linPlanOut_run_prune p T _ _ _ h
-        have hconfInner :
-            (linGePlan (linTerms coeffs.toArray is.toArray bds) (b + 1)).conflict? = none :=
-          linPlanAppendLit_conflict_none hconf
-        have hnot := linGePlan_conflict_none_cases hconfInner
-        have hb : b + 1 ≤ linTotalMax (linTerms coeffs.toArray is.toArray bds) := by omega
-        refine ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, ?_⟩
-        intro q hq
-        obtain ⟨l, reason, hpr, hlit, hdec, hent⟩ := hqfacts q hq
-        obtain ⟨reason0, hpr0, hreason⟩ := linPlanAppendLit_prunes_mem hpr
-        have hpr0' : (l, reason0) ∈
-            linPrunesGe (linTerms coeffs.toArray is.toArray bds) (b + 1) := by
-          unfold linGePlan at hpr0
-          split at hpr0
-          · simp at hpr0
-          · exact hpr0
-        refine ⟨l, reason, Or.inl ⟨false, hfalse, l, reason0, hpr0, rfl, hreason⟩,
-          hlit, hdec, hent, ?_, ?_⟩
-        · exact linPruneGe_lit_evalLit_none p coeffs is (b + 1) view hsize bds hbds hWF hb hpr0'
+            (d := view.doms.getD r DomC.empty) hfalse
+    · rename_i hnot2 hnot1
+      have hdNone : (view.doms.getD r DomC.empty).evalLit (posBool r true) = none :=
+        domC_evalLit_posBool_none_of_not
+          (fun ht => hnot2 ((DomC.evalPosBoolCode_eq_two_iff _ r).mpr ht))
+          (fun hf => hnot1 ((DomC.evalPosBoolCode_eq_one_iff _ r).mpr hf))
+      obtain ⟨hconf, _hne, hqfacts⟩ := linPlanOut_run_prune p T _ _ _ h
+      refine ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, ?_⟩
+      intro q hq
+      obtain ⟨l, reason, hpr, hlit, hdec, hent⟩ := hqfacts q hq
+      rcases linLeReifDecidePlan_prunes_cases hpr with
+        ⟨hmax, hl, hr⟩ | ⟨hmin, hl, hr⟩
+      · refine ⟨l, reason, Or.inr ⟨hdNone, hpr⟩, hlit, hdec, hent, ?_, ?_⟩
+        · rw [hl]
+          exact domC_evalLit_posBool_none_of_none hdNone (b := true)
         · intro q' hq' hne
-          rw [hreason] at hq'
+          rw [hr] at hq'
           rcases List.mem_append.mp hq' with hq0 | hqlit
-          · exact linPruneGe_other_lits_evalLit_false p coeffs is (b + 1) view hsize bds hbds hWF
-              hpr0' q' hq0 hne
-          · rw [List.mem_singleton.mp hqlit]
-            simpa [atomSlot, posBool] using domC_evalLit_posBool_compl
-              (d := view.doms.getD r DomC.empty) hfalse
-      · have hdNone : (view.doms.getD r DomC.empty).evalLit (posBool r true) = none :=
-          domC_evalLit_posBool_none_of_not (by assumption) (by assumption)
-        obtain ⟨hconf, _hne, hqfacts⟩ := linPlanOut_run_prune p T _ _ _ h
-        refine ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, ?_⟩
-        intro q hq
-        obtain ⟨l, reason, hpr, hlit, hdec, hent⟩ := hqfacts q hq
-        rcases linLeReifDecidePlan_prunes_cases hpr with
-          ⟨hmax, hl, hr⟩ | ⟨hmin, hl, hr⟩
-        · refine ⟨l, reason, Or.inr ⟨hdNone, hpr⟩, hlit, hdec, hent, ?_, ?_⟩
-          · rw [hl]
-            exact domC_evalLit_posBool_none_of_none hdNone (b := true)
-          · intro q' hq' hne
-            rw [hr] at hq'
-            rcases List.mem_append.mp hq' with hq0 | hqlit
-            · obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hq0
-              simpa [atomSlot_linMaxNegLit] using
-                linMaxConflict_lits_evalLit_false p coeffs is b view hsize bds hbds hWF t ht
-            · exact absurd (List.mem_singleton.mp hqlit) (by rw [hl] at hne; exact hne)
-        · refine ⟨l, reason, Or.inr ⟨hdNone, hpr⟩, hlit, hdec, hent, ?_, ?_⟩
-          · rw [hl]
-            exact domC_evalLit_posBool_none_of_none hdNone (b := false)
-          · intro q' hq' hne
-            rw [hr] at hq'
-            rcases List.mem_append.mp hq' with hq0 | hqlit
-            · obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hq0
-              simpa [atomSlot_linMinNegLit] using
-                linConflict_lits_evalLit_false p coeffs is b view hsize bds hbds hWF t ht
-            · exact absurd (List.mem_singleton.mp hqlit) (by rw [hl] at hne; exact hne)
+          · obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hq0
+            simpa [atomSlot_linMaxNegLit] using
+              linMaxConflict_lits_evalLit_false p coeffs is b view hsize bds hbds hWF t ht
+          · exact absurd (List.mem_singleton.mp hqlit) (by rw [hl] at hne; exact hne)
+      · refine ⟨l, reason, Or.inr ⟨hdNone, hpr⟩, hlit, hdec, hent, ?_, ?_⟩
+        · rw [hl]
+          exact domC_evalLit_posBool_none_of_none hdNone (b := false)
+        · intro q' hq' hne
+          rw [hr] at hq'
+          rcases List.mem_append.mp hq' with hq0 | hqlit
+          · obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hq0
+            simpa [atomSlot_linMinNegLit] using
+              linConflict_lits_evalLit_false p coeffs is b view hsize bds hbds hWF t ht
+          · exact absurd (List.mem_singleton.mp hqlit) (by rw [hl] at hne; exact hne)
 
 theorem linEqReifOutWith_run_conflict (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat) (view : EngineView)
@@ -359,7 +366,9 @@ theorem linEqReifOutWith_run_conflict (p : CompiledProblem DomConstraint) (T : L
   unfold linEqReifOutWith at h
   dsimp only at h
   split at h
-  · rename_i htrue
+  · rename_i htrueCode
+    have htrue : (view.doms.getD r DomC.empty).evalLit (posBool r true) = some true :=
+      (DomC.evalPosBoolCode_eq_two_iff _ r).mp htrueCode
     obtain ⟨ls, hls, hdec, hent⟩ := linPlanOut_run_conflict p T _ _ _ h
     obtain ⟨ls0, h0, hlsEq⟩ := linPlanAppendLit_conf_mem hls
     have h0' : (linEqPlan (linTerms coeffs.toArray is.toArray bds) b).conflict? =
@@ -383,7 +392,9 @@ theorem linEqReifOutWith_run_conflict (p : CompiledProblem DomConstraint) (T : L
         simpa [atomSlot, posBool] using domC_evalLit_posBool_compl
           (d := view.doms.getD r DomC.empty) htrue
   · split at h
-    · rename_i hfalse
+    · rename_i _ hfalseCode
+      have hfalse : (view.doms.getD r DomC.empty).evalLit (posBool r true) = some false :=
+        (DomC.evalPosBoolCode_eq_one_iff _ r).mp hfalseCode
       obtain ⟨ls, hls, hdec, hent⟩ := linPlanOut_run_conflict p T _ _ _ h
       obtain ⟨ls0, h0, hlsEq⟩ := linPlanAppendLit_conf_mem hls
       have h0' : (linNePlan (linTerms coeffs.toArray is.toArray bds) b
@@ -445,7 +456,9 @@ theorem linEqReifOutWith_run_prune (p : CompiledProblem DomConstraint) (T : LitT
   unfold linEqReifOutWith at h
   dsimp only at h
   split at h
-  · rename_i htrue
+  · rename_i htrueCode
+    have htrue : (view.doms.getD r DomC.empty).evalLit (posBool r true) = some true :=
+      (DomC.evalPosBoolCode_eq_two_iff _ r).mp htrueCode
     obtain ⟨hconf, _hne, hqfacts⟩ := linPlanOut_run_prune p T _ _ _ h
     have hconfInner : (linEqPlan (linTerms coeffs.toArray is.toArray bds) b).conflict? =
         none := linPlanAppendLit_conflict_none hconf
@@ -474,7 +487,9 @@ theorem linEqReifOutWith_run_prune (p : CompiledProblem DomConstraint) (T : LitT
         simpa [atomSlot, posBool] using domC_evalLit_posBool_compl
           (d := view.doms.getD r DomC.empty) htrue
   · split at h
-    · rename_i hfalse
+    · rename_i _ hfalseCode
+      have hfalse : (view.doms.getD r DomC.empty).evalLit (posBool r true) = some false :=
+        (DomC.evalPosBoolCode_eq_one_iff _ r).mp hfalseCode
       obtain ⟨hconf, _hne, hqfacts⟩ := linPlanOut_run_prune p T _ _ _ h
       refine ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, ?_⟩
       intro q hq
@@ -514,8 +529,11 @@ theorem linEqReifOutWith_run_prune (p : CompiledProblem DomConstraint) (T : LitT
         · rw [List.mem_singleton.mp hqlit]
           simpa [atomSlot, posBool] using domC_evalLit_posBool_compl
             (d := view.doms.getD r DomC.empty) hfalse
-    · have hdNone : (view.doms.getD r DomC.empty).evalLit (posBool r true) = none :=
-        domC_evalLit_posBool_none_of_not (by assumption) (by assumption)
+    · rename_i hnot2 hnot1
+      have hdNone : (view.doms.getD r DomC.empty).evalLit (posBool r true) = none :=
+        domC_evalLit_posBool_none_of_not
+          (fun ht => hnot2 ((DomC.evalPosBoolCode_eq_two_iff _ r).mpr ht))
+          (fun hf => hnot1 ((DomC.evalPosBoolCode_eq_one_iff _ r).mpr hf))
       obtain ⟨hconf, _hne, hqfacts⟩ := linPlanOut_run_prune p T _ _ _ h
       refine ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, ?_⟩
       intro q hq
@@ -582,7 +600,9 @@ theorem linNeReifOutWith_run_conflict (p : CompiledProblem DomConstraint) (T : L
   unfold linNeReifOutWith at h
   dsimp only at h
   split at h
-  · rename_i htrue
+  · rename_i htrueCode
+    have htrue : (view.doms.getD r DomC.empty).evalLit (posBool r true) = some true :=
+      (DomC.evalPosBoolCode_eq_two_iff _ r).mp htrueCode
     obtain ⟨ls, hls, hdec, hent⟩ := linPlanOut_run_conflict p T _ _ _ h
     obtain ⟨ls0, h0, hlsEq⟩ := linPlanAppendLit_conf_mem hls
     have h0' : (linNePlan (linTerms coeffs.toArray is.toArray bds) b
@@ -609,7 +629,9 @@ theorem linNeReifOutWith_run_conflict (p : CompiledProblem DomConstraint) (T : L
         simpa [atomSlot, posBool] using domC_evalLit_posBool_compl
           (d := view.doms.getD r DomC.empty) htrue
   · split at h
-    · rename_i hfalse
+    · rename_i _ hfalseCode
+      have hfalse : (view.doms.getD r DomC.empty).evalLit (posBool r true) = some false :=
+        (DomC.evalPosBoolCode_eq_one_iff _ r).mp hfalseCode
       obtain ⟨ls, hls, hdec, hent⟩ := linPlanOut_run_conflict p T _ _ _ h
       obtain ⟨ls0, h0, hlsEq⟩ := linPlanAppendLit_conf_mem hls
       have h0' : (linEqPlan (linTerms coeffs.toArray is.toArray bds) b).conflict? =
@@ -668,7 +690,9 @@ theorem linNeReifOutWith_run_prune (p : CompiledProblem DomConstraint) (T : LitT
   unfold linNeReifOutWith at h
   dsimp only at h
   split at h
-  · rename_i htrue
+  · rename_i htrueCode
+    have htrue : (view.doms.getD r DomC.empty).evalLit (posBool r true) = some true :=
+      (DomC.evalPosBoolCode_eq_two_iff _ r).mp htrueCode
     obtain ⟨hconf, _hne, hqfacts⟩ := linPlanOut_run_prune p T _ _ _ h
     refine ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, ?_⟩
     intro q hq
@@ -707,7 +731,9 @@ theorem linNeReifOutWith_run_prune (p : CompiledProblem DomConstraint) (T : LitT
         simpa [atomSlot, posBool] using domC_evalLit_posBool_compl
           (d := view.doms.getD r DomC.empty) htrue
   · split at h
-    · rename_i hfalse
+    · rename_i _ hfalseCode
+      have hfalse : (view.doms.getD r DomC.empty).evalLit (posBool r true) = some false :=
+        (DomC.evalPosBoolCode_eq_one_iff _ r).mp hfalseCode
       obtain ⟨hconf, _hne, hqfacts⟩ := linPlanOut_run_prune p T _ _ _ h
       have hconfInner : (linEqPlan (linTerms coeffs.toArray is.toArray bds) b).conflict? =
           none := linPlanAppendLit_conflict_none hconf
@@ -735,8 +761,11 @@ theorem linNeReifOutWith_run_prune (p : CompiledProblem DomConstraint) (T : LitT
         · rw [List.mem_singleton.mp hqlit]
           simpa [atomSlot, posBool] using domC_evalLit_posBool_compl
             (d := view.doms.getD r DomC.empty) hfalse
-    · have hdNone : (view.doms.getD r DomC.empty).evalLit (posBool r true) = none :=
-        domC_evalLit_posBool_none_of_not (by assumption) (by assumption)
+    · rename_i hnot2 hnot1
+      have hdNone : (view.doms.getD r DomC.empty).evalLit (posBool r true) = none :=
+        domC_evalLit_posBool_none_of_not
+          (fun ht => hnot2 ((DomC.evalPosBoolCode_eq_two_iff _ r).mpr ht))
+          (fun hf => hnot1 ((DomC.evalPosBoolCode_eq_one_iff _ r).mpr hf))
       obtain ⟨hconf, _hne, hqfacts⟩ := linPlanOut_run_prune p T _ _ _ h
       refine ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, ?_⟩
       intro q hq
@@ -778,6 +807,38 @@ theorem linNeReifOutWith_run_prune (p : CompiledProblem DomConstraint) (T : LitT
                 linMaxConflict_lits_evalLit_false p coeffs is b view hsize bds hbds hWF t ht
           · exact absurd (List.mem_singleton.mp hqlit) (by rw [hl] at hne; exact hne)
 
+@[inline] private def linEqReifCanSkip (doms : Array DomC) (cs : Array Int)
+    (slots : Array Nat) (b : Int) (r : Nat) : Bool :=
+  let rc := if hr : r < doms.size then doms[r].evalPosBoolCode else 0
+  if rc == 2 then linSkipScan doms cs slots b 2
+  else if rc == 1 then linNeCanSkip doms cs slots b
+  else linSkipScan doms cs slots b 4
+
+/-- Packed payload for reified linear propagators so their closures capture
+one single object (`lean_apply_1` 1-arg fast path). -/
+structure LinReifPropCtx where
+  cs : Array Int
+  slots : Array Nat
+  b : Int
+  r : Nat
+
+@[noinline] def linEqReifRun (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat)
+    (hmem : DomConstraint.linEqReif coeffs is b r ∈ p.constraints)
+    (ctx : LinReifPropCtx) (hcs : ctx.cs = coeffs.toArray) (hslots : ctx.slots = is.toArray)
+    (hb : ctx.b = b) (hr : ctx.r = r)
+    (hsize : ctx.cs.size = ctx.slots.size) (hslotsInt : slotsIntB p is = true)
+    (view : EngineView) : PropOut p T :=
+  if linEqReifCanSkip view.doms ctx.cs ctx.slots ctx.b ctx.r then .fix
+  else
+    match hbds : linExtractBounds view.doms ctx.slots with
+    | none => .fix
+    | some bds =>
+        if _hguard : viewIntKindB view ctx.slots = true then
+          linEqReifOutArr p T coeffs is ctx.cs ctx.slots ctx.b ctx.r view hcs hslots
+            (hb ▸ hr ▸ hmem) hsize bds hbds hslotsInt
+        else .fix
+
 /-- Membership-explicit bounded linear equality reification propagator. -/
 def linEqReifPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat)
@@ -786,20 +847,23 @@ def linEqReifPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
   let cs := coeffs.toArray
   let slots := is.toArray
   let hslots := slotsIntB p is
-  { vars := (dcSlotsFull dc).toArray
-    events := slots.map (fun s => (s, .bounds)) ++ #[(r, .fix)]
-    run := fun view =>
-      if hsize : cs.size = slots.size then
-        match hbds : linExtractBounds view.doms slots with
-        | none => .fix
-        | some bds =>
-            if _hslots : hslots = true then
-              if _hguard : viewIntKindB view slots = true then
-                linEqReifOutWith p T coeffs is b r view hmem hsize bds hbds _hslots
-              else .fix
-            else .fix
-      else
-        .fix }
+  let vars := (dcSlotsFull dc).toArray
+  let events := slots.map (fun s => (s, .bounds)) ++ #[(r, .fix)]
+  if hsize : cs.size = slots.size then
+    if _hslots : hslots = true then
+      let ctx : LinReifPropCtx := ⟨cs, slots, b, r⟩
+      { vars := vars
+        events := events
+        run := fun view => linEqReifRun p T coeffs is b r hmem ctx rfl rfl rfl rfl hsize _hslots view }
+    else { vars := vars, events := events, run := fun _ => .fix }
+  else { vars := vars, events := events, run := fun _ => .fix }
+
+@[simp] theorem linEqReifPropWith_vars (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat)
+    (hmem : DomConstraint.linEqReif coeffs is b r ∈ p.constraints) :
+    (linEqReifPropWith p T coeffs is b r hmem).vars =
+      (dcSlotsFull (DomConstraint.linEqReif coeffs is b r)).toArray := by
+  unfold linEqReifPropWith; dsimp only; split <;> (try split) <;> rfl
 
 theorem linEqReifPropWith_run_conflict (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat) (view : EngineView)
@@ -825,24 +889,21 @@ theorem linEqReifPropWith_run_conflict (p : CompiledProblem DomConstraint) (T : 
   unfold linEqReifPropWith at h
   dsimp only at h
   by_cases hsize' : coeffs.toArray.size = is.toArray.size
-  · rw [dif_pos hsize'] at h
+  · rw [dif_pos hsize', dif_pos hslots] at h
+    unfold linEqReifRun at h
+    dsimp only at h
     split at h
     · cases h
-    · rename_i bds hbds
-      by_cases hslots' : slotsIntB p is = true
-      · rw [dif_pos hslots'] at h
-        by_cases hguard' : viewIntKindB view is.toArray = true
-        · rw [dif_pos hguard'] at h
-          obtain ⟨rb, hrb, hls0⟩ :=
-            linEqReifOutWith_run_conflict p T coeffs is b r view hmem hsize' bds hbds
-              hslots' hWF hguard' h
-          obtain ⟨ls0, hls, hdec, hent, hfalse⟩ := hls0
-          exact ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, rb, hrb,
-            ⟨⟨ls0, hls, hdec⟩, hent, hfalse⟩⟩
-        · rw [dif_neg hguard'] at h
-          cases h
-      · rw [dif_neg hslots'] at h
-        cases h
+    · split at h
+      · cases h
+      · rename_i bds hbds
+        rw [linEqReifOutArr_eq] at h
+        obtain ⟨rb, hrb, hls0⟩ :=
+          linEqReifOutWith_run_conflict p T coeffs is b r view hmem hsize' bds hbds
+            hslots hWF hguard h
+        obtain ⟨ls0, hls, hdec, hent, hfalse⟩ := hls0
+        exact ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, rb, hrb,
+          ⟨⟨ls0, hls, hdec⟩, hent, hfalse⟩⟩
   · rw [dif_neg hsize'] at h
     cases h
 
@@ -874,22 +935,19 @@ theorem linEqReifPropWith_run_prune (p : CompiledProblem DomConstraint) (T : Lit
   unfold linEqReifPropWith at h
   dsimp only at h
   by_cases hsize' : coeffs.toArray.size = is.toArray.size
-  · rw [dif_pos hsize'] at h
+  · rw [dif_pos hsize', dif_pos hslots] at h
+    unfold linEqReifRun at h
+    dsimp only at h
     split at h
     · cases h
-    · rename_i bds hbds
-      by_cases hslots' : slotsIntB p is = true
-      · rw [dif_pos hslots'] at h
-        by_cases hguard' : viewIntKindB view is.toArray = true
-        · rw [dif_pos hguard'] at h
-          obtain ⟨bds', terms, hbds', hterms, hq⟩ :=
-            linEqReifOutWith_run_prune p T coeffs is b r view hmem hsize' bds hbds
-              hslots' hWF hguard' h
-          exact ⟨bds', terms, hbds', hterms, hq⟩
-        · rw [dif_neg hguard'] at h
-          cases h
-      · rw [dif_neg hslots'] at h
-        cases h
+    · split at h
+      · cases h
+      · rename_i bds hbds
+        rw [linEqReifOutArr_eq] at h
+        obtain ⟨bds', terms, hbds', hterms, hq⟩ :=
+          linEqReifOutWith_run_prune p T coeffs is b r view hmem hsize' bds hbds
+            hslots hWF hguard h
+        exact ⟨bds', terms, hbds', hterms, hq⟩
   · rw [dif_neg hsize'] at h
     cases h
 
@@ -971,6 +1029,30 @@ theorem linEqReifPropWith_run_fix_of_size_ne (p : CompiledProblem DomConstraint)
     simpa using hsize
   rw [dif_neg hne]
 
+@[inline] private def linLeReifCanSkip (doms : Array DomC) (cs : Array Int)
+    (slots : Array Nat) (b : Int) (r : Nat) : Bool :=
+  let rc := if hr : r < doms.size then doms[r].evalPosBoolCode else 0
+  if rc == 2 then linSkipScan doms cs slots b 0
+  else if rc == 1 then linSkipScan doms cs slots (b + 1) 1
+  else linSkipScan doms cs slots b 3
+
+@[noinline] def linLeReifRun (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat)
+    (hmem : DomConstraint.linLeReif coeffs is b r ∈ p.constraints)
+    (ctx : LinReifPropCtx) (hcs : ctx.cs = coeffs.toArray) (hslots : ctx.slots = is.toArray)
+    (hb : ctx.b = b) (hr : ctx.r = r)
+    (hsize : ctx.cs.size = ctx.slots.size) (hslotsInt : slotsIntB p is = true)
+    (view : EngineView) : PropOut p T :=
+  if linLeReifCanSkip view.doms ctx.cs ctx.slots ctx.b ctx.r then .fix
+  else
+    match hbds : linExtractBounds view.doms ctx.slots with
+    | none => .fix
+    | some bds =>
+        if _hguard : viewIntKindB view ctx.slots = true then
+          linLeReifOutArr p T coeffs is ctx.cs ctx.slots ctx.b ctx.r view hcs hslots
+            (hb ▸ hr ▸ hmem) hsize bds hbds hslotsInt
+        else .fix
+
 /-- Membership-explicit bounded linear inequality reification propagator. -/
 def linLeReifPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat)
@@ -979,26 +1061,23 @@ def linLeReifPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
   let cs := coeffs.toArray
   let slots := is.toArray
   let hslots := slotsIntB p is
-  { vars := (dcSlotsFull dc).toArray
-    events := slots.map (fun s => (s, .bounds)) ++ #[(r, .fix)]
-    run := fun view =>
-      if hsize : cs.size = slots.size then
-        let d := view.doms.getD r DomC.empty
-        match linTotals view.doms cs slots with
-        | none => .fix
-        | some (tmin, tmax) =>
-          if linRowSkipTotalsB d r tmin tmax b then .fix
-          else
-            match hbds : linExtractBounds view.doms slots with
-            | none => .fix
-            | some bds =>
-                if _hslots : hslots = true then
-                  if _hguard : viewIntKindB view slots = true then
-                    linLeReifOutWith p T coeffs is b r view hmem hsize bds hbds _hslots
-                  else .fix
-                else .fix
-      else
-        .fix }
+  let vars := (dcSlotsFull dc).toArray
+  let events := slots.map (fun s => (s, .bounds)) ++ #[(r, .fix)]
+  if hsize : cs.size = slots.size then
+    if _hslots : hslots = true then
+      let ctx : LinReifPropCtx := ⟨cs, slots, b, r⟩
+      { vars := vars
+        events := events
+        run := fun view => linLeReifRun p T coeffs is b r hmem ctx rfl rfl rfl rfl hsize _hslots view }
+    else { vars := vars, events := events, run := fun _ => .fix }
+  else { vars := vars, events := events, run := fun _ => .fix }
+
+@[simp] theorem linLeReifPropWith_vars (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat)
+    (hmem : DomConstraint.linLeReif coeffs is b r ∈ p.constraints) :
+    (linLeReifPropWith p T coeffs is b r hmem).vars =
+      (dcSlotsFull (DomConstraint.linLeReif coeffs is b r)).toArray := by
+  unfold linLeReifPropWith; dsimp only; split <;> (try split) <;> rfl
 
 theorem linLeReifPropWith_run_conflict (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat) (view : EngineView)
@@ -1022,21 +1101,21 @@ theorem linLeReifPropWith_run_conflict (p : CompiledProblem DomConstraint) (T : 
   unfold linLeReifPropWith at h
   dsimp only at h
   by_cases hsize' : coeffs.toArray.size = is.toArray.size
-  · rw [dif_pos hsize'] at h
+  · rw [dif_pos hsize', dif_pos hslots] at h
+    unfold linLeReifRun at h
+    dsimp only at h
     split at h
     · cases h
-    · rename_i tmin tmax htot
-      split at h
+    · split at h
       · cases h
-      · split at h
-        · cases h
-        · rename_i bds hbds
-          obtain ⟨rb, hrb, hls0⟩ :=
-            linLeReifOutWith_run_conflict p T coeffs is b r view hmem hsize' bds hbds
-              hslots hWF hguard h
-          obtain ⟨ls0, hls, hdec, hent, hfalse⟩ := hls0
-          exact ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, rb, hrb,
-            ⟨ls0, hls, hdec, hent, hfalse⟩⟩
+      · rename_i bds hbds
+        rw [linLeReifOutArr_eq] at h
+        obtain ⟨rb, hrb, hls0⟩ :=
+          linLeReifOutWith_run_conflict p T coeffs is b r view hmem hsize' bds hbds
+            hslots hWF hguard h
+        obtain ⟨ls0, hls, hdec, hent, hfalse⟩ := hls0
+        exact ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, rb, hrb,
+          ⟨ls0, hls, hdec, hent, hfalse⟩⟩
   · rw [dif_neg hsize'] at h
     cases h
 
@@ -1066,19 +1145,19 @@ theorem linLeReifPropWith_run_prune (p : CompiledProblem DomConstraint) (T : Lit
   unfold linLeReifPropWith at h
   dsimp only at h
   by_cases hsize' : coeffs.toArray.size = is.toArray.size
-  · rw [dif_pos hsize'] at h
+  · rw [dif_pos hsize', dif_pos hslots] at h
+    unfold linLeReifRun at h
+    dsimp only at h
     split at h
     · cases h
-    · rename_i tmin tmax htot
-      split at h
+    · split at h
       · cases h
-      · split at h
-        · cases h
-        · rename_i bds hbds
-          obtain ⟨bds', terms, hbds', hterms, hq⟩ :=
-            linLeReifOutWith_run_prune p T coeffs is b r view hmem hsize' bds hbds
-              hslots hWF hguard h
-          exact ⟨bds', terms, hbds', hterms, hq⟩
+      · rename_i bds hbds
+        rw [linLeReifOutArr_eq] at h
+        obtain ⟨bds', terms, hbds', hterms, hq⟩ :=
+          linLeReifOutWith_run_prune p T coeffs is b r view hmem hsize' bds hbds
+            hslots hWF hguard h
+        exact ⟨bds', terms, hbds', hterms, hq⟩
   · rw [dif_neg hsize'] at h
     cases h
 
@@ -1162,6 +1241,30 @@ theorem linLeReifPropWith_run_fix_of_size_ne (p : CompiledProblem DomConstraint)
     simpa using hsize
   rw [dif_neg hne]
 
+@[inline] private def linNeReifCanSkip (doms : Array DomC) (cs : Array Int)
+    (slots : Array Nat) (b : Int) (r : Nat) : Bool :=
+  let rc := if hr : r < doms.size then doms[r].evalPosBoolCode else 0
+  if rc == 2 then linNeCanSkip doms cs slots b
+  else if rc == 1 then linSkipScan doms cs slots b 2
+  else linSkipScan doms cs slots b 4
+
+@[noinline] def linNeReifRun (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat)
+    (hmem : DomConstraint.linNeReif coeffs is b r ∈ p.constraints)
+    (ctx : LinReifPropCtx) (hcs : ctx.cs = coeffs.toArray) (hslots : ctx.slots = is.toArray)
+    (hb : ctx.b = b) (hr : ctx.r = r)
+    (hsize : ctx.cs.size = ctx.slots.size) (hslotsInt : slotsIntB p is = true)
+    (view : EngineView) : PropOut p T :=
+  if linNeReifCanSkip view.doms ctx.cs ctx.slots ctx.b ctx.r then .fix
+  else
+    match hbds : linExtractBounds view.doms ctx.slots with
+    | none => .fix
+    | some bds =>
+        if _hguard : viewIntKindB view ctx.slots = true then
+          linNeReifOutArr p T coeffs is ctx.cs ctx.slots ctx.b ctx.r view hcs hslots
+            (hb ▸ hr ▸ hmem) hsize bds hbds hslotsInt
+        else .fix
+
 /-- Membership-explicit bounded linear disequality reification propagator. -/
 def linNeReifPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat)
@@ -1170,20 +1273,23 @@ def linNeReifPropWith (p : CompiledProblem DomConstraint) (T : LitTable)
   let cs := coeffs.toArray
   let slots := is.toArray
   let hslots := slotsIntB p is
-  { vars := (dcSlotsFull dc).toArray
-    events := slots.map (fun s => (s, .bounds)) ++ #[(r, .fix)]
-    run := fun view =>
-      if hsize : cs.size = slots.size then
-        match hbds : linExtractBounds view.doms slots with
-        | none => .fix
-        | some bds =>
-            if _hslots : hslots = true then
-              if _hguard : viewIntKindB view slots = true then
-                linNeReifOutWith p T coeffs is b r view hmem hsize bds hbds _hslots
-              else .fix
-            else .fix
-      else
-        .fix }
+  let vars := (dcSlotsFull dc).toArray
+  let events := slots.map (fun s => (s, .bounds)) ++ #[(r, .fix)]
+  if hsize : cs.size = slots.size then
+    if _hslots : hslots = true then
+      let ctx : LinReifPropCtx := ⟨cs, slots, b, r⟩
+      { vars := vars
+        events := events
+        run := fun view => linNeReifRun p T coeffs is b r hmem ctx rfl rfl rfl rfl hsize _hslots view }
+    else { vars := vars, events := events, run := fun _ => .fix }
+  else { vars := vars, events := events, run := fun _ => .fix }
+
+@[simp] theorem linNeReifPropWith_vars (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat)
+    (hmem : DomConstraint.linNeReif coeffs is b r ∈ p.constraints) :
+    (linNeReifPropWith p T coeffs is b r hmem).vars =
+      (dcSlotsFull (DomConstraint.linNeReif coeffs is b r)).toArray := by
+  unfold linNeReifPropWith; dsimp only; split <;> (try split) <;> rfl
 
 theorem linNeReifPropWith_run_conflict (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (r : Nat) (view : EngineView)
@@ -1208,24 +1314,21 @@ theorem linNeReifPropWith_run_conflict (p : CompiledProblem DomConstraint) (T : 
   unfold linNeReifPropWith at h
   dsimp only at h
   by_cases hsize' : coeffs.toArray.size = is.toArray.size
-  · rw [dif_pos hsize'] at h
+  · rw [dif_pos hsize', dif_pos hslots] at h
+    unfold linNeReifRun at h
+    dsimp only at h
     split at h
     · cases h
-    · rename_i bds hbds
-      by_cases hslots' : slotsIntB p is = true
-      · rw [dif_pos hslots'] at h
-        by_cases hguard' : viewIntKindB view is.toArray = true
-        · rw [dif_pos hguard'] at h
-          obtain ⟨rb, hrb, hls0⟩ :=
-            linNeReifOutWith_run_conflict p T coeffs is b r view hmem hsize' bds hbds
-              hslots' hWF hguard' h
-          obtain ⟨ls0, hls, hdec, hent, hfalse⟩ := hls0
-          exact ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, rb, hrb,
-            ⟨ls0, hls, hdec, hent, hfalse⟩⟩
-        · rw [dif_neg hguard'] at h
-          cases h
-      · rw [dif_neg hslots'] at h
-        cases h
+    · split at h
+      · cases h
+      · rename_i bds hbds
+        rw [linNeReifOutArr_eq] at h
+        obtain ⟨rb, hrb, hls0⟩ :=
+          linNeReifOutWith_run_conflict p T coeffs is b r view hmem hsize' bds hbds
+            hslots hWF hguard h
+        obtain ⟨ls0, hls, hdec, hent, hfalse⟩ := hls0
+        exact ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, rb, hrb,
+          ⟨ls0, hls, hdec, hent, hfalse⟩⟩
   · rw [dif_neg hsize'] at h
     cases h
 
@@ -1257,22 +1360,19 @@ theorem linNeReifPropWith_run_prune (p : CompiledProblem DomConstraint) (T : Lit
   unfold linNeReifPropWith at h
   dsimp only at h
   by_cases hsize' : coeffs.toArray.size = is.toArray.size
-  · rw [dif_pos hsize'] at h
+  · rw [dif_pos hsize', dif_pos hslots] at h
+    unfold linNeReifRun at h
+    dsimp only at h
     split at h
     · cases h
-    · rename_i bds hbds
-      by_cases hslots' : slotsIntB p is = true
-      · rw [dif_pos hslots'] at h
-        by_cases hguard' : viewIntKindB view is.toArray = true
-        · rw [dif_pos hguard'] at h
-          obtain ⟨bds', terms, hbds', hterms, hq⟩ :=
-            linNeReifOutWith_run_prune p T coeffs is b r view hmem hsize' bds hbds
-              hslots' hWF hguard' h
-          exact ⟨bds', terms, hbds', hterms, hq⟩
-        · rw [dif_neg hguard'] at h
-          cases h
-      · rw [dif_neg hslots'] at h
-        cases h
+    · split at h
+      · cases h
+      · rename_i bds hbds
+        rw [linNeReifOutArr_eq] at h
+        obtain ⟨bds', terms, hbds', hterms, hq⟩ :=
+          linNeReifOutWith_run_prune p T coeffs is b r view hmem hsize' bds hbds
+            hslots hWF hguard h
+        exact ⟨bds', terms, hbds', hterms, hq⟩
   · rw [dif_neg hsize'] at h
     cases h
 

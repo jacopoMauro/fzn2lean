@@ -551,11 +551,102 @@ theorem seedEntailed (p : CompiledProblem DomConstraint) {c : Clause}
   fun _a _ha hacc =>
     seedClauses_entailed (fun dc hdc => List.all_eq_true.mp hacc dc hdc) c hc
 
+private theorem eclause_ofLits_congr {p : CompiledProblem DomConstraint} {T : LitTable}
+    {l1 l2 : Array PLit} {h1 : Entailed p (T.decodeClause l1)} {h2 : Entailed p (T.decodeClause l2)}
+    (h : l1 = l2) : EClause.ofLits p T l1 h1 = EClause.ofLits p T l2 h2 := by
+  subst h; rfl
+
+/-- Unpacked seed-clause insertion threading `(lits, lookup, neg, boolIdx, db)` directly
+without per-clause `List.toArray` or `EngineState` repacks. -/
+private def addSeedClausesFromGo (p : CompiledProblem DomConstraint) (T : LitTable)
+    (cs : List {c : Clause // c ∈ seedClauses p.constraints})
+    (lits : Array Literal) (lookup : Std.HashMap Literal Nat) (neg boolIdx : Array Nat)
+    (db : ClauseDB p T) : LitTable × ClauseDB p T :=
+  match cs with
+  | [] => (⟨lits, lookup, neg, boolIdx⟩, db)
+  | x :: rest =>
+      let res := LitTable.internListFast x.1 #[] lits lookup neg boolIdx
+      let e := EClause.ofLits p T res.1 (by
+        have h1 : res = LitTable.internArray ⟨lits, lookup, neg, boolIdx⟩ x.1.toArray := by
+          rw [← LitTable.internArrayFast_eq, LitTable.internArrayFast]
+        have h' := LitTable.decodeClause_internArray_snd
+          (T := ⟨lits, lookup, neg, boolIdx⟩) (ls := x.1.toArray)
+        have hdec : T.decodeClause res.1 = x.1 := by
+          rw [h1]
+          change (LitTable.internArray ⟨lits, lookup, neg, boolIdx⟩ x.1.toArray).2.decodeClause
+            (LitTable.internArray ⟨lits, lookup, neg, boolIdx⟩ x.1.toArray).1 = x.1
+          simpa using h'
+        rw [hdec]
+        exact seedEntailed p x.2)
+      let (db', _) := db.add e
+      match res.2 with
+      | ⟨lits', lookup', neg', boolIdx'⟩ =>
+          addSeedClausesFromGo p T rest lits' lookup' neg' boolIdx' db'
+
 /-- Add every seed clause to the database. -/
 def addSeedClausesFrom (p : CompiledProblem DomConstraint) (T : LitTable)
     (cs : List {c : Clause // c ∈ seedClauses p.constraints})
     (st : EngineState p T) : EngineState p T :=
-  cs.foldl (fun st x => (addClauseDen p T st x.1 (seedEntailed p x.2)).1) st
+  match st with
+  | ⟨⟨lits, lookup, neg, boolIdx⟩, doms, trail, levelStart, level, changeIndex, db, reasons, reasonCap, props,
+      subs, queueHigh, queueLow, inQueue, activity, activityInc, activityHeap, phases,
+      restarts, lastRestartConflict, nextReduce, slotWeight, stats⟩ =>
+      let r := addSeedClausesFromGo p T cs lits lookup neg boolIdx db
+      ⟨r.1, doms, trail, levelStart, level, changeIndex, r.2, reasons, reasonCap, props,
+        subs, queueHigh, queueLow, inQueue, activity, activityInc, activityHeap, phases,
+        restarts, lastRestartConflict, nextReduce, slotWeight, stats⟩
+
+private theorem addSeedClausesFromGo_eq (p : CompiledProblem DomConstraint) (T : LitTable)
+    (cs : List {c : Clause // c ∈ seedClauses p.constraints}) (st : EngineState p T) :
+    (let r := addSeedClausesFromGo p T cs st.table.lits st.table.lookup st.table.neg st.table.boolIdx st.db
+     { st with table := r.1, db := r.2 }) =
+      cs.foldl (fun st x => (addClauseDen p T st x.1 (seedEntailed p x.2)).1) st := by
+  induction cs generalizing st with
+  | nil =>
+      cases st with
+      | mk tab => cases tab; rfl
+  | cons x rest ih =>
+      rw [List.foldl_cons]
+      unfold addSeedClausesFromGo
+      dsimp only
+      have hres : LitTable.internListFast x.1 #[] st.table.lits st.table.lookup st.table.neg st.table.boolIdx =
+          st.table.internArray x.1.toArray := by
+        rw [← LitTable.internArrayFast_eq, LitTable.internArrayFast]
+      have he : ∀ (hp1 : Entailed p (T.decodeClause (LitTable.internListFast x.1 #[] st.table.lits st.table.lookup st.table.neg st.table.boolIdx).1))
+          (hp2 : Entailed p (T.decodeClause (st.table.internArray x.1.toArray).1)),
+          EClause.ofLits p T (LitTable.internListFast x.1 #[] st.table.lits st.table.lookup st.table.neg st.table.boolIdx).1 hp1 =
+            EClause.ofLits p T (st.table.internArray x.1.toArray).1 hp2 := fun _ _ =>
+        eclause_ofLits_congr (congrArg Prod.fst hres)
+      have htab : (LitTable.internListFast x.1 #[] st.table.lits st.table.lookup st.table.neg st.table.boolIdx).2 =
+          (st.table.internArray x.1.toArray).2 := congrArg Prod.snd hres
+      have hstep :
+          (let res := LitTable.internListFast x.1 #[] st.table.lits st.table.lookup st.table.neg st.table.boolIdx
+           let e := EClause.ofLits p T res.1 (by
+             have h1 : res = LitTable.internArray ⟨st.table.lits, st.table.lookup, st.table.neg, st.table.boolIdx⟩ x.1.toArray := by
+               rw [← LitTable.internArrayFast_eq, LitTable.internArrayFast]
+             have h' := LitTable.decodeClause_internArray_snd
+               (T := ⟨st.table.lits, st.table.lookup, st.table.neg, st.table.boolIdx⟩) (ls := x.1.toArray)
+             have hdec : T.decodeClause res.1 = x.1 := by
+               rw [h1]
+               change (LitTable.internArray ⟨st.table.lits, st.table.lookup, st.table.neg, st.table.boolIdx⟩ x.1.toArray).2.decodeClause
+                 (LitTable.internArray ⟨st.table.lits, st.table.lookup, st.table.neg, st.table.boolIdx⟩ x.1.toArray).1 = x.1
+               simpa using h'
+             rw [hdec]
+             exact seedEntailed p x.2)
+           { st with table := res.2, db := (st.db.add e).1 }) =
+          (addClauseDen p T st x.1 (seedEntailed p x.2)).1 := by
+        unfold addClauseDen
+        dsimp only
+        rw [htab, he _ _]
+      rw [← hstep, ← ih]
+
+theorem addSeedClausesFrom_eq_foldl (p : CompiledProblem DomConstraint) (T : LitTable)
+    (cs : List {c : Clause // c ∈ seedClauses p.constraints}) (st : EngineState p T) :
+    addSeedClausesFrom p T cs st =
+      cs.foldl (fun st x => (addClauseDen p T st x.1 (seedEntailed p x.2)).1) st := by
+  rw [← addSeedClausesFromGo_eq]
+  cases st with
+  | mk tab => cases tab; rfl
 
 /-- Add all `bool_clause` seeds, then report the first live empty clause.
 Adding all seeds (rather than stopping at the first empty one) keeps the
@@ -619,7 +710,7 @@ theorem addSeedClausesFrom_doms (p : CompiledProblem DomConstraint) (T : LitTabl
     (cs : List {c : Clause // c ∈ seedClauses p.constraints})
     (st : EngineState p T) :
     (addSeedClausesFrom p T cs st).doms = st.doms := by
-  unfold addSeedClausesFrom
+  rw [addSeedClausesFrom_eq_foldl]
   induction cs generalizing st with
   | nil => rfl
   | cons x rest ih =>
@@ -630,7 +721,7 @@ theorem addSeedClausesFrom_histInv {init : Array DomC} {st : EngineState p T}
     (cs : List {c : Clause // c ∈ seedClauses p.constraints})
     (hh : HistInv init st) :
     HistInv init (addSeedClausesFrom p T cs st) := by
-  unfold addSeedClausesFrom
+  rw [addSeedClausesFrom_eq_foldl]
   induction cs generalizing st with
   | nil => exact hh
   | cons x rest ih =>
@@ -703,7 +794,7 @@ theorem addSeedClausesFrom_props (p : CompiledProblem DomConstraint) (T : LitTab
     (cs : List {c : Clause // c ∈ seedClauses p.constraints})
     (st : EngineState p T) :
     (addSeedClausesFrom p T cs st).props = st.props := by
-  unfold addSeedClausesFrom
+  rw [addSeedClausesFrom_eq_foldl]
   induction cs generalizing st with
   | nil => rfl
   | cons x rest ih =>
@@ -714,7 +805,7 @@ theorem addSeedClausesFrom_rootInv {p : CompiledProblem DomConstraint} {T : LitT
     {init : Array DomC} {st : EngineState p T} {cs : List {c : Clause // c ∈ seedClauses p.constraints}}
     (h : RootInv p T init st) :
     RootInv p T init (addSeedClausesFrom p T cs st) := by
-  unfold addSeedClausesFrom
+  rw [addSeedClausesFrom_eq_foldl]
   induction cs generalizing st with
   | nil => exact h
   | cons x rest ih =>
@@ -769,11 +860,28 @@ def initStateBase (p : CompiledProblem DomConstraint) (T : LitTable)
     stats := {} }
 
 /-- The state construction after domain conversion: register the
-propagators/subscribers and enqueue them. -/
+propagators/subscribers and enqueue them via unpacked loops. -/
 def initStateCore (p : CompiledProblem DomConstraint) (T : LitTable)
     (doms : Array DomC) (props : Array (PropV2 p T)) : EngineState p T :=
-  (List.range props.size).foldl (fun st i => enqueueProp st i)
-    (registerProps (initStateBase p T doms props))
+  let st := registerProps (initStateBase p T doms props)
+  match st with
+  | ⟨table, doms', trail, levelStart, level, changeIndex, db, reasons, reasonCap, props',
+      subs, queueHigh, queueLow, inQueue, activity, activityInc, activityHeap, phases,
+      restarts, lastRestartConflict, nextReduce, slotWeight, stats⟩ =>
+      let r := enqueueAllPropsGo props' 0 queueHigh queueLow inQueue
+      ⟨table, doms', trail, levelStart, level, changeIndex, db, reasons, reasonCap, props',
+        subs, r.1, r.2.1, r.2.2, activity, activityInc, activityHeap, phases,
+        restarts, lastRestartConflict, nextReduce, slotWeight, stats⟩
+
+theorem initStateCore_eq_foldl (p : CompiledProblem DomConstraint) (T : LitTable)
+    (doms : Array DomC) (props : Array (PropV2 p T)) :
+    initStateCore p T doms props =
+      (List.range props.size).foldl (fun st i => enqueueProp st i)
+        (registerProps (initStateBase p T doms props)) := by
+  unfold initStateCore
+  have hps : (registerProps (initStateBase p T doms props)).props.size = props.size := by
+    rw [registerProps_props]; rfl
+  rw [← hps, enqueueAllProps_eq_foldl]
 
 theorem initStateBase_histInv (p : CompiledProblem DomConstraint) (T : LitTable)
     (doms : Array DomC) (props : Array (PropV2 p T)) :
@@ -786,21 +894,6 @@ theorem initStateBase_histInv (p : CompiledProblem DomConstraint) (T : LitTable)
   · intro s
     simp only [EngineState.changeList, initStateBase, Array.getD]
     by_cases hs : s < doms.size <;> simp [hs]
-
-/-- Build the initial state, or `none` when the entry fragment rejects the
-problem (gate failure, failed conversion, or the `initReady` guard). -/
-def initState (p : CompiledProblem DomConstraint) (T : LitTable) :
-    Option (EngineState p T) :=
-  if !gateOkFast (propagationProblem p) then none
-  else
-    match convertDomains p.domains with
-    | none => none
-    | some doms =>
-        if hready : initReady p doms = true then
-          let hinitAll := initReady_spec hready
-          let props := propsOf p T doms hinitAll
-          some (initStateCore p T doms props)
-        else none
 
 /-- Fast O(1)-per-slot range check equivalent to `initReady p doms` whenever
     `convertDomains p.domains = some doms` (no domain re-conversion). -/
@@ -833,6 +926,23 @@ theorem initReady_eq_initSlotsInRange {p : CompiledProblem DomConstraint}
   funext s
   rw [slotReadyConvB_convertedDomains, slotReadyB_eq_lt_of_convertDomains hconv]
 
+/-- Build the initial state, or `none` when the entry fragment rejects the
+problem (gate failure, failed conversion, or the `initReady` guard). -/
+def initState (p : CompiledProblem DomConstraint) (T : LitTable) :
+    Option (EngineState p T) :=
+  if !gateOkFast (propagationProblem p) then none
+  else
+    match hconv : convertDomains p.domains with
+    | none => none
+    | some doms =>
+        if hrange : initSlotsInRange p doms.size = true then
+          let hready : initReady p doms = true := by
+            rw [initReady_eq_initSlotsInRange hconv]; exact hrange
+          let hinitAll := initReady_spec hready
+          let props := propsOf p T doms hinitAll
+          some (initStateCore p T doms props)
+        else none
+
 /-- Build the initial state from an already converted domain array.  This is
 `initState` with the conversion match supplied by the caller; `initReady` is
 replaced by the equivalent O(1)-per-slot range check `initSlotsInRange` so
@@ -856,8 +966,26 @@ theorem initStatePrepared_eq {p : CompiledProblem DomConstraint} {T : LitTable}
     {doms : Array DomC} (hconv : convertDomains p.domains = some doms) :
     initStatePrepared p T doms hconv = initState p T := by
   unfold initStatePrepared initState
-  rw [hconv]
-  simp only [initReady_eq_initSlotsInRange hconv]
+  by_cases hg : (!gateOkFast (propagationProblem p)) = true
+  · simp [hg]
+  · simp only [hg, Bool.false_eq_true, ↓reduceIte]
+    by_cases hr : initSlotsInRange p doms.size = true
+    · rw [dite_eq_left hr]
+      split
+      · rename_i hnone; rw [hconv] at hnone; cases hnone
+      · rename_i doms' hconv'
+        rw [hconv] at hconv'
+        injection hconv' with hd
+        subst hd
+        rw [dite_eq_left hr]
+    · rw [dite_eq_right hr]
+      split
+      · rfl
+      · rename_i doms' hconv'
+        rw [hconv] at hconv'
+        injection hconv' with hd
+        subst hd
+        rw [dite_eq_right hr]
 
 theorem initStateBase_table (p : CompiledProblem DomConstraint) (T : LitTable)
     (doms : Array DomC) (props : Array (PropV2 p T)) :
@@ -867,7 +995,7 @@ theorem initStateBase_table (p : CompiledProblem DomConstraint) (T : LitTable)
 theorem initStateCore_doms (p : CompiledProblem DomConstraint) (T : LitTable)
     (doms : Array DomC) (props : Array (PropV2 p T)) :
     (initStateCore p T doms props).doms = doms := by
-  unfold initStateCore
+  rw [initStateCore_eq_foldl]
   rw [list_foldl_doms (l := List.range props.size)
     (f := fun st i => enqueueProp st i) (hf := fun st i => enqueueProp_doms st i)]
   rw [registerProps_doms]
@@ -877,7 +1005,7 @@ theorem initStateCore_doms (p : CompiledProblem DomConstraint) (T : LitTable)
 theorem initStateCore_histInv (p : CompiledProblem DomConstraint) (T : LitTable)
     (doms : Array DomC) (props : Array (PropV2 p T)) :
     HistInv doms (initStateCore p T doms props) := by
-  unfold initStateCore
+  rw [initStateCore_eq_foldl]
   exact range_enqueueProp_histInv
     (registerProps_histInv (initStateBase_histInv p T doms props)) props.size
 
@@ -902,20 +1030,17 @@ theorem initState_initConv {p : CompiledProblem DomConstraint} {T : LitTable}
     {st : EngineState p T} (h : initState p T = some st) :
     InitConv p st.doms := by
   unfold initState at h
-  cases hg : gateOkFast (propagationProblem p) with
-  | true =>
-      simp only [hg, Bool.not_true, Bool.false_eq_true, if_false] at h
-      cases hc : convertDomains p.domains with
-      | none => simp [hc] at h
-      | some doms =>
-          simp only [hc] at h
-          by_cases hr : initReady p doms = true
-          · simp [hr] at h
-            subst h
-            rw [initStateCore_doms]
-            exact ⟨(convertDomains_spec hc).2⟩
-          · simp [hr] at h
-  | false => simp [hg] at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · rename_i doms hc
+      split at h
+      · injection h with hst
+        subst hst
+        rw [initStateCore_doms]
+        exact ⟨(convertDomains_spec hc).2⟩
+      · cases h
 
 /-! ### Root invariant at entry -/
 
@@ -1171,7 +1296,7 @@ theorem registerProps_db (st : EngineState p T) :
 theorem initStateCore_table (p : CompiledProblem DomConstraint) (T : LitTable)
     (doms : Array DomC) (props : Array (PropV2 p T)) :
     (initStateCore p T doms props).table = T := by
-  unfold initStateCore
+  rw [initStateCore_eq_foldl]
   rw [list_foldl_table (l := List.range props.size)
     (f := fun st i => enqueueProp st i) (hf := fun st i => enqueueProp_table st i)]
   rw [registerProps_table]
@@ -1232,7 +1357,7 @@ theorem initStateBase_rootInv (p : CompiledProblem DomConstraint) (T : LitTable)
 theorem initStateCore_props (p : CompiledProblem DomConstraint) (T : LitTable)
     (doms : Array DomC) (props : Array (PropV2 p T)) :
     (initStateCore p T doms props).props = props := by
-  unfold initStateCore
+  rw [initStateCore_eq_foldl]
   rw [list_foldl_props _ _ (fun st i => enqueueProp_props st i)]
   exact registerProps_props _
 
@@ -1240,7 +1365,7 @@ theorem initStateCore_rootInv (p : CompiledProblem DomConstraint) (T : LitTable)
     (doms : Array DomC) (props : Array (PropV2 p T)) (hT : T.Inv)
     (hinv : InitInv p doms) (hconv : InitConv p doms) :
     RootInv p T doms (initStateCore p T doms props) := by
-  unfold initStateCore
+  rw [initStateCore_eq_foldl]
   exact range_enqueueProp_rootInv
     (registerProps_rootInv (initStateBase_rootInv p T doms props hT hinv hconv))
     props.size
@@ -1249,21 +1374,18 @@ theorem initState_rootInv {p : CompiledProblem DomConstraint} {T : LitTable}
     {st : EngineState p T} (h : initState p T = some st) (hT : T.Inv) :
     RootInv p T st.doms st := by
   unfold initState at h
-  cases hg : gateOkFast (propagationProblem p) with
-  | true =>
-      simp only [hg, Bool.not_true, Bool.false_eq_true, if_false] at h
-      cases hc : convertDomains p.domains with
-      | none => simp [hc] at h
-      | some doms =>
-          simp only [hc] at h
-          by_cases hr : initReady p doms = true
-          · simp [hr] at h
-            subst h
-            rw [initStateCore_doms]
-            exact initStateCore_rootInv p T doms _ hT
-              (initInv_of_convertDomains hc) ⟨(convertDomains_spec hc).2⟩
-          · simp [hr] at h
-  | false => simp [hg] at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · rename_i doms hc
+      split at h
+      · injection h with hst
+        subst hst
+        rw [initStateCore_doms]
+        exact initStateCore_rootInv p T doms _ hT
+          (initInv_of_convertDomains hc) ⟨(convertDomains_spec hc).2⟩
+      · cases h
 
 /-- The entry state's literal table is the table parameter. -/
 theorem initState_table {p : CompiledProblem DomConstraint} {T : LitTable}
@@ -1283,20 +1405,17 @@ theorem initState_propsSound {p : CompiledProblem DomConstraint} {T : LitTable}
     {st : EngineState p T} (h : initState p T = some st) :
     PropsSound p T st.props := by
   unfold initState at h
-  cases hg : gateOkFast (propagationProblem p) with
-  | true =>
-      simp only [hg, Bool.not_true, Bool.false_eq_true, if_false] at h
-      cases hc : convertDomains p.domains with
-      | none => simp [hc] at h
-      | some doms =>
-          simp only [hc] at h
-          by_cases hr : initReady p doms = true
-          · simp [hr] at h
-            subst h
-            rw [initStateCore_props]
-            exact propsOf_pruneSound p T doms _
-          · simp [hr] at h
-  | false => simp [hg] at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · rename_i doms hc
+      split at h
+      · injection h with hst
+        subst hst
+        rw [initStateCore_props]
+        exact propsOf_pruneSound p T doms _
+      · cases h
 
 /-! ## Decisions -/
 
@@ -1337,18 +1456,25 @@ def activityScaleUp : Float := Float.ofBits 0x54B249AD2594C37D
 /-- Rescale factor: `1e-100`. -/
 def activityScaleDown : Float := Float.ofBits 0x2B2BFF2EE48E0530
 
+/-- Exact IEEE-754 `0.0` as a closed bit constant (avoids `Float.ofScientific`
+    runtime GMP parsing inside hot loops). -/
+def floatZero : Float := Float.ofBits 0
+
+/-- Exact IEEE-754 `1.0` as a closed bit constant. -/
+def floatOne : Float := Float.ofBits 0x3FF0000000000000
+
 /-- Activity of a slot, or `0` outside the array. -/
-def activityGet (st : EngineState p T) (s : Nat) : Float :=
-  if h : s < st.activity.size then st.activity.get s h else 0.0
+@[inline] def activityGet (st : EngineState p T) (s : Nat) : Float :=
+  if h : s < st.activity.size then st.activity.get s h else floatZero
 
 /-- The bump contributed by one occurrence of slot `s`: `1` under `act` and
 `1 / |dom(s)|` under `domwdeg`. -/
-def activityBump (st : EngineState p T) (o : SearchConfig) (s : Nat) : Float :=
+@[inline] def activityBump (st : EngineState p T) (o : SearchConfig) (s : Nat) : Float :=
   match o.var with
   | .domwdeg =>
       let n := (st.doms.getD s DomC.empty).size
-      if n == 0 then 1.0 else 1.0 / n.toFloat
-  | _ => 1.0
+      if n == 0 then floatOne else floatOne / n.toFloat
+  | _ => floatOne
 
 /-- Bump the slots of the learned clause by the current increment, grow the
     increment, and rescale all scores when it exceeds `activityScaleUp`.
@@ -1357,8 +1483,9 @@ def bumpActivity (st : EngineState p T) (o : SearchConfig)
     (lits : Array PLit) : EngineState p T :=
   let bumped := lits.foldl (fun (a : FloatArray) (l : PLit) =>
     let s := atomSlot l.lit.atom
-    let old := (a.get? s).getD 0.0
-    a.set! s (old + st.activityInc * activityBump st o s)) st.activity
+    if hs : s < a.size then
+      a.set s (a.get s hs + st.activityInc * activityBump st o s) hs
+    else a) st.activity
   let st := { st with
     activity := bumped
     activityInc := st.activityInc / activityDecay }
@@ -1413,40 +1540,41 @@ def selectSlot (p : CompiledProblem DomConstraint) (st : EngineState p T)
   let rec go (i : Nat) (best : Option Nat) (bestSize : Nat) (bestAct : Float)
       (bestPrio : Nat) (bestWeight : Nat) : Option Nat :=
     if h : i < st.doms.size then
-      let d := st.doms[i]
-      let sz := d.size
-      if sz != 1 && !d.isEmpty then
-        let better : Bool :=
-          match best with
-          | none => true
-          | some _ =>
-              let pi := prio.getD i 0
-              if o.var != .annot && pi != bestPrio then decide (pi > bestPrio)
-              else if o.var == .act || o.var == .domwdeg then
-                let ai := activityGet st i
-                if ai != bestAct then decide (ai > bestAct)
-                else decide (sz < bestSize)
-              else if o.var == .wdeg then
-                let wi := weightGet st i
-                let lhs := sz * (bestWeight + 1)
-                let rhs := bestSize * (wi + 1)
-                if lhs != rhs then decide (lhs < rhs)
-                else decide (sz < bestSize)
-              else if o.var == .annot then
-                let pi := prio.getD i 0
+      let pi := prio.getD i 0
+      if best.isSome && pi < bestPrio then
+        go (i + 1) best bestSize bestAct bestPrio bestWeight
+      else
+        let d := st.doms[i]
+        let sz := d.size
+        if 2 ≤ sz then
+          let better : Bool :=
+            match best with
+            | none => true
+            | some _ =>
                 if pi != bestPrio then decide (pi > bestPrio)
+                else if o.var == .act || o.var == .domwdeg then
+                  let ai := activityGet st i
+                  if ai != bestAct then decide (ai > bestAct)
+                  else decide (sz < bestSize)
+                else if o.var == .wdeg then
+                  let wi := weightGet st i
+                  let lhs := sz * (bestWeight + 1)
+                  let rhs := bestSize * (wi + 1)
+                  if lhs != rhs then decide (lhs < rhs)
+                  else decide (sz < bestSize)
                 else decide (sz < bestSize)
-              else decide (sz < bestSize)
-        if better then
-          -- Exact early exit for `minc`: an unfixed slot has at least two
-          -- values, and outside `annot` the tiers are `definedTier` values
-          -- (`0` or `1`), so a size-2 slot in tier `1` cannot be beaten.
-          if o.var == .minc && sz == 2 && 1 ≤ prio.getD i 0 then some i
-          else
-          go (i + 1) (some i) sz (activityGet st i) (prio.getD i 0)
-            (if o.var == .wdeg then weightGet st i else bestWeight)
+          if better then
+            -- Exact early exit for `minc`: an unfixed slot has at least two
+            -- values, and outside `annot` the tiers are `definedTier` values
+            -- (`0` or `1`), so a size-2 slot in tier `1` cannot be beaten.
+            if o.var == .minc && sz == 2 && 1 ≤ pi then some i
+            else
+            go (i + 1) (some i) sz
+              (if o.var == .act || o.var == .domwdeg then activityGet st i else bestAct)
+              pi
+              (if o.var == .wdeg then weightGet st i else bestWeight)
+          else go (i + 1) best bestSize bestAct bestPrio bestWeight
         else go (i + 1) best bestSize bestAct bestPrio bestWeight
-      else go (i + 1) best bestSize bestAct bestPrio bestWeight
     else best
   termination_by st.doms.size - i
   go 0 none 0 0.0 0 0
@@ -1568,6 +1696,282 @@ def selectDecision (p : CompiledProblem DomConstraint) (st : EngineState p T)
           -- value-pinning literal contributes a saved phase.
           if o.val == .split then some (pLit l, none)
           else (decidedValue? l).map fun v => (pLit l, some v)
+
+/-! ## Active-slot & tier-partitioned variable selection (`S10`)
+
+Pure search-policy acceleration for `selectSlot`:
+- Partitions slots once at search entry into ascending `tier1` (`prio ≥ 1`, or
+  all slots when `prio` is empty) and `tier0` (`prio == 0`).
+- Tracks bumped slots (`activity > 0`) in `activeT1`/`activeT0` so `--var=act`
+  and `--var=domwdeg` scan only active slots whenever any active slot is
+  unfixed, skipping `doms[s]` whenever `ai < bestAct` or `(ai == bestAct &&
+  bestSize ≤ 2 && bestIdx ≤ s)`.
+- When falling back to zero-activity slots (or under `--var=minc`), scans
+  `tier1` (then `tier0`) from monotonic cursors `cursor1`/`cursor0` (reset to
+  level-0 `rootCursor1`/`rootCursor0` on backjump) and exits immediately at
+  the first `sz == 2` slot.
+
+Returns the exact same slot as `selectSlot` on every tiered configuration. -/
+
+private def bitsetHasTwoGo (words : Array UInt64) (i : Nat) (seenOne : Bool) : Bool :=
+  if h : i < words.size then
+    let w := words[i]
+    if w == 0 then bitsetHasTwoGo words (i + 1) seenOne
+    else if (w &&& (w - 1)) != 0 then true
+    else if seenOne then true
+    else bitsetHasTwoGo words (i + 1) true
+  else false
+termination_by words.size - i
+
+/-- Allocation-free test for `2 ≤ d.size` (avoids SWAR popcount on fixed 1-word
+    bitsets and exits early on multi-word bitsets once 2 bits are seen). -/
+@[inline] private def domIsUnfixedFast (d : DomC) : Bool :=
+  match d with
+  | .bool bits => (bits &&& 3) == 3
+  | .bounds lo hi => decide (lo < hi)
+  | .bitset _ words =>
+      if h1 : words.size = 1 then
+        let w := words[0]'(by omega)
+        (w &&& (w - 1)) != 0
+      else bitsetHasTwoGo words 0 false
+  | .boundsHoles lo hi holes =>
+      !(hi < lo) && decide (2 ≤ ((hi - lo).toNat + 1) - holes.size)
+  | .sparse values => decide (2 ≤ values.size)
+
+private def bitsetSizeCappedGo (words : Array UInt64) (i acc limit : Nat) : Nat :=
+  if h : i < words.size then
+    let w := words[i]
+    let acc' := if w == 0 then acc else acc + popcount64 w
+    if acc' ≥ limit then acc'
+    else bitsetSizeCappedGo words (i + 1) acc' limit
+  else acc
+termination_by words.size - i
+
+/-- Exact `d.size` whenever `d.size < limit`, and at least `limit` otherwise;
+    early-exits multi-word bitset popcount as soon as `limit` is reached. -/
+@[inline] private def domSizeCapped (d : DomC) (limit : Nat) : Nat :=
+  match d with
+  | .bool bits =>
+      match bits &&& 3 with
+      | 0 => 0
+      | 3 => 2
+      | _ => 1
+  | .bounds lo hi => if hi < lo then 0 else (hi - lo).toNat + 1
+  | .bitset _ words =>
+      if h1 : words.size = 1 then
+        let w := words[0]'(by omega)
+        if (w &&& (w - 1)) == 0 then (if w == 0 then 0 else 1)
+        else popcount64 w
+      else bitsetSizeCappedGo words 0 0 limit
+  | .boundsHoles lo hi holes =>
+      if hi < lo then 0 else ((hi - lo).toNat + 1) - holes.size
+  | .sparse values => values.size
+
+/-- Policy-only variable-selection index threaded through the CDCL loop. -/
+structure SelectIndex where
+  isTiered : Bool
+  tier1 : Array Nat
+  tier0 : Array Nat
+  activeT1 : Array Nat
+  activeT0 : Array Nat
+  inActive : ByteArray
+  slotTier : ByteArray
+  cursor1 : Nat
+  cursor0 : Nat
+  rootCursor1 : Nat
+  rootCursor0 : Nat
+  ordersArr : Array AnnValOrder
+
+private def buildSelectIndexGo (st : EngineState p T) (isAct emptyPrio : Bool)
+    (prio : Array Nat) (n i : Nat)
+    (tier1 tier0 activeT1 activeT0 : Array Nat)
+    (inActive slotTier : ByteArray) :
+    Array Nat × Array Nat × Array Nat × Array Nat × ByteArray × ByteArray :=
+  if _h : i < n then
+    let t1 : Bool := emptyPrio || decide (1 ≤ prio.getD i 0)
+    let slotTier' :=
+      if ht : i < slotTier.size then slotTier.set i (if t1 then 1 else 0) ht else slotTier
+    let tier1' := if t1 then tier1.push i else tier1
+    let tier0' := if t1 then tier0 else tier0.push i
+    if isAct && activityGet st i > floatZero then
+      let inActive' := if hi : i < inActive.size then inActive.set i 1 hi else inActive
+      let activeT1' := if t1 then activeT1.push i else activeT1
+      let activeT0' := if t1 then activeT0 else activeT0.push i
+      buildSelectIndexGo st isAct emptyPrio prio n (i + 1)
+        tier1' tier0' activeT1' activeT0' inActive' slotTier'
+    else
+      buildSelectIndexGo st isAct emptyPrio prio n (i + 1)
+        tier1' tier0' activeT1 activeT0 inActive slotTier'
+  else (tier1, tier0, activeT1, activeT0, inActive, slotTier)
+termination_by n - i
+
+def SelectIndex.init (st : EngineState p T) (o : SearchConfig)
+    (prio : Array Nat) (orders : List AnnValOrder) : SelectIndex :=
+  let ordersArr := orders.toArray
+  let n := st.doms.size
+  let emptyPrio := prio.isEmpty
+  let tiered := emptyPrio || prio.all (fun v => decide (v ≤ 1))
+  let wantTier := tiered && (o.var == .act || o.var == .domwdeg || o.var == .minc || o.var == .obj)
+  if !wantTier then
+    { isTiered := false, tier1 := #[], tier0 := #[], activeT1 := #[], activeT0 := #[]
+      inActive := ByteArray.empty, slotTier := ByteArray.empty
+      cursor1 := 0, cursor0 := 0, rootCursor1 := 0, rootCursor0 := 0
+      ordersArr := ordersArr }
+  else
+    let isAct := o.var == .act || o.var == .domwdeg
+    let r := buildSelectIndexGo st isAct emptyPrio prio n 0
+      (Array.mkEmpty n) (Array.mkEmpty 64)
+      (Array.mkEmpty 64) (Array.mkEmpty 16)
+      (ByteArray.mk (Array.replicate n 0))
+      (ByteArray.mk (Array.replicate n 0))
+    { isTiered := true
+      tier1 := r.1, tier0 := r.2.1
+      activeT1 := r.2.2.1, activeT0 := r.2.2.2.1
+      inActive := r.2.2.2.2.1, slotTier := r.2.2.2.2.2
+      cursor1 := 0, cursor0 := 0, rootCursor1 := 0, rootCursor0 := 0
+      ordersArr := ordersArr }
+
+private def recordBumpedGo (lits : Array PLit) (i : Nat)
+    (slotTier : ByteArray) (activeT1 activeT0 : Array Nat)
+    (inActive : ByteArray) : Array Nat × Array Nat × ByteArray :=
+  if h : i < lits.size then
+    let s := atomSlot lits[i].lit.atom
+    if hs : s < inActive.size then
+      if inActive[s] == 0 then
+        let inActive' := inActive.set s 1 hs
+        if ht : s < slotTier.size then
+          if slotTier[s] == 1 then
+            recordBumpedGo lits (i + 1) slotTier (activeT1.push s) activeT0 inActive'
+          else
+            recordBumpedGo lits (i + 1) slotTier activeT1 (activeT0.push s) inActive'
+        else
+          recordBumpedGo lits (i + 1) slotTier activeT1 (activeT0.push s) inActive'
+      else
+        recordBumpedGo lits (i + 1) slotTier activeT1 activeT0 inActive
+    else
+      recordBumpedGo lits (i + 1) slotTier activeT1 activeT0 inActive
+  else (activeT1, activeT0, inActive)
+termination_by lits.size - i
+
+@[inline] def SelectIndex.recordBumped (idx : SelectIndex) (o : SearchConfig)
+    (lits : Array PLit) : SelectIndex :=
+  if !idx.isTiered then idx
+  else if !(o.var == .act || o.var == .domwdeg) then idx
+  else
+    let ⟨isTiered, tier1, tier0, activeT1, activeT0, inActive, slotTier,
+         c1, c0, rc1, rc0, ordersArr⟩ := idx
+    let r := recordBumpedGo lits 0 slotTier activeT1 activeT0 inActive
+    ⟨isTiered, tier1, tier0, r.1, r.2.1, r.2.2, slotTier, c1, c0, rc1, rc0, ordersArr⟩
+
+@[inline] def SelectIndex.resetCursors (idx : SelectIndex) : SelectIndex :=
+  { idx with cursor1 := idx.rootCursor1, cursor0 := idx.rootCursor0 }
+
+private def scanActiveGo (doms : Array DomC) (act : FloatArray)
+    (active : Array Nat) (n k bestIdx : Nat) (bestAct : Float)
+    (bestSize : Nat) : Option Nat :=
+  if h : k < active.size then
+    let s := active[k]
+    let ai : Float := if ha : s < act.size then act.get s ha else floatZero
+    if ai < bestAct then
+      scanActiveGo doms act active n (k + 1) bestIdx bestAct bestSize
+    else if ai == bestAct then
+      if bestIdx == n then
+        scanActiveGo doms act active n (k + 1) bestIdx bestAct bestSize
+      else if bestSize ≤ 2 && bestIdx ≤ s then
+        scanActiveGo doms act active n (k + 1) bestIdx bestAct bestSize
+      else if hs : s < doms.size then
+        let limit := if s < bestIdx then bestSize + 1 else bestSize
+        let sz := domSizeCapped doms[s] limit
+        if 2 ≤ sz && (sz < bestSize || (sz == bestSize && s < bestIdx)) then
+          scanActiveGo doms act active n (k + 1) s ai sz
+        else
+          scanActiveGo doms act active n (k + 1) bestIdx bestAct bestSize
+      else
+        scanActiveGo doms act active n (k + 1) bestIdx bestAct bestSize
+    else if hs : s < doms.size then
+      let d := doms[s]
+      if domIsUnfixedFast d then
+        scanActiveGo doms act active n (k + 1) s ai d.size
+      else
+        scanActiveGo doms act active n (k + 1) bestIdx bestAct bestSize
+    else
+      scanActiveGo doms act active n (k + 1) bestIdx bestAct bestSize
+  else if bestIdx < n then some bestIdx else none
+termination_by active.size - k
+
+private def scanTierMincGo (doms : Array DomC) (tier : Array Nat)
+    (n k firstUnfixed bestIdx bestSize : Nat) : Option Nat × Nat :=
+  if h : k < tier.size then
+    let s := tier[k]
+    if hs : s < doms.size then
+      let d := doms[s]
+      if !domIsUnfixedFast d then
+        scanTierMincGo doms tier n (k + 1) firstUnfixed bestIdx bestSize
+      else
+        let fu := if firstUnfixed == tier.size then k else firstUnfixed
+        if bestIdx == n then
+          let sz := d.size
+          if sz == 2 then (some s, fu)
+          else scanTierMincGo doms tier n (k + 1) fu s sz
+        else
+          let sz := domSizeCapped d bestSize
+          if sz < bestSize then
+            if sz == 2 then (some s, fu)
+            else scanTierMincGo doms tier n (k + 1) fu s sz
+          else
+            scanTierMincGo doms tier n (k + 1) fu bestIdx bestSize
+    else
+      scanTierMincGo doms tier n (k + 1) firstUnfixed bestIdx bestSize
+  else (if bestIdx < n then some bestIdx else none, firstUnfixed)
+termination_by tier.size - k
+
+def selectSlotIdx (p : CompiledProblem DomConstraint) (st : EngineState p T)
+    (o : SearchConfig) (prio : Array Nat) (idx : SelectIndex) :
+    Option Nat × SelectIndex :=
+  if !idx.isTiered then (selectSlot p st o prio, idx)
+  else
+    let n := st.doms.size
+    if o.var == .act || o.var == .domwdeg then
+      match scanActiveGo st.doms st.activity idx.activeT1 n 0 n floatZero 0 with
+      | some s => (some s, idx)
+      | none =>
+          let (r1, c1) := scanTierMincGo st.doms idx.tier1 n idx.cursor1 idx.tier1.size n 0
+          let rc1 := if st.level == 0 && c1 > idx.rootCursor1 then c1 else idx.rootCursor1
+          match r1 with
+          | some s => (some s, { idx with cursor1 := c1, rootCursor1 := rc1 })
+          | none =>
+              match scanActiveGo st.doms st.activity idx.activeT0 n 0 n floatZero 0 with
+              | some s => (some s, { idx with cursor1 := c1, rootCursor1 := rc1 })
+              | none =>
+                  let (r0, c0) := scanTierMincGo st.doms idx.tier0 n idx.cursor0 idx.tier0.size n 0
+                  let rc0 := if st.level == 0 && c0 > idx.rootCursor0 then c0 else idx.rootCursor0
+                  (r0, { idx with cursor1 := c1, cursor0 := c0,
+                                  rootCursor1 := rc1, rootCursor0 := rc0 })
+    else
+      let (r1, c1) := scanTierMincGo st.doms idx.tier1 n idx.cursor1 idx.tier1.size n 0
+      let rc1 := if st.level == 0 && c1 > idx.rootCursor1 then c1 else idx.rootCursor1
+      match r1 with
+      | some s => (some s, { idx with cursor1 := c1, rootCursor1 := rc1 })
+      | none =>
+          let (r0, c0) := scanTierMincGo st.doms idx.tier0 n idx.cursor0 idx.tier0.size n 0
+          let rc0 := if st.level == 0 && c0 > idx.rootCursor0 then c0 else idx.rootCursor0
+          (r0, { idx with cursor1 := c1, cursor0 := c0,
+                          rootCursor1 := rc1, rootCursor0 := rc0 })
+
+def selectDecisionIdx (p : CompiledProblem DomConstraint) (st : EngineState p T)
+    (o : SearchConfig) (prio : Array Nat) (idx : SelectIndex) :
+    Option (PLit × Option Value) × SelectIndex :=
+  let (s?, idx') := selectSlotIdx p st o prio idx
+  match s? with
+  | none => (none, idx')
+  | some s =>
+      let d := st.doms.getD s DomC.empty
+      let ord := idx'.ordersArr.getD s .none
+      match selectValue s d o ord st.phases[s]? with
+      | none => (none, idx')
+      | some l =>
+          if o.val == .split then (some (pLit l, none), idx')
+          else ((decidedValue? l).map fun v => (pLit l, some v), idx')
 
 /-! ## Split-decision coverage and reduction (P2.2) -/
 
@@ -1980,15 +2384,15 @@ structure SearchInv (p : CompiledProblem DomConstraint) (T : LitTable)
   hprops : PropsSound p T res.2.props
 
 mutual
-/-- Search with explicit fuel.  Each recursive call is structurally on a
-smaller `Nat`, so the loop is total without `partial`.
+/-- Search with explicit fuel and a threaded `SelectIndex`.  Each recursive
+call is structurally on a smaller `Nat`, so the loop is total without `partial`.
 
 The loop is split into five mutually recursive definitions, one per branch,
 so that no generated equation lemma has to inline the whole loop body (which
 no longer elaborates within the default heartbeat budget). -/
-def search (p : CompiledProblem DomConstraint) (T : LitTable)
+def searchIdx (p : CompiledProblem DomConstraint) (T : LitTable)
     (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
-    (orders : List AnnValOrder) (st : EngineState p T)
+    (orders : List AnnValOrder) (idx : SelectIndex) (st : EngineState p T)
     (pending : Array Pending) (hroot : RootInv p T init st)
     (hpending : PendingRoot p st pending)
     (hprops : PropsSound p T st.props) :
@@ -2012,20 +2416,20 @@ def search (p : CompiledProblem DomConstraint) (T : LitTable)
             giveUpWith_props hprops1 "pending pruning application failed"⟩
         else
           match res.conflict with
-          | some c => searchConflict p T init o prio orders st res hroot1 hprops1 c f
+          | some c => searchConflict p T init o prio orders idx st res hroot1 hprops1 c f
           | none =>
-              match selectDecision p st o prio orders with
-              | some (l, vopt) =>
-                  searchDecision p T init o prio orders st l vopt hroot1 hprops1 f
-              | none =>
+              match selectDecisionIdx p st o prio idx with
+              | (some (l, vopt), idx') =>
+                  searchDecision p T init o prio orders idx' st l vopt hroot1 hprops1 f
+              | (none, idx') =>
                   match fixedAssignment st with
                   | some a => searchFixed p T init o prio orders st a hroot1 hprops1 f
-                  | none => searchNoSlot p T init o prio orders st hroot1 hprops1 f
+                  | none => searchNoSlot p T init o prio orders idx' st hroot1 hprops1 f
 termination_by fuel => 2 * fuel
 
 def searchConflict (p : CompiledProblem DomConstraint) (T : LitTable)
     (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
-    (orders : List AnnValOrder) (st : EngineState p T) (res : PRes p T)
+    (orders : List AnnValOrder) (idx : SelectIndex) (st : EngineState p T) (res : PRes p T)
     (hroot1 : RootInv p T init st) (hprops1 : PropsSound p T st.props)
     (c : EClause p T) (f : Nat) : SearchInv p T init :=
 let a := analyze p T init st hroot1.conv hroot1.hist.1 hroot1 c res.fuel
@@ -2060,6 +2464,7 @@ else
         have hprops2 : PropsSound p T (bumpActivityIf st o a.bumpLits).props :=
           hprops1.congr (bumpActivityIf_props st o a.bumpLits)
         let st := bumpActivityIf st o a.bumpLits
+        let idx := idx.recordBumped o a.bumpLits
         have hroot4 : RootInv p T init st :=
           bumpActivityIf_rootInv hroot3 o a.bumpLits
         let r := canonClause st lc0
@@ -2099,6 +2504,7 @@ else
           have hprops4 : PropsSound p T (backjump st a.backjump).props :=
             hprops3.congr (backjump_props st a.backjump)
           let st0 := backjump st a.backjump
+          let idx := idx.resetCursors
           have hroot8 : RootInv p T init st0 :=
             hroot7.backjump hlt
           let st := st0.trimReasonsStats
@@ -2120,7 +2526,7 @@ else
                       backjump_level_eq_of_lt hlt]
                   omega
                 exact hspec.unit_at_root lc0 l hlearn hassert hbj
-              search p T init o prio orders st
+              searchIdx p T init o prio orders idx st
                 #[{ lit := l, reason := .learned id, count := true }]
                 hroot9 hpending' hprops4' f
           | none =>
@@ -2132,7 +2538,7 @@ else
 termination_by 2 * f + 1
 def searchDecision (p : CompiledProblem DomConstraint) (T : LitTable)
     (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
-    (orders : List AnnValOrder) (st1 : EngineState p T) (l : PLit)
+    (orders : List AnnValOrder) (idx : SelectIndex) (st1 : EngineState p T) (l : PLit)
     (vopt : Option Value) (hroot1 : RootInv p T init st1)
     (hprops1 : PropsSound p T st1.props) (f : Nat) : SearchInv p T init :=
   have hprops2 : PropsSound p T (maybeReduce st1).props :=
@@ -2153,6 +2559,7 @@ if hrs : restartDue o st && st.level > 0 then
   have hprops3 : PropsSound p T (backjump st 0).props :=
     hprops2.congr (backjump_props st 0)
   let st0 := backjump st 0
+  let idx := idx.resetCursors
   have hroot4 : RootInv p T init st0 :=
     hroot3.backjump hpos
   let st := st0.trimReasonsStats
@@ -2164,7 +2571,7 @@ if hrs : restartDue o st && st.level > 0 then
   have hpending' : PendingRoot p st #[] := by
     intro h0 item hit
     simp at hit
-  search p T init o prio orders st #[] hroot5 hpending' hprops4 f
+  searchIdx p T init o prio orders idx st #[] hroot5 hpending' hprops4 f
 else
   let s := atomSlot l.lit.atom
   -- Under `incumbent` the phase array is the round's
@@ -2194,7 +2601,7 @@ else
     simp only [List.mem_singleton] at hit
     subst item
     simp [st, newLevel] at h0
-  search p T init o prio orders st
+  searchIdx p T init o prio orders idx st
     #[{ lit := l, reason := .decision, count := false }]
     hroot4 hpending' hprops3 f
 termination_by 2 * f + 1
@@ -2214,7 +2621,7 @@ else ⟨giveUpWith st "final assignment outside the converted box",
 termination_by 2 * f + 1
 def searchNoSlot (p : CompiledProblem DomConstraint) (T : LitTable)
     (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
-    (orders : List AnnValOrder) (st1 : EngineState p T)
+    (orders : List AnnValOrder) (idx : SelectIndex) (st1 : EngineState p T)
     (hroot1 : RootInv p T init st1) (hprops1 : PropsSound p T st1.props)
     (f : Nat) : SearchInv p T init :=
   have hprops2 : PropsSound p T (maybeReduce st1).props :=
@@ -2234,6 +2641,7 @@ if hrs : restartDue o st && st.level > 0 then
   have hprops3 : PropsSound p T (backjump st 0).props :=
     hprops2.congr (backjump_props st 0)
   let st0 := backjump st 0
+  let idx := idx.resetCursors
   have hroot4 : RootInv p T init st0 :=
     hroot3.backjump hpos
   let st := st0.trimReasonsStats
@@ -2245,18 +2653,29 @@ if hrs : restartDue o st && st.level > 0 then
   have hpending' : PendingRoot p st #[] := by
     intro h0 item hit
     simp at hit
-  search p T init o prio orders st #[] hroot5 hpending' hprops4 f
+  searchIdx p T init o prio orders idx st #[] hroot5 hpending' hprops4 f
 else ⟨giveUpWith st "no selectable slot and an empty domain",
   giveUpWith_rootInv hroot2 _,
   giveUpWith_props hprops2 "no selectable slot and an empty domain"⟩
 termination_by 2 * f + 1
 end
 
+/-- Public search entry preserving the original signature while initializing
+the active/tier `SelectIndex` once per search. -/
+def search (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
+    (orders : List AnnValOrder) (st : EngineState p T)
+    (pending : Array Pending) (hroot : RootInv p T init st)
+    (hpending : PendingRoot p st pending)
+    (hprops : PropsSound p T st.props) (fuel : Nat) : SearchInv p T init :=
+  searchIdx p T init o prio orders (SelectIndex.init st o prio orders) st pending
+    hroot hpending hprops fuel
+
 /-! ## Search soundness
 
 Each branch helper of the mutual loop gets its own lemma, parameterised by the
 induction hypothesis on the loop at the remaining fuel.  The main theorems
-then only unfold `search` one step and dispatch, so no proof ever has to
+then only unfold `searchIdx` one step and dispatch, so no proof ever has to
 unfold the whole loop body at once. -/
 
 section SearchSoundness
@@ -2269,27 +2688,27 @@ variable {p : CompiledProblem DomConstraint} {T : LitTable}
 abbrev SearchSatAt (p : CompiledProblem DomConstraint) (T : LitTable)
     (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
     (orders : List AnnValOrder) (f : Nat) : Prop :=
-  ∀ (st : EngineState p T) (pending : Array Pending)
+  ∀ (idx : SelectIndex) (st : EngineState p T) (pending : Array Pending)
     (hroot : RootInv p T init st) (hpending : PendingRoot p st pending)
     (hprops : PropsSound p T st.props) (a : List Value),
-    (search p T init o prio orders st pending hroot hpending hprops f).res.1 = .sat a →
+    (searchIdx p T init o prio orders idx st pending hroot hpending hprops f).res.1 = .sat a →
     a ∈ allAssigns p.domains ∧ accepts p a = true
 
 /-- Soundness of `.unsat` for the loop at fuel `f`. -/
 abbrev SearchUnsatAt (p : CompiledProblem DomConstraint) (T : LitTable)
     (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
     (orders : List AnnValOrder) (f : Nat) : Prop :=
-  ∀ (st : EngineState p T) (pending : Array Pending)
+  ∀ (idx : SelectIndex) (st : EngineState p T) (pending : Array Pending)
     (hroot : RootInv p T init st) (hpending : PendingRoot p st pending)
     (hprops : PropsSound p T st.props),
-    (search p T init o prio orders st pending hroot hpending hprops f).res.1 = .unsat →
+    (searchIdx p T init o prio orders idx st pending hroot hpending hprops f).res.1 = .unsat →
     ∀ b ∈ allAssigns p.domains, accepts p b = false
 
 set_option maxHeartbeats 1600000 in
-theorem searchConflict_sat {st : EngineState p T} {res : PRes p T}
+theorem searchConflict_sat {idx : SelectIndex} {st : EngineState p T} {res : PRes p T}
     {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
     {c : EClause p T} (ih : SearchSatAt p T init o prio orders f) {a : List Value}
-    (h : (searchConflict p T init o prio orders st res hroot1 hprops1 c f).res.1 = .sat a) :
+    (h : (searchConflict p T init o prio orders idx st res hroot1 hprops1 c f).res.1 = .sat a) :
     a ∈ allAssigns p.domains ∧ accepts p a = true := by
   rw [searchConflict] at h
   split at h
@@ -2302,14 +2721,14 @@ theorem searchConflict_sat {st : EngineState p T} {res : PRes p T}
   split at h
   · simp only [giveUpWith_fst, reduceCtorEq] at h
   split at h
-  · exact ih _ _ _ _ _ _ h
+  · exact ih _ _ _ _ _ _ _ h
   · simp only [giveUpWith_fst, reduceCtorEq] at h
 
 set_option maxHeartbeats 1600000 in
-theorem searchConflict_unsat {st : EngineState p T} {res : PRes p T}
+theorem searchConflict_unsat {idx : SelectIndex} {st : EngineState p T} {res : PRes p T}
     {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
     {c : EClause p T} (ih : SearchUnsatAt p T init o prio orders f)
-    (h : (searchConflict p T init o prio orders st res hroot1 hprops1 c f).res.1 = .unsat) :
+    (h : (searchConflict p T init o prio orders idx st res hroot1 hprops1 c f).res.1 = .unsat) :
     ∀ b ∈ allAssigns p.domains, accepts p b = false := by
   rw [searchConflict] at h
   split at h
@@ -2328,7 +2747,7 @@ theorem searchConflict_unsat {st : EngineState p T} {res : PRes p T}
   split at h
   · simp only [giveUpWith_fst, reduceCtorEq] at h
   split at h
-  · exact ih _ _ _ _ _ h
+  · exact ih _ _ _ _ _ _ h
   · simp only [giveUpWith_fst, reduceCtorEq] at h
 
 theorem searchFixed_sat {st : EngineState p T} {a' : List Value}
@@ -2352,61 +2771,63 @@ theorem searchFixed_not_unsat {st : EngineState p T} {a' : List Value}
   · split <;> simp
   · simp
 
-theorem searchDecision_sat {st : EngineState p T} {l : PLit} {vopt : Option Value}
+theorem searchDecision_sat {idx : SelectIndex} {st : EngineState p T} {l : PLit}
+    {vopt : Option Value}
     {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
     (ih : SearchSatAt p T init o prio orders f) {a : List Value}
-    (h : (searchDecision p T init o prio orders st l vopt hroot1 hprops1 f).res.1 = .sat a) :
+    (h : (searchDecision p T init o prio orders idx st l vopt hroot1 hprops1 f).res.1 = .sat a) :
     a ∈ allAssigns p.domains ∧ accepts p a = true := by
+  rw [searchDecision] at h
+  split at h <;> exact ih _ _ _ _ _ _ _ h
+
+theorem searchDecision_unsat {idx : SelectIndex} {st : EngineState p T} {l : PLit}
+    {vopt : Option Value}
+    {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
+    (ih : SearchUnsatAt p T init o prio orders f)
+    (h : (searchDecision p T init o prio orders idx st l vopt hroot1 hprops1 f).res.1 = .unsat) :
+    ∀ b ∈ allAssigns p.domains, accepts p b = false := by
   rw [searchDecision] at h
   split at h <;> exact ih _ _ _ _ _ _ h
 
-theorem searchDecision_unsat {st : EngineState p T} {l : PLit} {vopt : Option Value}
-    {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
-    (ih : SearchUnsatAt p T init o prio orders f)
-    (h : (searchDecision p T init o prio orders st l vopt hroot1 hprops1 f).res.1 = .unsat) :
-    ∀ b ∈ allAssigns p.domains, accepts p b = false := by
-  rw [searchDecision] at h
-  split at h <;> exact ih _ _ _ _ _ h
-
-theorem searchNoSlot_sat {st : EngineState p T}
+theorem searchNoSlot_sat {idx : SelectIndex} {st : EngineState p T}
     {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
     (ih : SearchSatAt p T init o prio orders f) {a : List Value}
-    (h : (searchNoSlot p T init o prio orders st hroot1 hprops1 f).res.1 = .sat a) :
+    (h : (searchNoSlot p T init o prio orders idx st hroot1 hprops1 f).res.1 = .sat a) :
     a ∈ allAssigns p.domains ∧ accepts p a = true := by
+  rw [searchNoSlot] at h
+  split at h
+  · exact ih _ _ _ _ _ _ _ h
+  · simp at h
+
+theorem searchNoSlot_unsat {idx : SelectIndex} {st : EngineState p T}
+    {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
+    (ih : SearchUnsatAt p T init o prio orders f)
+    (h : (searchNoSlot p T init o prio orders idx st hroot1 hprops1 f).res.1 = .unsat) :
+    ∀ b ∈ allAssigns p.domains, accepts p b = false := by
   rw [searchNoSlot] at h
   split at h
   · exact ih _ _ _ _ _ _ h
   · simp at h
 
-theorem searchNoSlot_unsat {st : EngineState p T}
-    {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
-    (ih : SearchUnsatAt p T init o prio orders f)
-    (h : (searchNoSlot p T init o prio orders st hroot1 hprops1 f).res.1 = .unsat) :
-    ∀ b ∈ allAssigns p.domains, accepts p b = false := by
-  rw [searchNoSlot] at h
-  split at h
-  · exact ih _ _ _ _ _ h
-  · simp at h
-
 end SearchSoundness
 
-/-- Every `.sat` result of the loop is a box member accepted by the problem. -/
-theorem search_sat (p : CompiledProblem DomConstraint) (T : LitTable)
+/-- Every `.sat` result of `searchIdx` is a box member accepted by the problem. -/
+theorem searchIdx_sat (p : CompiledProblem DomConstraint) (T : LitTable)
     (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
     (orders : List AnnValOrder) :
-    ∀ (fuel : Nat) (st : EngineState p T) (pending : Array Pending)
+    ∀ (fuel : Nat) (idx : SelectIndex) (st : EngineState p T) (pending : Array Pending)
       (hroot : RootInv p T init st) (hpending : PendingRoot p st pending)
       (hprops : PropsSound p T st.props) (a : List Value),
-      (search p T init o prio orders st pending hroot hpending hprops fuel).res.1 = .sat a →
+      (searchIdx p T init o prio orders idx st pending hroot hpending hprops fuel).res.1 = .sat a →
       a ∈ allAssigns p.domains ∧ accepts p a = true := by
   intro fuel
   induction fuel with
   | zero =>
-      intro st pending hroot hpending hprops a h
-      simp [search] at h
+      intro idx st pending hroot hpending hprops a h
+      simp [searchIdx] at h
   | succ f ih =>
-      intro st pending hroot hpending hprops a h
-      rw [search.eq_2] at h
+      intro idx st pending hroot hpending hprops a h
+      rw [searchIdx.eq_2] at h
       dsimp only at h
       split at h
       · simp at h
@@ -2420,24 +2841,23 @@ theorem search_sat (p : CompiledProblem DomConstraint) (T : LitTable)
               · exact searchFixed_sat h
               · exact searchNoSlot_sat ih h
 
-/-- Every `.unsat` result of the loop excludes every accepted assignment:
-the only `.unsat` leaf is an entailed empty learned clause. -/
-theorem search_unsat (p : CompiledProblem DomConstraint) (T : LitTable)
+/-- Every `.unsat` result of `searchIdx` excludes every accepted assignment. -/
+theorem searchIdx_unsat (p : CompiledProblem DomConstraint) (T : LitTable)
     (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
     (orders : List AnnValOrder) :
-    ∀ (fuel : Nat) (st : EngineState p T) (pending : Array Pending)
+    ∀ (fuel : Nat) (idx : SelectIndex) (st : EngineState p T) (pending : Array Pending)
       (hroot : RootInv p T init st) (hpending : PendingRoot p st pending)
       (hprops : PropsSound p T st.props),
-      (search p T init o prio orders st pending hroot hpending hprops fuel).res.1 = .unsat →
+      (searchIdx p T init o prio orders idx st pending hroot hpending hprops fuel).res.1 = .unsat →
       ∀ b ∈ allAssigns p.domains, accepts p b = false := by
   intro fuel
   induction fuel with
   | zero =>
-      intro st pending hroot hpending hprops h
-      simp [search] at h
+      intro idx st pending hroot hpending hprops h
+      simp [searchIdx] at h
   | succ f ih =>
-      intro st pending hroot hpending hprops h
-      rw [search.eq_2] at h
+      intro idx st pending hroot hpending hprops h
+      rw [searchIdx.eq_2] at h
       dsimp only at h
       split at h
       · simp at h
@@ -2450,6 +2870,31 @@ theorem search_unsat (p : CompiledProblem DomConstraint) (T : LitTable)
             · split at h
               · exact absurd h searchFixed_not_unsat
               · exact searchNoSlot_unsat ih h
+
+/-- Every `.sat` result of the loop is a box member accepted by the problem. -/
+theorem search_sat (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
+    (orders : List AnnValOrder) :
+    ∀ (fuel : Nat) (st : EngineState p T) (pending : Array Pending)
+      (hroot : RootInv p T init st) (hpending : PendingRoot p st pending)
+      (hprops : PropsSound p T st.props) (a : List Value),
+      (search p T init o prio orders st pending hroot hpending hprops fuel).res.1 = .sat a →
+      a ∈ allAssigns p.domains ∧ accepts p a = true :=
+  fun fuel st pending hroot hpending hprops a h =>
+    searchIdx_sat p T init o prio orders fuel _ st pending hroot hpending hprops a h
+
+/-- Every `.unsat` result of the loop excludes every accepted assignment:
+the only `.unsat` leaf is an entailed empty learned clause. -/
+theorem search_unsat (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
+    (orders : List AnnValOrder) :
+    ∀ (fuel : Nat) (st : EngineState p T) (pending : Array Pending)
+      (hroot : RootInv p T init st) (hpending : PendingRoot p st pending)
+      (hprops : PropsSound p T st.props),
+      (search p T init o prio orders st pending hroot hpending hprops fuel).res.1 = .unsat →
+      ∀ b ∈ allAssigns p.domains, accepts p b = false :=
+  fun fuel st pending hroot hpending hprops h =>
+    searchIdx_unsat p T init o prio orders fuel _ st pending hroot hpending hprops h
 
 /-! ## Entry and the Frozen Public Seam -/
 

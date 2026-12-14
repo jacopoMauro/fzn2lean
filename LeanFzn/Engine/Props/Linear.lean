@@ -34,6 +34,13 @@ def linBoundAt (doms : Array DomC) (s : Nat) : Option (Int × Int) :=
   | some lo, some hi => some (lo, hi)
   | _, _ => none
 
+@[inline] def linBoundAtFast (doms : Array DomC) (s : Nat) : Option (Int × Int) :=
+  (doms.getD s DomC.empty).boundsFast
+
+@[csimp] theorem linBoundAt_eq_fast : @linBoundAt = @linBoundAtFast := by
+  funext doms s
+  exact (DomC.boundsFast_eq (doms.getD s DomC.empty)).symm
+
 theorem linBoundAt_spec {doms : Array DomC} {s : Nat} {lo hi : Int}
     (h : linBoundAt doms s = some (lo, hi)) :
     (doms.getD s DomC.empty).lo? = some lo ∧
@@ -69,7 +76,7 @@ decreasing_by omega
 
 def linExtractBoundsFast (doms : Array DomC) (is : Array Nat) :
     Option (Array (Int × Int)) :=
-  linExtractBoundsGo doms is 0 #[]
+  linExtractBoundsGo doms is 0 (Array.mkEmpty is.size)
 
 theorem linExtractBoundsGo_spec (doms : Array DomC) (is : Array Nat) :
     ∀ (k i : Nat) (acc : Array (Int × Int)), is.size - i = k →
@@ -108,7 +115,10 @@ theorem linExtractBoundsGo_spec (doms : Array DomC) (is : Array Nat) :
 @[csimp] theorem linExtractBounds_eq_fast : @linExtractBounds = @linExtractBoundsFast := by
   funext doms is
   unfold linExtractBounds linExtractBoundsFast
-  rw [linExtractBoundsGo_spec doms is (is.size - 0) 0 #[] rfl]
+  rw [linExtractBoundsGo_spec doms is (is.size - 0) 0 (Array.mkEmpty is.size) rfl]
+  have hemp : (Array.mkEmpty (α := Int × Int) is.size) = #[] := by
+    apply Array.ext <;> simp
+  rw [hemp]
   simp
 
 theorem linExtractBoundsAux_spec {doms : Array DomC} {slots : List Nat}
@@ -193,12 +203,38 @@ def linTermAt (cs : Array Int) (slots : Array Nat) (bds : Array (Int × Int)) (i
   let p := bds.getD i (0, 0)
   ⟨c, s, p.1, p.2⟩
 
-/-- Runtime twin of `linTerms`: one index range over the common prefix instead
-of three synchronized list recursions.  `@[csimp]` swaps it in for the
-compiled code only. -/
+/-- Backward direct array-to-list builder for `linTerms`: zero intermediate
+    `List.range`, `List.map`, or `Array.toList` allocations. -/
+private def linTermsGo (cs : Array Int) (slots : Array Nat) (bds : Array (Int × Int)) :
+    Nat → List LinTerm → List LinTerm
+  | 0, acc => acc
+  | j + 1, acc =>
+      if hj : j < cs.size ∧ j < slots.size ∧ j < bds.size then
+        let p := bds[j]'hj.2.2
+        linTermsGo cs slots bds j (⟨cs[j]'hj.1, slots[j]'hj.2.1, p.1, p.2⟩ :: acc)
+      else acc
+
+/-- Runtime twin of `linTerms`: backward direct array loop over the common
+    prefix.  `@[csimp]` swaps it in for the compiled code only. -/
 def linTermsFast (cs : Array Int) (slots : Array Nat) (bds : Array (Int × Int)) :
     List LinTerm :=
-  (List.range (min cs.size (min slots.size bds.size))).map (linTermAt cs slots bds)
+  linTermsGo cs slots bds (min cs.size (min slots.size bds.size)) []
+
+private theorem linTermsGo_eq (cs : Array Int) (slots : Array Nat) (bds : Array (Int × Int)) :
+    ∀ (k : Nat) (acc : List LinTerm), k ≤ min cs.size (min slots.size bds.size) →
+      linTermsGo cs slots bds k acc =
+        (List.range k).map (linTermAt cs slots bds) ++ acc := by
+  intro k
+  induction k with
+  | zero => intro acc _; simp [linTermsGo]
+  | succ j ih =>
+      intro acc hle
+      have hj : j < cs.size ∧ j < slots.size ∧ j < bds.size := by omega
+      rw [linTermsGo, dif_pos hj]
+      rw [ih _ (by omega), List.range_succ, List.map_append, List.map_cons, List.map_nil,
+        List.append_assoc]
+      congr 1
+      simp [linTermAt, Array.getD, hj.1, hj.2.1, hj.2.2]
 
 theorem linTermsAux_eq_range_map (cs : List Int) (slots : List Nat)
     (bds : List (Int × Int)) :
@@ -225,7 +261,7 @@ theorem linTermsAux_eq_range_map (cs : List Int) (slots : List Nat)
 @[csimp] theorem linTerms_eq_fast : @linTerms = @linTermsFast := by
   funext cs slots bds
   unfold linTerms linTermsFast
-  rw [linTermsAux_eq_range_map]
+  rw [linTermsGo_eq cs slots bds _ [] (Nat.le_refl _), List.append_nil, linTermsAux_eq_range_map]
   congr 1
   funext i
   simp [linTermAt]
@@ -836,28 +872,177 @@ def linPrunes (terms : List LinTerm) (b : Int) : List (Literal × Clause) :=
           else none
         else none
 
-/-- Runtime twin of `linPrunes` parameterised by a precomputed term array
-and total, so callers can share both across several plans.  One total
-instead of a per-term `linOtherMin` sum and O(1) term lookups make a run
-linear in the number of terms (plus the reasons it emits). -/
-def linPrunesFastAt (terms : List LinTerm) (arr : Array LinTerm) (total : Int)
-    (b : Int) : List (Literal × Clause) :=
-  (List.range terms.length).filterMap fun i =>
-    match arr[i]? with
-    | none => none
-    | some t =>
-        let otherMin := total - t.min
+/-- Generic backward array-to-list mapper skipping index `skip` and prepending
+    directly onto `acc`: zero intermediate `eraseIdx`, `List.map`, or `++`. -/
+def arrayMapEraseGo {α β : Type} (arr : Array α) (f : α → β) (skip : Nat) :
+    Nat → List β → List β
+  | 0, acc => acc
+  | j + 1, acc =>
+      if hj : j < arr.size then
+        if j == skip then arrayMapEraseGo arr f skip j acc
+        else arrayMapEraseGo arr f skip j (f (arr[j]'hj) :: acc)
+      else acc
+
+private theorem list_eraseIdx_append_singleton {α : Type} (xs : List α) (y : α) (skip : Nat) :
+    (xs ++ [y]).eraseIdx skip =
+      if xs.length == skip then xs else xs.eraseIdx skip ++ [y] := by
+  induction xs generalizing skip with
+  | nil =>
+      cases skip with
+      | zero => rfl
+      | succ k => rfl
+  | cons x xs ih =>
+      cases skip with
+      | zero => simp
+      | succ k =>
+          simp only [List.cons_append, List.eraseIdx_cons_succ, List.length_cons]
+          rw [ih k]
+          by_cases h : xs.length = k
+          · simp [h]
+          · have h1 : (xs.length == k) = false := beq_false_of_ne h
+            have h2 : (xs.length + 1 == k + 1) = false := beq_false_of_ne (by omega)
+            simp [h1, h2]
+
+theorem arrayMapEraseGo_eq {α β : Type} (arr : Array α) (f : α → β) (skip : Nat) :
+    ∀ (k : Nat) (acc : List β), k ≤ arr.size →
+      arrayMapEraseGo arr f skip k acc =
+        ((arr.toList.take k).eraseIdx skip).map f ++ acc := by
+  intro k
+  induction k with
+  | zero => intro acc _; simp [arrayMapEraseGo]
+  | succ j ih =>
+      intro acc hle
+      have hj : j < arr.size := by omega
+      have htake : arr.toList.take (j + 1) = arr.toList.take j ++ [arr[j]'hj] := by
+        rw [List.take_succ_eq_append_getElem (by simpa using hj)]
+        simp
+      have hlen : (arr.toList.take j).length = j := by
+        simp; omega
+      simp only [arrayMapEraseGo, hj, ↓reduceDIte]
+      rw [htake, list_eraseIdx_append_singleton, hlen]
+      by_cases hskip : j = skip
+      · subst hskip
+        simp only [beq_self_eq_true, ↓reduceIte]
+        rw [ih acc (by omega), List.eraseIdx_of_length_le (by rw [hlen]; exact Nat.le_refl _)]
+      · have hb : (j == skip) = false := beq_false_of_ne hskip
+        simp only [hb, Bool.false_eq_true, ↓reduceIte]
+        rw [ih _ (by omega), List.map_append, List.map_cons, List.map_nil, List.append_assoc,
+          List.singleton_append]
+
+theorem arrayMapEraseGo_toArray {α β : Type} (xs : List α) (f : α → β)
+    (skip : Nat) (tail : List β) :
+    arrayMapEraseGo xs.toArray f skip xs.toArray.size tail =
+      (xs.eraseIdx skip).map f ++ tail := by
+  rw [arrayMapEraseGo_eq xs.toArray f skip xs.toArray.size tail (Nat.le_refl _)]
+  simp
+
+private def linPrunesFastLoop (arr : Array LinTerm) (total b slack : Int) :
+    Nat → List (Literal × Clause) → List (Literal × Clause)
+  | 0, acc => acc
+  | j + 1, acc =>
+      if hj : j < arr.size then
+        let t := arr[j]
         if 0 < t.c then
-          let newHi := (b - otherMin) / t.c
-          if newHi < t.hi then
-            some (posLe t.s newHi, linOtherLits terms i ++ [posLe t.s newHi])
-          else none
+          if slack < t.c * (t.hi - t.lo) then
+            let newHi := (b - (total - t.c * t.lo)) / t.c
+            if newHi < t.hi then
+              let lit := posLe t.s newHi
+              let reason := arrayMapEraseGo arr (fun u => linMinNegLit u.s u.c u.lo u.hi) j arr.size [lit]
+              linPrunesFastLoop arr total b slack j ((lit, reason) :: acc)
+            else linPrunesFastLoop arr total b slack j acc
+          else linPrunesFastLoop arr total b slack j acc
         else if t.c < 0 then
-          let newLo := -((b - otherMin) / (-t.c))
-          if t.lo < newLo then
-            some (negLe t.s (newLo - 1), linOtherLits terms i ++ [negLe t.s (newLo - 1)])
-          else none
-        else none
+          if slack < (-t.c) * (t.hi - t.lo) then
+            let newLo := -((b - (total - t.c * t.hi)) / (-t.c))
+            if t.lo < newLo then
+              let lit := negLe t.s (newLo - 1)
+              let reason := arrayMapEraseGo arr (fun u => linMinNegLit u.s u.c u.lo u.hi) j arr.size [lit]
+              linPrunesFastLoop arr total b slack j ((lit, reason) :: acc)
+            else linPrunesFastLoop arr total b slack j acc
+          else linPrunesFastLoop arr total b slack j acc
+        else linPrunesFastLoop arr total b slack j acc
+      else acc
+
+private theorem linPrunesFastLoop_eq (terms : List LinTerm) (total b : Int) :
+    ∀ (k : Nat) (acc : List (Literal × Clause)), k ≤ terms.length →
+      linPrunesFastLoop terms.toArray total b (b - total) k acc =
+        ((List.range k).filterMap fun i =>
+          match terms[i]? with
+          | none => none
+          | some t =>
+              let otherMin := total - t.min
+              if 0 < t.c then
+                let newHi := (b - otherMin) / t.c
+                if newHi < t.hi then
+                  some (posLe t.s newHi, linOtherLits terms i ++ [posLe t.s newHi])
+                else none
+              else if t.c < 0 then
+                let newLo := -((b - otherMin) / (-t.c))
+                if t.lo < newLo then
+                  some (negLe t.s (newLo - 1), linOtherLits terms i ++ [negLe t.s (newLo - 1)])
+                else none
+              else none) ++ acc := by
+  intro k
+  induction k with
+  | zero => intro acc _; simp [linPrunesFastLoop]
+  | succ j ih =>
+      intro acc hle
+      have hj_list : j < terms.length := by omega
+      have hj : j < terms.toArray.size := by simpa using hj_list
+      have hget : terms.toArray[j]'hj = terms[j]'hj_list := by simp
+      simp only [linPrunesFastLoop, hj, ↓reduceDIte, hget]
+      rw [List.range_succ, List.filterMap_append, List.filterMap_cons, List.filterMap_nil,
+        List.getElem?_eq_getElem hj_list]
+      generalize terms[j]'hj_list = t
+      by_cases hpos : 0 < t.c
+      · have hmin : t.min = t.c * t.lo := by simp [LinTerm.min, linTermMin, Int.le_of_lt hpos]
+        simp only [hpos, ↓reduceIte, hmin]
+        by_cases hlt : (b - (total - t.c * t.lo)) / t.c < t.hi
+        · have hsp : b - total < t.c * (t.hi - t.lo) := by
+            have h1 := (Int.ediv_lt_iff_lt_mul hpos).mp hlt
+            rw [Int.mul_comm t.hi t.c] at h1
+            rw [Int.mul_sub]
+            omega
+          simp only [hsp, hlt, ↓reduceIte]
+          rw [ih _ (by omega), arrayMapEraseGo_toArray]
+          simp [linOtherLits, linConflictLits, List.append_assoc]
+        · by_cases hsp : b - total < t.c * (t.hi - t.lo)
+          · simp only [hsp, hlt, ↓reduceIte, List.append_nil]
+            exact ih acc (by omega)
+          · simp only [hsp, hlt, ↓reduceIte, List.append_nil]
+            exact ih acc (by omega)
+      · simp only [hpos, ↓reduceIte]
+        by_cases hneg : t.c < 0
+        · have hmin : t.min = t.c * t.hi := by
+            have hnot : ¬ 0 ≤ t.c := by omega
+            simp [LinTerm.min, linTermMin, hnot]
+          simp only [hneg, ↓reduceIte, hmin]
+          by_cases hlt : t.lo < -((b - (total - t.c * t.hi)) / (-t.c))
+          · have hsp : b - total < (-t.c) * (t.hi - t.lo) := by
+              have hdivlt : (b - (total - t.c * t.hi)) / (-t.c) < -t.lo := by omega
+              have h1 := (Int.ediv_lt_iff_lt_mul (show 0 < -t.c by omega)).mp hdivlt
+              rw [Int.mul_sub, Int.neg_mul, Int.neg_mul]
+              have h2 : (-t.lo) * (-t.c) = t.c * t.lo := by
+                rw [Int.neg_mul_neg, Int.mul_comm]
+              omega
+            simp only [hsp, hlt, ↓reduceIte]
+            rw [ih _ (by omega), arrayMapEraseGo_toArray]
+            simp [linOtherLits, linConflictLits, List.append_assoc]
+          · by_cases hsp : b - total < (-t.c) * (t.hi - t.lo)
+            · simp only [hsp, hlt, ↓reduceIte, List.append_nil]
+              exact ih acc (by omega)
+            · simp only [hsp, hlt, ↓reduceIte, List.append_nil]
+              exact ih acc (by omega)
+        · simp only [hneg, ↓reduceIte, List.append_nil]
+          exact ih acc (by omega)
+
+/-- Runtime twin of `linPrunes` parameterised by a precomputed term array
+and total, so callers can share both across several plans.  Backward array loop
+with zero `List.range`/`filterMap`/`eraseIdx` allocations and a span guard
+before integer division. -/
+def linPrunesFastAt (_terms : List LinTerm) (arr : Array LinTerm) (total : Int)
+    (b : Int) : List (Literal × Clause) :=
+  linPrunesFastLoop arr total b (b - total) arr.size []
 
 /-- Runtime twin of `linPrunes` (see `linPrunesFastAt`).  `@[csimp]` swaps it
 in for the compiled code only. -/
@@ -867,9 +1052,11 @@ def linPrunesFast (terms : List LinTerm) (b : Int) : List (Literal × Clause) :=
 @[csimp] theorem linPrunes_eq_fast : @linPrunes = @linPrunesFast := by
   funext terms b
   unfold linPrunes linPrunesFast linPrunesFastAt
+  have hsz : terms.toArray.size = terms.length := by simp
+  rw [hsz, linPrunesFastLoop_eq terms (linTotalMin terms) b terms.length [] (Nat.le_refl _),
+    List.append_nil]
   congr 1
   funext i
-  simp only [List.getElem?_toArray]
   cases h : terms[i]? with
   | none => rfl
   | some t =>
@@ -1418,6 +1605,656 @@ def linLeOutWith (p : CompiledProblem DomConstraint) (T : LitTable)
     let ps := linPrunesWith p T coeffs is b view hmem hsize bds hbds
     if ps.isEmpty then .fix else .prune ps
 
+/-! ## Direct-Array PLit linear output (`S11c`)
+
+Builds conflict and prune `Array PLit` clauses directly from hoisted
+`(cs, slots, bds)` arrays without allocating `List LinTerm`, `Array LinTerm`,
+`List Literal`, or calling `List.toArray` / `Array.map pLit`. -/
+
+private def arrayErasePushGo {α : Type} (base : Array α) (skip i : Nat)
+    (acc : Array α) : Array α :=
+  if h : i < base.size then
+    if i == skip then arrayErasePushGo base skip (i + 1) acc
+    else arrayErasePushGo base skip (i + 1) (acc.push base[i])
+  else acc
+termination_by base.size - i
+
+/-- Copy `base` skipping index `skip` and append `x` in a single pre-sized array pass. -/
+def arrayErasePush {α : Type} (base : Array α) (skip : Nat) (x : α) : Array α :=
+  (arrayErasePushGo base skip 0 (Array.mkEmpty base.size)).push x
+
+private theorem arrayErasePushGo_toList {α : Type} (base : Array α) (skip : Nat) :
+    ∀ (k i : Nat) (acc : Array α), base.size - i = k →
+      (arrayErasePushGo base skip i acc).toList =
+        acc.toList ++ (if i ≤ skip then (base.toList.drop i).eraseIdx (skip - i)
+                       else base.toList.drop i) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+      intro i acc hk
+      rw [arrayErasePushGo.eq_1]
+      by_cases hi : i < base.size
+      · simp only [hi, ↓reduceDIte]
+        have hdrop : base.toList.drop i = base[i] :: base.toList.drop (i + 1) := by
+          rw [List.drop_eq_getElem_cons (by simpa using hi)]; simp
+        by_cases hskip : i = skip
+        · subst hskip
+          simp only [beq_self_eq_true, ↓reduceIte]
+          rw [ih (base.size - (i + 1)) (by omega) (i + 1) acc rfl]
+          have hnot : ¬ (i + 1 ≤ i) := by omega
+          have hle : i ≤ i := Nat.le_refl _
+          simp only [hnot, hle, ↓reduceIte, Nat.sub_self, hdrop, List.eraseIdx_cons_zero]
+        · have hb : (i == skip) = false := beq_false_of_ne hskip
+          simp only [hb, Bool.false_eq_true, ↓reduceIte]
+          rw [ih (base.size - (i + 1)) (by omega) (i + 1) (acc.push base[i]) rfl]
+          rw [Array.toList_push, List.append_assoc, List.singleton_append]
+          by_cases hle : i ≤ skip
+          · have hlt : i + 1 ≤ skip := by omega
+            have hsub : skip - i = (skip - (i + 1)) + 1 := by omega
+            simp only [hle, hlt, ↓reduceIte, hdrop, hsub, List.eraseIdx_cons_succ]
+          · have hnot : ¬ (i + 1 ≤ skip) := by omega
+            simp only [hle, hnot, ↓reduceIte, hdrop]
+      · simp only [hi, ↓reduceDIte]
+        have hdrop : base.toList.drop i = [] :=
+          List.drop_eq_nil_of_le (by simpa using Nat.le_of_not_lt hi)
+        rw [hdrop]
+        split <;> simp
+
+theorem arrayErasePush_toList {α : Type} (base : Array α) (skip : Nat) (x : α) :
+    (arrayErasePush base skip x).toList = base.toList.eraseIdx skip ++ [x] := by
+  unfold arrayErasePush
+  rw [Array.toList_push, arrayErasePushGo_toList base skip base.size 0 _ (by omega)]
+  simp
+
+private def linMinPLitsArrGo (cs : Array Int) (slots : Array Nat)
+    (bds : Array (Int × Int)) (i : Nat) (acc : Array PLit) : Array PLit :=
+  if h : i < slots.size then
+    let c := cs[i]!
+    let s := slots[i]
+    let bd := bds[i]!
+    linMinPLitsArrGo cs slots bds (i + 1) (acc.push (pLit (linMinNegLit s c bd.1 bd.2)))
+  else acc
+termination_by slots.size - i
+
+/-- Direct pre-sized `Array PLit` of `linMinNegLit` for all terms. -/
+def linMinPLitsArr (cs : Array Int) (slots : Array Nat) (bds : Array (Int × Int)) :
+    Array PLit :=
+  linMinPLitsArrGo cs slots bds 0 (Array.mkEmpty slots.size)
+
+private theorem linMinPLitsArrGo_toList (cs : Array Int) (slots : Array Nat)
+    (bds : Array (Int × Int)) (hcs : cs.size = slots.size) (hbds : bds.size = slots.size) :
+    ∀ (k i : Nat) (acc : Array PLit), slots.size - i = k →
+      (linMinPLitsArrGo cs slots bds i acc).toList =
+        acc.toList ++ ((linTerms cs slots bds).drop i).map (fun t => pLit (linMinNegLit t.s t.c t.lo t.hi)) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+      intro i acc hk
+      rw [linMinPLitsArrGo.eq_1]
+      by_cases hi : i < slots.size
+      · simp only [hi, ↓reduceDIte]
+        have hlen : (linTerms cs slots bds).length = slots.size := linTerms_length hcs hbds
+        have hi' : i < (linTerms cs slots bds).length := by omega
+        obtain ⟨c, s, lo, hi2, hc, hs, hb, hte⟩ := linTerms_getElem?_some hcs hbds hi
+        have hget : (linTerms cs slots bds)[i]'hi' = ⟨c, s, lo, hi2⟩ := by
+          rw [List.getElem?_eq_getElem hi'] at hte; exact Option.some.inj hte
+        have hci : cs[i]! = c := by
+          have hi_cs : i < cs.size := by omega
+          rw [Array.getElem?_eq_getElem hi_cs] at hc
+          have hce : cs[i]'hi_cs = c := Option.some.inj hc
+          simp [hi_cs, hce]
+        have hsi : slots[i]'hi = s := by
+          rw [Array.getElem?_eq_getElem hi] at hs; exact Option.some.inj hs
+        have hbi : bds[i]! = (lo, hi2) := by
+          have hi_b : i < bds.size := by omega
+          rw [Array.getElem?_eq_getElem hi_b] at hb
+          have hbe : bds[i]'hi_b = (lo, hi2) := Option.some.inj hb
+          simp [hi_b, hbe]
+        have hdrop : (linTerms cs slots bds).drop i =
+            ⟨c, s, lo, hi2⟩ :: (linTerms cs slots bds).drop (i + 1) := by
+          rw [List.drop_eq_getElem_cons hi', hget]
+        rw [ih (slots.size - (i + 1)) (by omega) (i + 1) _ rfl]
+        rw [Array.toList_push, List.append_assoc, List.singleton_append, hdrop, List.map_cons,
+          hci, hsi, hbi]
+      · simp only [hi, ↓reduceDIte]
+        have hlen : (linTerms cs slots bds).length = slots.size := linTerms_length hcs hbds
+        rw [List.drop_eq_nil_of_le (by omega)]
+        simp
+
+theorem linMinPLitsArr_toList {cs : Array Int} {slots : Array Nat}
+    {bds : Array (Int × Int)} (hcs : cs.size = slots.size) (hbds : bds.size = slots.size) :
+    (linMinPLitsArr cs slots bds).toList =
+      (linConflictLits (linTerms cs slots bds)).map pLit := by
+  unfold linMinPLitsArr linConflictLits
+  rw [linMinPLitsArrGo_toList cs slots bds hcs hbds slots.size 0 _ (by omega)]
+  simp [List.map_map, Function.comp_def]
+
+private def linMinSummaryGo (cs : Array Int) (bds : Array (Int × Int))
+    (i : Nat) (tmin maxSpan : Int) : Int × Int :=
+  if h : i < cs.size then
+    let c := cs[i]
+    let bd := bds[i]!
+    let lo := bd.1
+    let hi := bd.2
+    if lo == hi then
+      let v := if c == 1 then lo else if c == -1 then -lo else c * lo
+      linMinSummaryGo cs bds (i + 1) (tmin + v) maxSpan
+    else if c == 1 then
+      let sp := hi - lo
+      linMinSummaryGo cs bds (i + 1) (tmin + lo) (if sp > maxSpan then sp else maxSpan)
+    else if c == -1 then
+      let sp := hi - lo
+      linMinSummaryGo cs bds (i + 1) (tmin - hi) (if sp > maxSpan then sp else maxSpan)
+    else if 0 ≤ c then
+      let tlo := c * lo
+      let sp := c * hi - tlo
+      linMinSummaryGo cs bds (i + 1) (tmin + tlo) (if sp > maxSpan then sp else maxSpan)
+    else
+      let tlo := c * hi
+      let sp := c * lo - tlo
+      linMinSummaryGo cs bds (i + 1) (tmin + tlo) (if sp > maxSpan then sp else maxSpan)
+  else (tmin, maxSpan)
+termination_by cs.size - i
+
+def linTermSpan (t : LinTerm) : Int :=
+  if 0 ≤ t.c then t.c * (t.hi - t.lo) else (-t.c) * (t.hi - t.lo)
+
+private theorem linMinSummaryGo_spec (cs : Array Int) (slots : Array Nat)
+    (bds : Array (Int × Int)) (hcs : cs.size = slots.size) (hbds : bds.size = slots.size) :
+    ∀ (k i : Nat) (tmin maxSpan : Int), cs.size - i = k → 0 ≤ maxSpan →
+      let r := linMinSummaryGo cs bds i tmin maxSpan
+      r.1 = tmin + linTotalMin ((linTerms cs slots bds).drop i) ∧
+      maxSpan ≤ r.2 ∧
+      (∀ t ∈ (linTerms cs slots bds).drop i, linTermSpan t ≤ r.2) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+      intro i tmin maxSpan hk hms0
+      rw [linMinSummaryGo.eq_1]
+      by_cases hi : i < cs.size
+      · simp only [hi, ↓reduceDIte]
+        have his : i < slots.size := by omega
+        have hlen : (linTerms cs slots bds).length = slots.size := linTerms_length hcs hbds
+        have hi' : i < (linTerms cs slots bds).length := by omega
+        obtain ⟨c, s, lo, hi2, hc, hs, hb, hte⟩ := linTerms_getElem?_some hcs hbds his
+        have hget : (linTerms cs slots bds)[i]'hi' = ⟨c, s, lo, hi2⟩ := by
+          rw [List.getElem?_eq_getElem hi'] at hte; exact Option.some.inj hte
+        have hci : cs[i]'hi = c := by
+          rw [Array.getElem?_eq_getElem hi] at hc; exact Option.some.inj hc
+        have hbi : bds[i]! = (lo, hi2) := by
+          have hi_b : i < bds.size := by omega
+          rw [Array.getElem?_eq_getElem hi_b] at hb
+          have hbe : bds[i]'hi_b = (lo, hi2) := Option.some.inj hb
+          simp [hi_b, hbe]
+        have hdrop : (linTerms cs slots bds).drop i =
+            ⟨c, s, lo, hi2⟩ :: (linTerms cs slots bds).drop (i + 1) := by
+          rw [List.drop_eq_getElem_cons hi', hget]
+        rw [hci, hbi, hdrop, linTotalMin]
+        dsimp only
+        have hstep : ∀ (tlo sp : Int),
+            tlo = LinTerm.min ⟨c, s, lo, hi2⟩ →
+            linTermSpan ⟨c, s, lo, hi2⟩ ≤ sp →
+            let ms := if sp > maxSpan then sp else maxSpan
+            let r := linMinSummaryGo cs bds (i + 1) (tmin + tlo) ms
+            r.1 = tmin + (linTotalMin ((linTerms cs slots bds).drop (i + 1)) +
+              LinTerm.min ⟨c, s, lo, hi2⟩) ∧
+            maxSpan ≤ r.2 ∧
+            ∀ u ∈ (⟨c, s, lo, hi2⟩ :: (linTerms cs slots bds).drop (i + 1)), linTermSpan u ≤ r.2 := by
+          intro tlo sp htlo hsp
+          have hrec := ih (cs.size - (i + 1)) (by omega) (i + 1) (tmin + tlo)
+            (if sp > maxSpan then sp else maxSpan) rfl (by split <;> omega)
+          dsimp only at hrec ⊢
+          have hms1 : maxSpan ≤ (if sp > maxSpan then sp else maxSpan) := by split <;> omega
+          have hms2 : sp ≤ (if sp > maxSpan then sp else maxSpan) := by split <;> omega
+          refine ⟨by omega, by omega, ?_⟩
+          intro u hu
+          rcases List.mem_cons.mp hu with rfl | hu'
+          · omega
+          · exact hrec.2.2 u hu'
+        by_cases hEq : (lo == hi2) = true
+        · simp only [hEq, ↓reduceIte]
+          have hlo : lo = hi2 := beq_iff_eq.mp hEq
+          subst hlo
+          have hv : (if (c == 1) = true then lo else if (c == -1) = true then -lo else c * lo) =
+              LinTerm.min ⟨c, s, lo, lo⟩ := by
+            simp only [LinTerm.min, linTermMin]
+            by_cases hc1 : (c == 1) = true
+            · have : c = 1 := beq_iff_eq.mp hc1; subst this; simp
+            · by_cases hcm1 : (c == -1) = true
+              · have : c = -1 := beq_iff_eq.mp hcm1; subst this; simp
+              · simp [hc1, hcm1]
+          have hrec := ih (cs.size - (i + 1)) (by omega) (i + 1)
+            (tmin + (if (c == 1) = true then lo else if (c == -1) = true then -lo else c * lo))
+            maxSpan rfl hms0
+          dsimp only at hrec ⊢
+          have hsp0 : linTermSpan ⟨c, s, lo, lo⟩ = 0 := by
+            simp [linTermSpan]
+          refine ⟨by rw [hv] at hrec ⊢; omega, hrec.2.1, ?_⟩
+          intro u hu
+          rcases List.mem_cons.mp hu with rfl | hu'
+          · rw [hsp0]; exact Int.le_trans hms0 hrec.2.1
+          · exact hrec.2.2 u hu'
+        · simp only [hEq, Bool.false_eq_true, ↓reduceIte]
+          by_cases hc1 : (c == 1) = true
+          · simp only [hc1, ↓reduceIte]
+            have : c = 1 := beq_iff_eq.mp hc1; subst this
+            exact hstep lo (hi2 - lo) (by simp [LinTerm.min, linTermMin])
+              (by simp [linTermSpan])
+          · simp only [hc1, Bool.false_eq_true, ↓reduceIte]
+            by_cases hcm1 : (c == -1) = true
+            · simp only [hcm1, ↓reduceIte]
+              have : c = -1 := beq_iff_eq.mp hcm1; subst this
+              have hsub : tmin - hi2 = tmin + (-hi2) := by omega
+              rw [hsub]
+              exact hstep (-hi2) (hi2 - lo) (by simp [LinTerm.min, linTermMin])
+                (by
+                  have hneg1 : ¬ (0 : Int) ≤ -1 := by decide
+                  simp [linTermSpan, hneg1])
+            · simp only [hcm1, Bool.false_eq_true, ↓reduceIte]
+              by_cases hpos : 0 ≤ c
+              · simp only [hpos, ↓reduceIte]
+                exact hstep (c * lo) (c * hi2 - c * lo)
+                  (by simp [LinTerm.min, linTermMin, hpos])
+                  (by simp [linTermSpan, hpos, Int.mul_sub])
+              · simp only [hpos, ↓reduceIte]
+                exact hstep (c * hi2) (c * lo - c * hi2)
+                  (by simp [LinTerm.min, linTermMin, hpos])
+                  (by simp [linTermSpan, hpos, Int.mul_sub, Int.neg_mul]; omega)
+      · simp only [hi, ↓reduceDIte]
+        have hlen : (linTerms cs slots bds).length = slots.size := linTerms_length hcs hbds
+        rw [List.drop_eq_nil_of_le (by omega), linTotalMin]
+        refine ⟨by omega, Int.le_refl _, by intro _ hm; simp at hm⟩
+
+theorem list_map_eraseIdx_gen {α β : Type} (f : α → β) (xs : List α) (i : Nat) :
+    (xs.map f).eraseIdx i = (xs.eraseIdx i).map f := by
+  induction xs generalizing i with
+  | nil => simp
+  | cons a as ih => cases i <;> simp [ih]
+
+theorem list_map_eraseIdx_pLit (xs : List Literal) (i : Nat) :
+    (xs.map pLit).eraseIdx i = (xs.eraseIdx i).map pLit :=
+  list_map_eraseIdx_gen pLit xs i
+
+/-- Direct-`Array PLit` linear-`≤` prune loop over hoisted `(cs, slots, bds)`. -/
+def linLePrunesArrGo (p : CompiledProblem DomConstraint) (T : LitTable)
+    (cs : Array Int) (slots : Array Nat) (bds : Array (Int × Int))
+    (total b slack : Int) (base : Array PLit)
+    (hcs : cs.size = slots.size) (hbds : bds.size = slots.size)
+    (htot : total = linTotalMin (linTerms cs slots bds))
+    (hsl : slack = b - total)
+    (hbase : base.toList = (linConflictLits (linTerms cs slots bds)).map pLit)
+    (hent : ∀ l r, (l, r) ∈ linPrunes (linTerms cs slots bds) b → Entailed p r)
+    (i : Nat) (acc : Array (PLit × EClause p T)) : Array (PLit × EClause p T) :=
+  if hi : i < slots.size then
+    let c := cs[i]'(by omega)
+    let s := slots[i]
+    let bd := bds[i]'(by omega)
+    let lo := bd.1
+    let hi2 := bd.2
+    if hpos : 0 < c then
+      if hsp : slack < c * (hi2 - lo) then
+        let newHi := (b - (total - c * lo)) / c
+        if hlt : newHi < hi2 then
+          let lit := posLe s newHi
+          let pl := pLit lit
+          let lits := arrayErasePush base i pl
+          let ec : EClause p T := ⟨lits, by
+            have hdec : T.decodeClause lits =
+                linOtherLits (linTerms cs slots bds) i ++ [lit] := by
+              change lits.toList.map PLit.lit = _
+              rw [arrayErasePush_toList, hbase, List.map_append, List.map_singleton,
+                list_map_eraseIdx_pLit, List.map_map]
+              have hid : (PLit.lit ∘ pLit) = id := by funext x; rfl
+              rw [hid, List.map_id]
+              simp only [linOtherLits, linConflictLits, list_map_eraseIdx_gen]
+              rfl
+            rw [hdec]
+            apply hent lit
+            unfold linPrunes
+            rw [List.mem_filterMap]
+            refine ⟨i, List.mem_range.mpr (by rw [linTerms_length hcs hbds]; exact hi), ?_⟩
+            obtain ⟨c', s', lo', hi2', hc', hs', hb', hte⟩ := linTerms_getElem?_some hcs hbds hi
+            have hcEq : c' = c := by
+              rw [Array.getElem?_eq_getElem (by omega)] at hc'; exact (Option.some.inj hc').symm
+            have hsEq : s' = s := by
+              rw [Array.getElem?_eq_getElem hi] at hs'; exact (Option.some.inj hs').symm
+            have hbEq : (lo', hi2') = (lo, hi2) := by
+              rw [Array.getElem?_eq_getElem (by omega)] at hb'; exact (Option.some.inj hb').symm
+            injection hbEq with hloEq hhiEq
+            subst hcEq; subst hsEq; subst hloEq; subst hhiEq
+            rw [hte]
+            have hsum := linTotalMin_eq_eraseIdx_add hte
+            have hmin : LinTerm.min ⟨c, s, lo, hi2⟩ = c * lo := by
+              simp [LinTerm.min, linTermMin, Int.le_of_lt hpos]
+            have hother : linOtherMin (linTerms cs slots bds) i = total - c * lo := by
+              unfold linOtherMin; omega
+            dsimp only [newHi] at hlt
+            simp only [hother, hpos, hlt, ↓reduceIte, lit, newHi]⟩
+          linLePrunesArrGo p T cs slots bds total b slack base hcs hbds htot hsl hbase hent (i + 1) (acc.push (pl, ec))
+        else
+          linLePrunesArrGo p T cs slots bds total b slack base hcs hbds htot hsl hbase hent (i + 1) acc
+      else
+        linLePrunesArrGo p T cs slots bds total b slack base hcs hbds htot hsl hbase hent (i + 1) acc
+    else if hneg : c < 0 then
+      if hsp : slack < (-c) * (hi2 - lo) then
+        let newLo := -((b - (total - c * hi2)) / (-c))
+        if hlt : lo < newLo then
+          let lit := negLe s (newLo - 1)
+          let pl := pLit lit
+          let lits := arrayErasePush base i pl
+          let ec : EClause p T := ⟨lits, by
+            have hdec : T.decodeClause lits =
+                linOtherLits (linTerms cs slots bds) i ++ [lit] := by
+              change lits.toList.map PLit.lit = _
+              rw [arrayErasePush_toList, hbase, List.map_append, List.map_singleton,
+                list_map_eraseIdx_pLit, List.map_map]
+              have hid : (PLit.lit ∘ pLit) = id := by funext x; rfl
+              rw [hid, List.map_id]
+              simp only [linOtherLits, linConflictLits, list_map_eraseIdx_gen]
+              rfl
+            rw [hdec]
+            apply hent lit
+            unfold linPrunes
+            rw [List.mem_filterMap]
+            refine ⟨i, List.mem_range.mpr (by rw [linTerms_length hcs hbds]; exact hi), ?_⟩
+            obtain ⟨c', s', lo', hi2', hc', hs', hb', hte⟩ := linTerms_getElem?_some hcs hbds hi
+            have hcEq : c' = c := by
+              rw [Array.getElem?_eq_getElem (by omega)] at hc'; exact (Option.some.inj hc').symm
+            have hsEq : s' = s := by
+              rw [Array.getElem?_eq_getElem hi] at hs'; exact (Option.some.inj hs').symm
+            have hbEq : (lo', hi2') = (lo, hi2) := by
+              rw [Array.getElem?_eq_getElem (by omega)] at hb'; exact (Option.some.inj hb').symm
+            injection hbEq with hloEq hhiEq
+            subst hcEq; subst hsEq; subst hloEq; subst hhiEq
+            rw [hte]
+            have hsum := linTotalMin_eq_eraseIdx_add hte
+            have hmin : LinTerm.min ⟨c, s, lo, hi2⟩ = c * hi2 := by
+              have hnot : ¬ 0 ≤ c := by omega
+              simp [LinTerm.min, linTermMin, hnot]
+            have hother : linOtherMin (linTerms cs slots bds) i = total - c * hi2 := by
+              unfold linOtherMin; omega
+            dsimp only [newLo] at hlt
+            simp only [hother, hpos, hneg, hlt, ↓reduceIte, lit, newLo]⟩
+          linLePrunesArrGo p T cs slots bds total b slack base hcs hbds htot hsl hbase hent (i + 1) (acc.push (pl, ec))
+        else
+          linLePrunesArrGo p T cs slots bds total b slack base hcs hbds htot hsl hbase hent (i + 1) acc
+      else
+        linLePrunesArrGo p T cs slots bds total b slack base hcs hbds htot hsl hbase hent (i + 1) acc
+    else
+      linLePrunesArrGo p T cs slots bds total b slack base hcs hbds htot hsl hbase hent (i + 1) acc
+  else acc
+termination_by slots.size - i
+
+theorem list_prune_eq_of_proj {p : CompiledProblem DomConstraint} {T : LitTable}
+    {xs ys : List (PLit × EClause p T)}
+    (h : xs.map (fun q => (q.1, q.2.lits.toList)) = ys.map (fun q => (q.1, q.2.lits.toList))) :
+    xs = ys := by
+  induction xs generalizing ys with
+  | nil => cases ys <;> simp_all
+  | cons x xs ih =>
+      cases ys with
+      | nil => simp at h
+      | cons y ys =>
+          simp only [List.map_cons, List.cons.injEq, Prod.mk.injEq] at h
+          rcases x with ⟨px, ⟨lx, ex⟩⟩
+          rcases y with ⟨py, ⟨ly, ey⟩⟩
+          simp only at h
+          obtain ⟨⟨rfl, hl⟩, htl⟩ := h
+          have hl' : lx = ly := Array.toList_inj.mp hl
+          subst hl'
+          exact congrArg _ (ih htl)
+
+theorem linLePrunesArrGo_proj (p : CompiledProblem DomConstraint) (T : LitTable)
+    (cs : Array Int) (slots : Array Nat) (bds : Array (Int × Int))
+    (total b slack : Int) (base : Array PLit)
+    (hcs : cs.size = slots.size) (hbds : bds.size = slots.size)
+    (htot : total = linTotalMin (linTerms cs slots bds))
+    (hsl : slack = b - total)
+    (hbase : base.toList = (linConflictLits (linTerms cs slots bds)).map pLit)
+    (hent : ∀ l r, (l, r) ∈ linPrunes (linTerms cs slots bds) b → Entailed p r) :
+    ∀ (k i : Nat) (acc : Array (PLit × EClause p T)), slots.size - i = k →
+      (linLePrunesArrGo p T cs slots bds total b slack base hcs hbds htot hsl hbase hent i acc).toList.map
+        (fun q => (q.1, q.2.lits.toList)) =
+        acc.toList.map (fun q => (q.1, q.2.lits.toList)) ++
+          ((List.range' i (slots.size - i)).filterMap fun j =>
+            match (linTerms cs slots bds)[j]? with
+            | none => none
+            | some t =>
+                let otherMin := linOtherMin (linTerms cs slots bds) j
+                if 0 < t.c then
+                  let newHi := (b - otherMin) / t.c
+                  if newHi < t.hi then
+                    some (posLe t.s newHi, linOtherLits (linTerms cs slots bds) j ++ [posLe t.s newHi])
+                  else none
+                else if t.c < 0 then
+                  let newLo := -((b - otherMin) / (-t.c))
+                  if t.lo < newLo then
+                    some (negLe t.s (newLo - 1), linOtherLits (linTerms cs slots bds) j ++ [negLe t.s (newLo - 1)])
+                  else none
+                else none).map (fun q => (pLit q.1, q.2.map pLit)) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+      intro i acc hk
+      rw [linLePrunesArrGo.eq_1]
+      by_cases hi : i < slots.size
+      · simp only [hi, ↓reduceDIte]
+        have hsub : slots.size - i = (slots.size - (i + 1)) + 1 := by omega
+        rw [hsub, List.range'_succ, List.filterMap_cons]
+        obtain ⟨c, s, lo, hi2, hc, hs, hb, hte⟩ := linTerms_getElem?_some hcs hbds hi
+        have hcEq : cs[i]'(by omega) = c := by
+          rw [Array.getElem?_eq_getElem (by omega)] at hc; exact Option.some.inj hc
+        have hsEq : slots[i]'hi = s := by
+          rw [Array.getElem?_eq_getElem hi] at hs; exact Option.some.inj hs
+        have hbEq : bds[i]'(by omega) = (lo, hi2) := by
+          rw [Array.getElem?_eq_getElem (by omega)] at hb; exact Option.some.inj hb
+        simp only [hcEq, hsEq, hbEq, hte]
+        have hsum := linTotalMin_eq_eraseIdx_add hte
+        by_cases hpos : 0 < c
+        · have hmin : LinTerm.min ⟨c, s, lo, hi2⟩ = c * lo := by
+            simp [LinTerm.min, linTermMin, Int.le_of_lt hpos]
+          have hother : linOtherMin (linTerms cs slots bds) i = total - c * lo := by
+            unfold linOtherMin; omega
+          simp only [hpos, hother, ↓reduceIte, ↓reduceDIte]
+          by_cases hlt : (b - (total - c * lo)) / c < hi2
+          · have hsp : slack < c * (hi2 - lo) := by
+              have h1 := (Int.ediv_lt_iff_lt_mul hpos).mp hlt
+              rw [Int.mul_comm hi2 c] at h1
+              rw [Int.mul_sub]
+              omega
+            simp only [hsp, hlt, ↓reduceIte, ↓reduceDIte, List.map_cons]
+            rw [ih (slots.size - (i + 1)) (by omega) (i + 1) _ rfl]
+            rw [Array.toList_push, List.map_append, List.map_singleton, List.append_assoc, List.singleton_append]
+            congr 1; congr 1; congr 1
+            rw [arrayErasePush_toList, hbase, list_map_eraseIdx_pLit]
+            simp [linOtherLits, linConflictLits, list_map_eraseIdx_gen]
+          · simp only [hlt, ↓reduceIte, ↓reduceDIte]
+            by_cases hsp : slack < c * (hi2 - lo)
+            · simp only [hsp, ↓reduceDIte]
+              exact ih (slots.size - (i + 1)) (by omega) (i + 1) acc rfl
+            · simp only [hsp, ↓reduceDIte]
+              exact ih (slots.size - (i + 1)) (by omega) (i + 1) acc rfl
+        · simp only [hpos, ↓reduceIte, ↓reduceDIte]
+          by_cases hneg : c < 0
+          · have hmin : LinTerm.min ⟨c, s, lo, hi2⟩ = c * hi2 := by
+              have hnot : ¬ 0 ≤ c := by omega
+              simp [LinTerm.min, linTermMin, hnot]
+            have hother : linOtherMin (linTerms cs slots bds) i = total - c * hi2 := by
+              unfold linOtherMin; omega
+            simp only [hneg, hother, ↓reduceIte, ↓reduceDIte]
+            by_cases hlt : lo < -((b - (total - c * hi2)) / (-c))
+            · have hsp : slack < (-c) * (hi2 - lo) := by
+                have hdivlt : (b - (total - c * hi2)) / (-c) < -lo := by omega
+                have h1 := (Int.ediv_lt_iff_lt_mul (show 0 < -c by omega)).mp hdivlt
+                rw [Int.mul_sub, Int.neg_mul, Int.neg_mul]
+                have h2 : (-lo) * (-c) = c * lo := by rw [Int.neg_mul_neg, Int.mul_comm]
+                omega
+              simp only [hsp, hlt, ↓reduceIte, ↓reduceDIte, List.map_cons]
+              rw [ih (slots.size - (i + 1)) (by omega) (i + 1) _ rfl]
+              rw [Array.toList_push, List.map_append, List.map_singleton, List.append_assoc, List.singleton_append]
+              congr 1; congr 1; congr 1
+              rw [arrayErasePush_toList, hbase, list_map_eraseIdx_pLit]
+              simp [linOtherLits, linConflictLits, list_map_eraseIdx_gen]
+            · simp only [hlt, ↓reduceIte, ↓reduceDIte]
+              by_cases hsp : slack < (-c) * (hi2 - lo)
+              · simp only [hsp, ↓reduceDIte]
+                exact ih (slots.size - (i + 1)) (by omega) (i + 1) acc rfl
+              · simp only [hsp, ↓reduceDIte]
+                exact ih (slots.size - (i + 1)) (by omega) (i + 1) acc rfl
+          · simp only [hneg, ↓reduceIte, ↓reduceDIte]
+            exact ih (slots.size - (i + 1)) (by omega) (i + 1) acc rfl
+      · simp only [hi, ↓reduceDIte]
+        have hz : slots.size - i = 0 := by omega
+        simp [hz]
+
+/-- Zero-list-allocation `linLe` output operating directly on hoisted `(cs, slots, bds)`. -/
+def linLeOutArr (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (cs : Array Int) (slots : Array Nat)
+    (b : Int) (view : EngineView)
+    (hmem : LinImplied p coeffs is b)
+    (hcsEq : cs = coeffs.toArray) (hslotsEq : slots = is.toArray)
+    (hsize : cs.size = slots.size)
+    (bds : Array (Int × Int))
+    (hbds : linExtractBounds view.doms slots = some bds) : PropOut p T :=
+  have hbdsize : bds.size = slots.size := (linExtractBounds_spec hbds).1
+  let sum := linMinSummaryGo cs bds 0 0 0
+  let totalMin := sum.1
+  let maxSpan := sum.2
+  have hspec := linMinSummaryGo_spec cs slots bds hsize hbdsize cs.size 0 0 0 (by omega) (Int.le_refl 0)
+  have htot : totalMin = linTotalMin (linTerms cs slots bds) := by
+    have := hspec.1; simpa [totalMin, sum] using this
+  if hconf : b < totalMin then
+    let base := linMinPLitsArr cs slots bds
+    .conflict ⟨base, by
+      have hdec : T.decodeClause base = linConflictLits (linTerms cs slots bds) := by
+        change base.toList.map PLit.lit = _
+        rw [linMinPLitsArr_toList hsize hbdsize, List.map_map]
+        have hid : (PLit.lit ∘ pLit) = id := by funext x; rfl
+        rw [hid, List.map_id]
+      rw [hdec]
+      subst hcsEq; subst hslotsEq
+      exact linConflict_entailed p coeffs is b view hmem hsize bds hbds (by omega)⟩
+  else if maxSpan ≤ b - totalMin then .fix
+  else
+    let base := linMinPLitsArr cs slots bds
+    let ps := linLePrunesArrGo p T cs slots bds totalMin b (b - totalMin) base
+      hsize hbdsize htot rfl (linMinPLitsArr_toList hsize hbdsize)
+      (fun l r hr => by
+        subst hcsEq; subst hslotsEq
+        exact linPrunes_sound p coeffs is b view hmem hsize bds hbds l r hr)
+      0 (Array.mkEmpty 4)
+    if ps.isEmpty then .fix else .prune ps
+
+theorem list_attach_map_ofLiterals_proj (p : CompiledProblem DomConstraint) (T : LitTable)
+    (xs : List (Literal × Clause)) (hf : ∀ x ∈ xs, Entailed p x.2) :
+    (xs.attach.map (fun q => (pLit q.1.1, EClause.ofLiterals p T q.1.2 (hf q.1 q.2)))).map
+      (fun q => (q.1, q.2.lits.toList)) =
+    xs.map (fun q => (pLit q.1, q.2.map pLit)) := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+      rw [List.attach_cons, List.map_cons, List.map_cons, List.map_cons]
+      congr 1
+      · simp [EClause.ofLiterals, EClause.ofLits]
+      · have hih := ih (fun y hy => hf y (List.mem_cons_of_mem _ hy))
+        rw [List.map_map] at hih
+        rw [List.map_map, List.map_map]
+        exact hih
+
+theorem linLeOutArr_eq (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (cs : Array Int) (slots : Array Nat)
+    (b : Int) (view : EngineView)
+    (hmem : LinImplied p coeffs is b)
+    (hcsEq : cs = coeffs.toArray) (hslotsEq : slots = is.toArray)
+    (hsize : cs.size = slots.size)
+    (bds : Array (Int × Int))
+    (hbds : linExtractBounds view.doms slots = some bds) :
+    linLeOutArr p T coeffs is cs slots b view hmem hcsEq hslotsEq hsize bds hbds =
+      linLeOutWith p T coeffs is b view hmem (by rw [← hcsEq, ← hslotsEq]; exact hsize)
+        bds (by rw [← hslotsEq]; exact hbds) := by
+  subst hcsEq; subst hslotsEq
+  unfold linLeOutArr linLeOutWith
+  dsimp only
+  have hbdsize : bds.size = is.toArray.size := (linExtractBounds_spec hbds).1
+  have hspec := linMinSummaryGo_spec coeffs.toArray is.toArray bds hsize hbdsize
+    coeffs.toArray.size 0 0 0 (by omega) (Int.le_refl 0)
+  dsimp only at hspec
+  have htot : (linMinSummaryGo coeffs.toArray bds 0 0 0).1 =
+      linTotalMin (linTerms coeffs.toArray is.toArray bds) := by simpa using hspec.1
+  by_cases hconf : b < linTotalMin (linTerms coeffs.toArray is.toArray bds)
+  · have hconf' : b < (linMinSummaryGo coeffs.toArray bds 0 0 0).1 := by rw [htot]; exact hconf
+    rw [dite_eq_left hconf', dite_eq_left hconf]
+    congr 1
+    have hlits : linMinPLitsArr coeffs.toArray is.toArray bds =
+        (EClause.ofLiterals p T (linConflictLits (linTerms coeffs.toArray is.toArray bds))
+          (linConflict_entailed p coeffs is b view hmem hsize bds hbds hconf)).lits := by
+      apply Array.toList_inj.mp
+      rw [linMinPLitsArr_toList hsize hbdsize]
+      simp [EClause.ofLiterals, EClause.ofLits]
+    cases hec : EClause.ofLiterals p T (linConflictLits (linTerms coeffs.toArray is.toArray bds))
+        (linConflict_entailed p coeffs is b view hmem hsize bds hbds hconf) with
+    | mk lits ent =>
+        simp only [hec] at hlits
+        subst hlits
+        rfl
+  · have hconf' : ¬ b < (linMinSummaryGo coeffs.toArray bds 0 0 0).1 := by rw [htot]; exact hconf
+    rw [dite_eq_right hconf', dite_eq_right hconf]
+    by_cases hsp : (linMinSummaryGo coeffs.toArray bds 0 0 0).2 ≤
+        b - (linMinSummaryGo coeffs.toArray bds 0 0 0).1
+    · rw [ite_eq_left hsp]
+      have hnil : linPrunes (linTerms coeffs.toArray is.toArray bds) b = [] := by
+        cases hp : linPrunes (linTerms coeffs.toArray is.toArray bds) b with
+        | nil => rfl
+        | cons q qs =>
+            have hmemq : q ∈ linPrunes (linTerms coeffs.toArray is.toArray bds) b := by rw [hp]; simp
+            obtain ⟨l, r⟩ := q
+            obtain ⟨i, t, hterm, hbr⟩ := linPrunes_mem hmemq
+            have ht : t ∈ linTerms coeffs.toArray is.toArray bds := List.mem_of_getElem? hterm
+            have hle := hspec.2.2 t (by simpa using ht)
+            have hsum := linTotalMin_eq_eraseIdx_add hterm
+            rcases hbr with ⟨hpos, _, hlt, _⟩ | ⟨_, hneg, _, hlt, _⟩
+            · have hmin : t.min = t.c * t.lo := by simp [LinTerm.min, linTermMin, Int.le_of_lt hpos]
+              have hsp_eq : linTermSpan t = t.c * (t.hi - t.lo) := by
+                simp [linTermSpan, Int.le_of_lt hpos]
+              have h1 := (Int.ediv_lt_iff_lt_mul hpos).mp hlt
+              rw [Int.mul_comm t.hi t.c] at h1
+              rw [hsp_eq, Int.mul_sub] at hle
+              unfold linOtherMin at h1; omega
+            · have hnot : ¬ 0 ≤ t.c := by omega
+              have hmin : t.min = t.c * t.hi := by simp [LinTerm.min, linTermMin, hnot]
+              have hsp_eq : linTermSpan t = (-t.c) * (t.hi - t.lo) := by
+                simp [linTermSpan, hnot]
+              have hdivlt : (b - linOtherMin (linTerms coeffs.toArray is.toArray bds) i) / (-t.c) < -t.lo := by omega
+              have h1 := (Int.ediv_lt_iff_lt_mul (show 0 < -t.c by omega)).mp hdivlt
+              have h2 : (-t.lo) * (-t.c) = t.c * t.lo := by rw [Int.neg_mul_neg, Int.mul_comm]
+              rw [hsp_eq, Int.mul_sub, Int.neg_mul, Int.neg_mul] at hle
+              unfold linOtherMin at h1; omega
+      simp [linPrunesWith, hnil]
+    · rw [ite_eq_right hsp]
+      have hps : linLePrunesArrGo p T coeffs.toArray is.toArray bds
+          (linMinSummaryGo coeffs.toArray bds 0 0 0).1 b
+          (b - (linMinSummaryGo coeffs.toArray bds 0 0 0).1)
+          (linMinPLitsArr coeffs.toArray is.toArray bds) hsize hbdsize htot rfl
+          (linMinPLitsArr_toList hsize hbdsize)
+          (fun l r hr => linPrunes_sound p coeffs is b view hmem hsize bds hbds l r hr)
+          0 (Array.mkEmpty 4) =
+          linPrunesWith p T coeffs is b view hmem hsize bds hbds := by
+        apply Array.toList_inj.mp
+        apply list_prune_eq_of_proj
+        rw [linLePrunesArrGo_proj p T coeffs.toArray is.toArray bds _ b _ _
+          hsize hbdsize htot rfl (linMinPLitsArr_toList hsize hbdsize) _ is.toArray.size 0 _ (by omega)]
+        unfold linPrunesWith linPrunes
+        have hlen : (linTerms coeffs.toArray is.toArray bds).length = is.toArray.size :=
+          linTerms_length hsize hbdsize
+        have hrange : List.range' 0 (is.toArray.size - 0) = List.range (linTerms coeffs.toArray is.toArray bds).length := by
+          rw [Nat.sub_zero, hlen, List.range_eq_range']
+        rw [hrange]
+        have hemp : (Array.mkEmpty (α := PLit × EClause p T) 4).toList = [] := rfl
+        rw [hemp, List.map_nil, List.nil_append, List.toList_toArray]
+        exact (list_attach_map_ofLiterals_proj p T _ (fun x hx =>
+          linPrunes_sound p coeffs is b view hmem hsize bds hbds x.1 x.2 hx)).symm
+      rw [hps]
+
 /-- Computable test for the constraint this propagator was built from. -/
 def linLeMatches (coeffs : List Int) (is : List Nat) (b : Int)
     (dc : DomConstraint) : Bool :=
@@ -1468,6 +2305,420 @@ def linLeProp (p : CompiledProblem DomConstraint) (T : LitTable)
         -- keeps `linLeProp` sound for an arbitrary `PropV2` input.
         .fix }
 
+/-! Zero-allocation single-pass mode-specialized linear bounds skip checks:
+- mode `0`: `linLe` (`∑ c_i x_i ≤ b`, tracks `tmin`, `maxSpan` only)
+- mode `1`: `linGe` (`∑ c_i x_i ≥ b`, tracks `tmax`, `maxSpan` only)
+- mode `2`: `linEq` (`∑ c_i x_i = b`, tracks `tmin`, `tmax`, `maxSpan`)
+- mode `3`: `linLeReif` undecided (`tmin`, `tmax` only)
+- mode `4`: `linEqReif` / `linNeReif` undecided (`tmin`, `tmax` only) -/
+
+/-- Single-term update for `linLeSkipGo` (tracks only `tmin` and `maxSpan`). -/
+@[inline] private def linLeSkipStep (c lo hi z0 o1 m1 tmin maxSpan : Int)
+    (k : Int → Int → Bool) : Bool :=
+  if hi < lo then true
+  else if lo == hi then
+    let v := if c == o1 then lo else if c == m1 then -lo else c * lo
+    k (tmin + v) maxSpan
+  else if c == o1 then
+    let sp := hi - lo
+    k (tmin + lo) (if sp > maxSpan then sp else maxSpan)
+  else if c == m1 then
+    let sp := hi - lo
+    k (tmin - hi) (if sp > maxSpan then sp else maxSpan)
+  else if z0 ≤ c then
+    let tlo := c * lo
+    let sp := c * hi - tlo
+    k (tmin + tlo) (if sp > maxSpan then sp else maxSpan)
+  else
+    let tlo := c * hi
+    let sp := c * lo - tlo
+    k (tmin + tlo) (if sp > maxSpan then sp else maxSpan)
+
+private def linLeSkipGo (doms : Array DomC) (cs : Array Int) (slots : Array Nat)
+    (b z0 o1 m1 : Int) (i : Nat) (tmin maxSpan : Int) : Bool :=
+  if h : i < slots.size then
+    if hc : i < cs.size then
+      let c := cs[i]
+      let s := slots[i]
+      if hs : s < doms.size then
+        match doms[s] with
+        | .bounds lo hi =>
+            linLeSkipStep c lo hi z0 o1 m1 tmin maxSpan (linLeSkipGo doms cs slots b z0 o1 m1 (i + 1))
+        | .bool bits =>
+            match bits &&& 3 with
+            | 1 => linLeSkipGo doms cs slots b z0 o1 m1 (i + 1) tmin maxSpan
+            | 2 => linLeSkipGo doms cs slots b z0 o1 m1 (i + 1) (tmin + c) maxSpan
+            | 3 =>
+                if z0 ≤ c then
+                  linLeSkipGo doms cs slots b z0 o1 m1 (i + 1) tmin (if c > maxSpan then c else maxSpan)
+                else
+                  let sp := -c
+                  linLeSkipGo doms cs slots b z0 o1 m1 (i + 1) (tmin + c) (if sp > maxSpan then sp else maxSpan)
+            | _ => true
+        | .bitset lo words =>
+            if h1 : words.size = 1 then
+              let w := words[0]'(by omega)
+              if w == 0 then true
+              else
+                let lo' := lo + ((lowestBit w : Nat) : Int)
+                if (w &&& (w - 1)) == 0 then
+                  let v := if c == o1 then lo' else if c == m1 then -lo' else c * lo'
+                  linLeSkipGo doms cs slots b z0 o1 m1 (i + 1) (tmin + v) maxSpan
+                else
+                  let hi' := lo + ((highestBit w : Nat) : Int)
+                  linLeSkipStep c lo' hi' z0 o1 m1 tmin maxSpan (linLeSkipGo doms cs slots b z0 o1 m1 (i + 1))
+            else
+              let bi := bitsetFirstNZ words 0
+              if hbi : bi < words.size then
+                let bj := bitsetLastNZ words words.size
+                if hbj : bj < words.size then
+                  let lo' := lo + ((bi * 64 + lowestBit (words[bi]'hbi) : Nat) : Int)
+                  let hi' := lo + ((bj * 64 + highestBit (words[bj]'hbj) : Nat) : Int)
+                  linLeSkipStep c lo' hi' z0 o1 m1 tmin maxSpan (linLeSkipGo doms cs slots b z0 o1 m1 (i + 1))
+                else true
+              else true
+        | d =>
+            match d.boundsFast with
+            | none => true
+            | some (lo', hi') =>
+                linLeSkipStep c lo' hi' z0 o1 m1 tmin maxSpan (linLeSkipGo doms cs slots b z0 o1 m1 (i + 1))
+      else true
+    else true
+  else
+    decide (tmin ≤ b ∧ maxSpan ≤ b - tmin)
+termination_by slots.size - i
+
+/-- Single-term update for `linGeSkipGo` (tracks only `tmax` and `maxSpan`). -/
+@[inline] private def linGeSkipStep (c lo hi z0 o1 m1 tmax maxSpan : Int)
+    (k : Int → Int → Bool) : Bool :=
+  if hi < lo then true
+  else if lo == hi then
+    let v := if c == o1 then lo else if c == m1 then -lo else c * lo
+    k (tmax + v) maxSpan
+  else if c == o1 then
+    let sp := hi - lo
+    k (tmax + hi) (if sp > maxSpan then sp else maxSpan)
+  else if c == m1 then
+    let sp := hi - lo
+    k (tmax - lo) (if sp > maxSpan then sp else maxSpan)
+  else if z0 ≤ c then
+    let thi := c * hi
+    let sp := thi - c * lo
+    k (tmax + thi) (if sp > maxSpan then sp else maxSpan)
+  else
+    let thi := c * lo
+    let sp := thi - c * hi
+    k (tmax + thi) (if sp > maxSpan then sp else maxSpan)
+
+private def linGeSkipGo (doms : Array DomC) (cs : Array Int) (slots : Array Nat)
+    (b z0 o1 m1 : Int) (i : Nat) (tmax maxSpan : Int) : Bool :=
+  if h : i < slots.size then
+    if hc : i < cs.size then
+      let c := cs[i]
+      let s := slots[i]
+      if hs : s < doms.size then
+        match doms[s] with
+        | .bounds lo hi =>
+            linGeSkipStep c lo hi z0 o1 m1 tmax maxSpan (linGeSkipGo doms cs slots b z0 o1 m1 (i + 1))
+        | .bool bits =>
+            match bits &&& 3 with
+            | 1 => linGeSkipGo doms cs slots b z0 o1 m1 (i + 1) tmax maxSpan
+            | 2 => linGeSkipGo doms cs slots b z0 o1 m1 (i + 1) (tmax + c) maxSpan
+            | 3 =>
+                if z0 ≤ c then
+                  linGeSkipGo doms cs slots b z0 o1 m1 (i + 1) (tmax + c) (if c > maxSpan then c else maxSpan)
+                else
+                  let sp := -c
+                  linGeSkipGo doms cs slots b z0 o1 m1 (i + 1) tmax (if sp > maxSpan then sp else maxSpan)
+            | _ => true
+        | .bitset lo words =>
+            if h1 : words.size = 1 then
+              let w := words[0]'(by omega)
+              if w == 0 then true
+              else
+                let lo' := lo + ((lowestBit w : Nat) : Int)
+                if (w &&& (w - 1)) == 0 then
+                  let v := if c == o1 then lo' else if c == m1 then -lo' else c * lo'
+                  linGeSkipGo doms cs slots b z0 o1 m1 (i + 1) (tmax + v) maxSpan
+                else
+                  let hi' := lo + ((highestBit w : Nat) : Int)
+                  linGeSkipStep c lo' hi' z0 o1 m1 tmax maxSpan (linGeSkipGo doms cs slots b z0 o1 m1 (i + 1))
+            else
+              let bi := bitsetFirstNZ words 0
+              if hbi : bi < words.size then
+                let bj := bitsetLastNZ words words.size
+                if hbj : bj < words.size then
+                  let lo' := lo + ((bi * 64 + lowestBit (words[bi]'hbi) : Nat) : Int)
+                  let hi' := lo + ((bj * 64 + highestBit (words[bj]'hbj) : Nat) : Int)
+                  linGeSkipStep c lo' hi' z0 o1 m1 tmax maxSpan (linGeSkipGo doms cs slots b z0 o1 m1 (i + 1))
+                else true
+              else true
+        | d =>
+            match d.boundsFast with
+            | none => true
+            | some (lo', hi') =>
+                linGeSkipStep c lo' hi' z0 o1 m1 tmax maxSpan (linGeSkipGo doms cs slots b z0 o1 m1 (i + 1))
+      else true
+    else true
+  else
+    decide (b ≤ tmax ∧ maxSpan ≤ tmax - b)
+termination_by slots.size - i
+
+/-- Single-term update for `linEqSkipGo` (tracks `tmin`, `tmax`, `maxSpan`). -/
+@[inline] private def linEqSkipStep (c lo hi z0 o1 m1 tmin tmax maxSpan : Int)
+    (k : Int → Int → Int → Bool) : Bool :=
+  if hi < lo then true
+  else if lo == hi then
+    let v := if c == o1 then lo else if c == m1 then -lo else c * lo
+    k (tmin + v) (tmax + v) maxSpan
+  else if c == o1 then
+    let sp := hi - lo
+    k (tmin + lo) (tmax + hi) (if sp > maxSpan then sp else maxSpan)
+  else if c == m1 then
+    let sp := hi - lo
+    k (tmin - hi) (tmax - lo) (if sp > maxSpan then sp else maxSpan)
+  else if z0 ≤ c then
+    let tlo := c * lo
+    let thi := c * hi
+    let sp := thi - tlo
+    k (tmin + tlo) (tmax + thi) (if sp > maxSpan then sp else maxSpan)
+  else
+    let tlo := c * hi
+    let thi := c * lo
+    let sp := thi - tlo
+    k (tmin + tlo) (tmax + thi) (if sp > maxSpan then sp else maxSpan)
+
+private def linEqSkipGo (doms : Array DomC) (cs : Array Int) (slots : Array Nat)
+    (b z0 o1 m1 : Int) (i : Nat) (tmin tmax maxSpan : Int) : Bool :=
+  if h : i < slots.size then
+    if hc : i < cs.size then
+      let c := cs[i]
+      let s := slots[i]
+      if hs : s < doms.size then
+        match doms[s] with
+        | .bounds lo hi =>
+            linEqSkipStep c lo hi z0 o1 m1 tmin tmax maxSpan (linEqSkipGo doms cs slots b z0 o1 m1 (i + 1))
+        | .bool bits =>
+            match bits &&& 3 with
+            | 1 => linEqSkipGo doms cs slots b z0 o1 m1 (i + 1) tmin tmax maxSpan
+            | 2 => linEqSkipGo doms cs slots b z0 o1 m1 (i + 1) (tmin + c) (tmax + c) maxSpan
+            | 3 =>
+                if z0 ≤ c then
+                  linEqSkipGo doms cs slots b z0 o1 m1 (i + 1) tmin (tmax + c) (if c > maxSpan then c else maxSpan)
+                else
+                  let sp := -c
+                  linEqSkipGo doms cs slots b z0 o1 m1 (i + 1) (tmin + c) tmax (if sp > maxSpan then sp else maxSpan)
+            | _ => true
+        | .bitset lo words =>
+            if h1 : words.size = 1 then
+              let w := words[0]'(by omega)
+              if w == 0 then true
+              else
+                let lo' := lo + ((lowestBit w : Nat) : Int)
+                if (w &&& (w - 1)) == 0 then
+                  let v := if c == o1 then lo' else if c == m1 then -lo' else c * lo'
+                  linEqSkipGo doms cs slots b z0 o1 m1 (i + 1) (tmin + v) (tmax + v) maxSpan
+                else
+                  let hi' := lo + ((highestBit w : Nat) : Int)
+                  linEqSkipStep c lo' hi' z0 o1 m1 tmin tmax maxSpan (linEqSkipGo doms cs slots b z0 o1 m1 (i + 1))
+            else
+              let bi := bitsetFirstNZ words 0
+              if hbi : bi < words.size then
+                let bj := bitsetLastNZ words words.size
+                if hbj : bj < words.size then
+                  let lo' := lo + ((bi * 64 + lowestBit (words[bi]'hbi) : Nat) : Int)
+                  let hi' := lo + ((bj * 64 + highestBit (words[bj]'hbj) : Nat) : Int)
+                  linEqSkipStep c lo' hi' z0 o1 m1 tmin tmax maxSpan (linEqSkipGo doms cs slots b z0 o1 m1 (i + 1))
+                else true
+              else true
+        | d =>
+            match d.boundsFast with
+            | none => true
+            | some (lo', hi') =>
+                linEqSkipStep c lo' hi' z0 o1 m1 tmin tmax maxSpan (linEqSkipGo doms cs slots b z0 o1 m1 (i + 1))
+      else true
+    else true
+  else
+    decide (tmin ≤ b ∧ b ≤ tmax ∧ maxSpan ≤ b - tmin ∧ maxSpan ≤ tmax - b)
+termination_by slots.size - i
+
+/-- Single-term update for undecided reified linear constraints (`tmin`, `tmax`
+only — skips `maxSpan` completely). -/
+@[inline] private def linBoundsSkipStep (c lo hi z0 o1 m1 tmin tmax : Int)
+    (k : Int → Int → Bool) : Bool :=
+  if hi < lo then true
+  else if lo == hi then
+    let v := if c == o1 then lo else if c == m1 then -lo else c * lo
+    k (tmin + v) (tmax + v)
+  else if c == o1 then
+    k (tmin + lo) (tmax + hi)
+  else if c == m1 then
+    k (tmin - hi) (tmax - lo)
+  else if z0 ≤ c then
+    k (tmin + c * lo) (tmax + c * hi)
+  else
+    k (tmin + c * hi) (tmax + c * lo)
+
+private def linBoundsSkipGo (doms : Array DomC) (cs : Array Int) (slots : Array Nat)
+    (b z0 o1 m1 : Int) (isLe : Bool) (i : Nat) (tmin tmax : Int) : Bool :=
+  if h : i < slots.size then
+    if hc : i < cs.size then
+      let c := cs[i]
+      let s := slots[i]
+      if hs : s < doms.size then
+        match doms[s] with
+        | .bounds lo hi =>
+            linBoundsSkipStep c lo hi z0 o1 m1 tmin tmax (linBoundsSkipGo doms cs slots b z0 o1 m1 isLe (i + 1))
+        | .bool bits =>
+            match bits &&& 3 with
+            | 1 => linBoundsSkipGo doms cs slots b z0 o1 m1 isLe (i + 1) tmin tmax
+            | 2 => linBoundsSkipGo doms cs slots b z0 o1 m1 isLe (i + 1) (tmin + c) (tmax + c)
+            | 3 =>
+                if z0 ≤ c then
+                  linBoundsSkipGo doms cs slots b z0 o1 m1 isLe (i + 1) tmin (tmax + c)
+                else
+                  linBoundsSkipGo doms cs slots b z0 o1 m1 isLe (i + 1) (tmin + c) tmax
+            | _ => true
+        | .bitset lo words =>
+            if h1 : words.size = 1 then
+              let w := words[0]'(by omega)
+              if w == 0 then true
+              else
+                let lo' := lo + ((lowestBit w : Nat) : Int)
+                if (w &&& (w - 1)) == 0 then
+                  let v := if c == o1 then lo' else if c == m1 then -lo' else c * lo'
+                  linBoundsSkipGo doms cs slots b z0 o1 m1 isLe (i + 1) (tmin + v) (tmax + v)
+                else
+                  let hi' := lo + ((highestBit w : Nat) : Int)
+                  linBoundsSkipStep c lo' hi' z0 o1 m1 tmin tmax (linBoundsSkipGo doms cs slots b z0 o1 m1 isLe (i + 1))
+            else
+              let bi := bitsetFirstNZ words 0
+              if hbi : bi < words.size then
+                let bj := bitsetLastNZ words words.size
+                if hbj : bj < words.size then
+                  let lo' := lo + ((bi * 64 + lowestBit (words[bi]'hbi) : Nat) : Int)
+                  let hi' := lo + ((bj * 64 + highestBit (words[bj]'hbj) : Nat) : Int)
+                  linBoundsSkipStep c lo' hi' z0 o1 m1 tmin tmax (linBoundsSkipGo doms cs slots b z0 o1 m1 isLe (i + 1))
+                else true
+              else true
+        | d =>
+            match d.boundsFast with
+            | none => true
+            | some (lo', hi') =>
+                linBoundsSkipStep c lo' hi' z0 o1 m1 tmin tmax (linBoundsSkipGo doms cs slots b z0 o1 m1 isLe (i + 1))
+      else true
+    else true
+  else
+    if isLe then decide (tmin ≤ b ∧ b < tmax)
+    else decide (tmin ≤ b ∧ b ≤ tmax ∧ tmin < tmax)
+termination_by slots.size - i
+
+@[inline] def linSkipScan (doms : Array DomC) (cs : Array Int) (slots : Array Nat)
+    (b : Int) (mode : UInt8) : Bool :=
+  let z0 : Int := 0
+  let o1 : Int := 1
+  let m1 : Int := -1
+  if mode == 0 then linLeSkipGo doms cs slots b z0 o1 m1 0 z0 z0
+  else if mode == 1 then linGeSkipGo doms cs slots b z0 o1 m1 0 z0 z0
+  else if mode == 2 then linEqSkipGo doms cs slots b z0 o1 m1 0 z0 z0 z0
+  else linBoundsSkipGo doms cs slots b z0 o1 m1 (mode == 3) 0 z0 z0
+
+@[inline] private def linMulAdd (c lo fixedSum : Int) : Int :=
+  if c == 1 then fixedSum + lo
+  else if c == -1 then fixedSum - lo
+  else fixedSum + c * lo
+
+/-- Zero-allocation single-pass exact skip check for `∑ c_i x_i ≠ b`: returns
+`true` whenever any domain is empty, ≥ 2 slots are unfixed, all are fixed with
+`fixedSum ≠ b`, or 1 is unfixed and the forbidden value does not divide `uCoeff`
+or is already absent from `uDom`. -/
+private def linNeCanSkipGo (doms : Array DomC) (cs : Array Int) (slots : Array Nat)
+    (b : Int) (i : Nat) (unfixed : Nat) (fixedSum : Int)
+    (uCoeff : Int) (uDom : DomC) : Bool :=
+  if h : i < slots.size then
+    if hc : i < cs.size then
+      let c := cs[i]
+      let s := slots[i]
+      if hs : s < doms.size then
+        let d := doms[s]
+        match d with
+        | .bounds lo hi =>
+            if hi < lo then true
+            else if lo == hi then
+              linNeCanSkipGo doms cs slots b (i + 1) unfixed (linMulAdd c lo fixedSum) uCoeff uDom
+            else if unfixed != 0 then true
+            else linNeCanSkipGo doms cs slots b (i + 1) 1 fixedSum c d
+        | .bool bits =>
+            match bits &&& 3 with
+            | 1 => linNeCanSkipGo doms cs slots b (i + 1) unfixed fixedSum uCoeff uDom
+            | 2 => linNeCanSkipGo doms cs slots b (i + 1) unfixed (fixedSum + c) uCoeff uDom
+            | 3 =>
+                if unfixed != 0 then true
+                else linNeCanSkipGo doms cs slots b (i + 1) 1 fixedSum c d
+            | _ => true
+        | .bitset lo words =>
+            if h1 : words.size = 1 then
+              let w := words[0]'(by omega)
+              if w == 0 then true
+              else if (w &&& (w - 1)) == 0 then
+                let lo' := lo + ((lowestBit w : Nat) : Int)
+                linNeCanSkipGo doms cs slots b (i + 1) unfixed (linMulAdd c lo' fixedSum) uCoeff uDom
+              else if unfixed != 0 then true
+              else linNeCanSkipGo doms cs slots b (i + 1) 1 fixedSum c d
+            else
+              let idx := bitsetSingleWordIdx words 0
+              if hidx : idx < words.size then
+                let lo' := lo + ((idx * 64 + lowestBit (words[idx]'hidx) : Nat) : Int)
+                linNeCanSkipGo doms cs slots b (i + 1) unfixed (linMulAdd c lo' fixedSum) uCoeff uDom
+              else if idx == words.size then true
+              else if unfixed != 0 then true
+              else linNeCanSkipGo doms cs slots b (i + 1) 1 fixedSum c d
+        | _ =>
+            match d.boundsFast with
+            | none => true
+            | some (lo', hi') =>
+                if hi' < lo' then true
+                else if lo' == hi' then
+                  linNeCanSkipGo doms cs slots b (i + 1) unfixed (linMulAdd c lo' fixedSum) uCoeff uDom
+                else if unfixed != 0 then true
+                else linNeCanSkipGo doms cs slots b (i + 1) 1 fixedSum c d
+      else true
+    else true
+  else
+    if unfixed == 0 then fixedSum != b
+    else if uCoeff == 0 then true
+    else
+      let rem := b - fixedSum
+      let v := rem / uCoeff
+      if uCoeff * v != rem then true
+      else !(uDom.memIntViewFast v)
+termination_by slots.size - i
+
+@[inline] def linNeCanSkip (doms : Array DomC) (cs : Array Int) (slots : Array Nat)
+    (b : Int) : Bool :=
+  linNeCanSkipGo doms cs slots b 0 0 0 0 DomC.empty
+
+/-- Packed payload for `linLePropWith` / `linEqPropWith` / `linNePropWith` so
+their closures capture one single object (`lean_apply_1` 1-arg fast path). -/
+structure LinPropCtx where
+  cs : Array Int
+  slots : Array Nat
+  b : Int
+
+@[noinline] def linLeRun (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (b : Int)
+    (hmem : LinImplied p coeffs is b) (ctx : LinPropCtx)
+    (hcs : ctx.cs = coeffs.toArray) (hslots : ctx.slots = is.toArray)
+    (hb : ctx.b = b) (hsize : ctx.cs.size = ctx.slots.size)
+    (view : EngineView) : PropOut p T :=
+  if linSkipScan view.doms ctx.cs ctx.slots ctx.b 0 then .fix
+  else
+    match hbds : linExtractBounds view.doms ctx.slots with
+    | none => .fix
+    | some bds =>
+        linLeOutArr p T coeffs is ctx.cs ctx.slots ctx.b view
+          (hb ▸ hmem) hcs hslots hsize bds hbds
+
 /-- Membership-explicit linear inequality propagator for N9.  Unlike
 `linLeProp`, this wrapper does not search the constraint list: the caller
 supplies the proof that the corresponding `linLe` is present. -/
@@ -1476,18 +2727,25 @@ def linLePropWith (p : CompiledProblem DomConstraint) (T : LitTable)
     (hmem : LinImplied p coeffs is b) : PropV2 p T :=
   let cs := coeffs.toArray
   let slots := is.toArray
-  { vars := slots
-    events := slots.map fun s => (s, .bounds)
-    run := fun view =>
-      if hsize : cs.size = slots.size then
-        match hbds : linExtractBounds view.doms slots with
-        | none => .fix
-        | some bds =>
-            linLeOutWith p T coeffs is b view hmem hsize bds hbds
-      else
-        -- Same §A defensive branch as `linLeProp`: malformed arity is a
-        -- sound no-op, and compiled `linLe` constraints never hit it.
-        .fix }
+  let vars := slots
+  let events := slots.map fun s => (s, .bounds)
+  if hsize : cs.size = slots.size then
+    let ctx : LinPropCtx := ⟨cs, slots, b⟩
+    { vars := vars
+      events := events
+      run := fun view => linLeRun p T coeffs is b hmem ctx rfl rfl rfl hsize view }
+  else
+    -- Same §A defensive branch as `linLeProp`: malformed arity is a
+    -- sound no-op, and compiled `linLe` constraints never hit it.
+    { vars := vars
+      events := events
+      run := fun _ => .fix }
+
+@[simp] theorem linLePropWith_vars (p : CompiledProblem DomConstraint) (T : LitTable)
+    (coeffs : List Int) (is : List Nat) (b : Int)
+    (hmem : LinImplied p coeffs is b) :
+    (linLePropWith p T coeffs is b hmem).vars = is.toArray := by
+  unfold linLePropWith; dsimp only; split <;> rfl
 
 theorem linLeProp_run_conflict (p : CompiledProblem DomConstraint) (T : LitTable)
     (coeffs : List Int) (is : List Nat) (b : Int) (view : EngineView)
@@ -1685,23 +2943,28 @@ theorem linLePropWith_run_conflict (p : CompiledProblem DomConstraint) (T : LitT
   dsimp only at h
   by_cases hsize' : coeffs.toArray.size = is.toArray.size
   · rw [dif_pos hsize'] at h
+    unfold linLeRun at h
+    dsimp only at h
     split at h
     · cases h
-    · rename_i bds hbds
-      unfold linLeOutWith at h
-      dsimp only at h
-      split at h
-      · rename_i hconf
-        injection h with hec
-        subst hec
-        refine ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, hconf, ?_, ?_, ?_⟩
-        · change T.decodeClause
-            (linConflictLits (linTerms coeffs.toArray is.toArray bds) |>.toArray.map pLit) =
-            linConflictLits (linTerms coeffs.toArray is.toArray bds)
-          exact LitTable.decodeClause_map_pLit T _
-        · exact linConflict_entailed p coeffs is b view hmem hsize bds hbds hconf
-        · exact linConflict_lits_evalLit_false p coeffs is b view hsize bds hbds hWF
-      · split at h <;> cases h
+    · split at h
+      · cases h
+      · rename_i bds hbds
+        rw [linLeOutArr_eq] at h
+        unfold linLeOutWith at h
+        dsimp only at h
+        split at h
+        · rename_i hconf
+          injection h with hec
+          subst hec
+          refine ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, hconf, ?_, ?_, ?_⟩
+          · change T.decodeClause
+              (linConflictLits (linTerms coeffs.toArray is.toArray bds) |>.toArray.map pLit) =
+              linConflictLits (linTerms coeffs.toArray is.toArray bds)
+            exact LitTable.decodeClause_map_pLit T _
+          · exact linConflict_entailed p coeffs is b view hmem hsize bds hbds hconf
+          · exact linConflict_lits_evalLit_false p coeffs is b view hsize bds hbds hWF
+        · split at h <;> cases h
   · rw [dif_neg hsize'] at h
     cases h
 
@@ -1726,30 +2989,35 @@ theorem linLePropWith_run_prune (p : CompiledProblem DomConstraint) (T : LitTabl
   dsimp only at h
   by_cases hsize' : coeffs.toArray.size = is.toArray.size
   · rw [dif_pos hsize'] at h
+    unfold linLeRun at h
+    dsimp only at h
     split at h
     · cases h
-    · rename_i bds hbds
-      unfold linLeOutWith at h
-      dsimp only at h
-      split at h
+    · split at h
       · cases h
-      · rename_i hconf
+      · rename_i bds hbds
+        rw [linLeOutArr_eq] at h
+        unfold linLeOutWith at h
+        dsimp only at h
         split at h
         · cases h
-        · rename_i hne
-          injection h with hps
-          subst hps
-          refine ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, hconf, ?_⟩
-          intro q hq
-          obtain ⟨l, reason, hprune, hlit, hdec, hent⟩ :=
-            linPrunesWith_mem p T coeffs is b view hmem hsize bds hbds hq
-          have hb' : linTotalMin (linTerms coeffs.toArray is.toArray bds) ≤ b := by
-            omega
-          refine ⟨l, reason, hprune, hlit, hdec, hent, ?_, ?_⟩
-          · exact linPrune_lit_evalLit_none p coeffs is b view hsize bds hbds
-              hWF hb' hprune
-          · exact linPrune_other_lits_evalLit_false p coeffs is b view hsize bds hbds
-              hWF hprune
+        · rename_i hconf
+          split at h
+          · cases h
+          · rename_i hne
+            injection h with hps
+            subst hps
+            refine ⟨bds, linTerms coeffs.toArray is.toArray bds, hbds, rfl, hconf, ?_⟩
+            intro q hq
+            obtain ⟨l, reason, hprune, hlit, hdec, hent⟩ :=
+              linPrunesWith_mem p T coeffs is b view hmem hsize bds hbds hq
+            have hb' : linTotalMin (linTerms coeffs.toArray is.toArray bds) ≤ b := by
+              omega
+            refine ⟨l, reason, hprune, hlit, hdec, hent, ?_, ?_⟩
+            · exact linPrune_lit_evalLit_none p coeffs is b view hsize bds hbds
+                hWF hb' hprune
+            · exact linPrune_other_lits_evalLit_false p coeffs is b view hsize bds hbds
+                hWF hprune
   · rw [dif_neg hsize'] at h
     cases h
 

@@ -208,6 +208,26 @@ theorem canonNegLit_changeList (st : EngineState p T) (l : PLit) (s : Slot) :
   unfold canonNegLit EngineState.changeList
   rfl
 
+/-- `canonPack` changes only the intern table. -/
+theorem canonPack_doms (st : EngineState p T) (l : PLit) :
+    (canonPack st l).2.doms = st.doms := rfl
+
+theorem canonPack_trail (st : EngineState p T) (l : PLit) :
+    (canonPack st l).2.trail = st.trail := rfl
+
+theorem canonPack_changeList (st : EngineState p T) (l : PLit) (s : Slot) :
+    (canonPack st l).2.changeList s = st.changeList s := rfl
+
+/-- `lookupNegLit` changes only the intern table. -/
+theorem lookupNegLit_doms (st : EngineState p T) (l : PLit) :
+    (lookupNegLit st l).2.doms = st.doms := rfl
+
+theorem lookupNegLit_trail (st : EngineState p T) (l : PLit) :
+    (lookupNegLit st l).2.trail = st.trail := rfl
+
+theorem lookupNegLit_changeList (st : EngineState p T) (l : PLit) (s : Slot) :
+    (lookupNegLit st l).2.changeList s = st.changeList s := rfl
+
 /-- `canonClause` changes only the intern table. -/
 theorem canonClause_doms (st : EngineState p T) (c : EClause p T) :
     (canonClause st c).2.doms = st.doms := by
@@ -652,27 +672,22 @@ theorem insertPending_slotHistory {init : Array DomC} {st : EngineState p T}
   unfold insertPending
   dsimp only
   split
-  · exact SlotHistory.congr h (canonLit_doms st item.lit) (canonLit_trail st item.lit)
-      (fun s => canonLit_changeList st item.lit s)
+  · exact h
   · split
-    · exact SlotHistory.congr h (canonClause_doms (canonLit st item.lit).2 _)
-        (canonClause_trail (canonLit st item.lit).2 _)
-        (fun s => canonClause_changeList (canonLit st item.lit).2 _ s)
-    · exact SlotHistory.congr h (canonLit_doms st item.lit) (canonLit_trail st item.lit)
-        (fun s => canonLit_changeList st item.lit s)
+    · exact SlotHistory.congr h (canonClause_doms st _)
+        (canonClause_trail st _) (fun s => canonClause_changeList st _ s)
+    · exact h
   · split
     · split
-      · exact SlotHistory.congr h (canonClause_doms (canonLit st item.lit).2 _)
-          (canonClause_trail (canonLit st item.lit).2 _)
-          (fun s => canonClause_changeList (canonLit st item.lit).2 _ s)
-      · exact SlotHistory.congr h (canonLit_doms st item.lit) (canonLit_trail st item.lit)
-          (fun s => canonLit_changeList st item.lit s)
+      · exact SlotHistory.congr h (canonClause_doms st _)
+          (canonClause_trail st _) (fun s => canonClause_changeList st _ s)
+      · exact h
     · rename_i hz
-      let st1 : EngineState p T := (canonLit st item.lit).2
-      let l : PLit := (canonLit st item.lit).1
-      let slot : Slot := l.slot
-      let d : DomC := st1.doms.getD slot DomC.empty
-      let d' : DomC := d.applyLit l.lit
+      let slot : Slot := item.lit.slot
+      let d : DomC := st.doms.getD slot DomC.empty
+      let d' : DomC := d.applyLit item.lit.lit
+      let st1 : EngineState p T := (canonPack st item.lit).2
+      let l : PLit := (canonPack st item.lit).1
       let e : Entry := { lit := l, level := st1.level, reason := item.reason, slot := slot, prev := d }
       let st2 : EngineState p T := { st1 with
         doms := st1.doms.set! slot d',
@@ -682,11 +697,11 @@ theorem insertPending_slotHistory {init : Array DomC} {st : EngineState p T}
       let st4 : EngineState p T := emitSlot st3 slot d d'
       change SlotHistory init (canonNegLit st4 l).2
       have h1 : SlotHistory init st1 :=
-        SlotHistory.congr h (canonLit_doms st item.lit) (canonLit_trail st item.lit)
-          (fun s => canonLit_changeList st item.lit s)
+        SlotHistory.congr h (canonPack_doms st item.lit) (canonPack_trail st item.lit)
+          (fun s => canonPack_changeList st item.lit s)
       have ht1 : TrailInv st1 :=
-        TrailInv.congr ht (by simp [st1, canonLit]) (by simp [st1, canonLit])
-          (by simp [st1, canonLit]) (by simp [st1, canonLit]) (by simp [st1, canonLit])
+        TrailInv.congr ht (by simp [st1, canonPack]) (by simp [st1, canonPack])
+          (by simp [st1, canonPack]) (by simp [st1, canonPack]) (by simp [st1, canonPack])
       have hd'f : d'.isEmpty = false := by
         have hfalse : ¬ (d'.isEmpty = true) := hz
         cases hb : d'.isEmpty with
@@ -700,9 +715,9 @@ theorem insertPending_slotHistory {init : Array DomC} {st : EngineState p T}
       have hd_ne : d ≠ DomC.empty := by
         intro hEq
         have hle : d'.isEmpty = true := by
-          show (d.applyLit l.lit).isEmpty = true
+          show (d.applyLit item.lit.lit).isEmpty = true
           rw [hEq]
-          exact DomC.empty_applyLit_isEmpty l.lit
+          exact DomC.empty_applyLit_isEmpty item.lit.lit
         rw [hd'f] at hle
         exact Bool.noConfusion hle
       have hslot : slot < st1.doms.size := by
@@ -710,7 +725,7 @@ theorem insertPending_slotHistory {init : Array DomC} {st : EngineState p T}
         · exact hlt
         · have hge : st1.doms.size ≤ slot := Nat.le_of_not_lt hlt
           have hdempty : d = DomC.empty := by
-            simp only [d, Array.getD_eq_getElem?_getD]
+            simp only [d, ← canonPack_doms st item.lit, Array.getD_eq_getElem?_getD]
             rw [Array.getElem?_eq_none hge]
             rfl
           exact False.elim (hd_ne hdempty)
@@ -720,10 +735,10 @@ theorem insertPending_slotHistory {init : Array DomC} {st : EngineState p T}
           (d := DomC.empty) hslot
       have h3 : SlotHistory init st3 := by
         have hpt := slotHistory_trailPush (init := init) (st := st1) h1 ht1
-          (e := e) (hprev := rfl) (hd' := rfl)
+          (e := e) (hprev := rfl) (d' := d')
+          (hd' := by show d.applyLit item.lit.lit = (st1.doms.getD slot DomC.empty).applyLit l.lit; rw [canonPack_lit]; rfl)
         apply SlotHistory.congr hpt
         · simp only [st3, st2, e, trailPush, hset]
-          rfl
         · simp [st3, st2, e, trailPush]
         · intro s
           simp [st3, st2, e, trailPush, EngineState.changeList]

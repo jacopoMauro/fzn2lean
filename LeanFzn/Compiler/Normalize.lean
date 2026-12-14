@@ -485,6 +485,95 @@ def relabel (m : Model) (se : SetExpansion)
       let defs := arrayDefs m
       fullStore defs (setStore se' (p'.toStore a)) }
 
+private theorem setInfoIndex_foldr_norm (is : List SetInfo) (x : String) :
+    (is.foldr (fun i acc => acc.insert i.name i) ({} : Std.HashMap String SetInfo))[x]? =
+      is.find? (fun i => decide (i.name = x)) := by
+  induction is with
+  | nil => simp
+  | cons i rest ih =>
+      simp only [List.foldr_cons, List.find?_cons]
+      rw [Std.HashMap.getElem?_insert]
+      by_cases h : i.name = x
+      · simp [h]
+      · simp [h, ih]
+
+@[noinline] def mkFullStoreStep (mp : Std.HashMap String (List BasicExpr)) (s : Store) :
+    StoreBox Store :=
+  ⟨fun x =>
+    match (mp[x.name]?).bind (fun es => (es.mapM (BasicExpr.eval s)).map Value.array) with
+    | some v => some v
+    | none => s x⟩
+
+@[noinline] def mkSetStoreStep (idx : Std.HashMap String SetInfo) (s : Store) :
+    StoreBox Store :=
+  ⟨fun x =>
+    match idx[x.name]? with
+    | some i => some (.setOfInt (i.rebuilt s))
+    | none => s x⟩
+
+@[noinline] def mkRelabelStoreBox (mp? : Option (Std.HashMap String (List BasicExpr)))
+    (sidx? : Option (Std.HashMap String SetInfo))
+    (toS : List Value → Store) (a : List Value) : StoreBox Store :=
+  let s0 := toS a
+  match sidx?, mp? with
+  | none, none => ⟨s0⟩
+  | none, some mp => mkFullStoreStep mp s0
+  | some idx, none => mkSetStoreStep idx s0
+  | some idx, some mp =>
+      let b1 := mkSetStoreStep idx s0
+      mkFullStoreStep mp b1.val
+
+/-- Fast compiled twin of `relabel`: builds `arrayDefsMap` and `se.infoIndex`
+    once at compile time (skipping either wrapper when empty) and wraps `toStore`
+    through `unboxFn` so `p'.toStore a` builds `a.toArray` once per incumbent
+    instead of on every variable lookup. -/
+def relabelFast (m : Model) (se : SetExpansion)
+    (p : CompiledProblem DomConstraint) : CompiledProblem DomConstraint :=
+  let p' := shareArrays p
+  let defs := arrayDefs m
+  let mp? := if defs.isEmpty then none else some (arrayDefsMap defs)
+  let sidx? := if se.sets.isEmpty then none else some se.infoIndex
+  { p' with
+    source := m
+    toStore := unboxFn (mkRelabelStoreBox mp? sidx? p'.toStore) }
+
+@[csimp] theorem relabel_eq_fast : @relabel = @relabelFast := by
+  funext m se p
+  unfold relabel relabelFast
+  dsimp only
+  congr 1
+  funext a x
+  unfold unboxFn mkRelabelStoreBox
+  dsimp only
+  cases hsets : se.sets with
+  | nil =>
+      have hset0 : setStore { model := m, sets := [] } ((shareArrays p).toStore a) =
+          (shareArrays p).toStore a := by
+        funext y; simp [setStore, SetExpansion.infoOf]
+      rw [hset0]
+      cases hdefs : arrayDefs m with
+      | nil =>
+          simp [fullStore, arrayValue, lookupIdent]
+      | cons kv rest =>
+          simp only [List.isEmpty_nil, ↓reduceIte, List.isEmpty_cons, Bool.false_eq_true,
+            mkFullStoreStep, fullStore, arrayValue, arrayDefsMap_getElem?]
+  | cons hd tl =>
+      have hidx : ∀ y : Ident, se.infoIndex[y.name]? =
+          ({ model := m, sets := hd :: tl } : SetExpansion).infoOf y := by
+        intro y
+        simpa [SetExpansion.infoIndex, SetExpansion.infoOf, hsets] using
+          setInfoIndex_foldr_norm (hd :: tl) y.name
+      have hset1 : (mkSetStoreStep se.infoIndex ((shareArrays p).toStore a)).val =
+          setStore { model := m, sets := hd :: tl } ((shareArrays p).toStore a) := by
+        funext y
+        simp only [mkSetStoreStep, setStore, hidx y]; rfl
+      cases hdefs : arrayDefs m with
+      | nil =>
+          simp [hset1, fullStore, arrayValue, lookupIdent]
+      | cons kv rest =>
+          simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte,
+            hset1, mkFullStoreStep, fullStore, arrayValue, arrayDefsMap_getElem?]
+
 /-- Compile a model with parameter arrays, variable-array aliases, constant-set
     membership and scalar set variables: expand the declared set variables
     (with the original model's names taken, so the fresh Booleans also avoid
