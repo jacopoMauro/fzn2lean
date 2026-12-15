@@ -55,9 +55,9 @@ def drain (p : CompiledProblem DomConstraint) (T : LitTable)
                 let (st, pending, failed) := pushPropPrunes st pending ps
                 if failed then { st, conflict := none, fuel := f, failed := true }
                 else drain p T st pending f
-        else if st.queueLow.size > 0 then
-          let id := st.queueLow[st.queueLow.size - 1]!
-          let st := setInQueue { st with queueLow := st.queueLow.pop } id 0
+        else if hql : st.queueLow.size > 0 then
+          let id := st.queueLow[0]
+          let st := setInQueue { st with queueLow := st.queueLow.eraseIdxIfInBounds 0 } id 0
           match st.props[id]? with
           | none => drain p T st pending f
           | some pr =>
@@ -359,8 +359,8 @@ private def drainPropsFast (p : CompiledProblem DomConstraint) (T : LitTable)
           | .prune ps => .prune qh ql iq ps f
         else drainPropsFast p T props view qh ql iq f
       else if hql : ql.size > 0 then
-        let id := ql[ql.size - 1]
-        let ql := ql.pop
+        let id := ql[0]
+        let ql := ql.eraseIdxIfInBounds 0
         let iq := if hid : id < iq.size then iq.set id 0 hid else iq
         if hp : id < props.size then
           match (props[id]).run view with
@@ -639,37 +639,33 @@ private theorem drain_empty_eq_propsFast (p : CompiledProblem DomConstraint) (T 
           simpa [packDrainOut] using hsub
       · simp only [hq, ↓reduceDIte, ↓reduceIte]
         by_cases hql : st.queueLow.size > 0
-        · simp only [hql, ↓reduceDIte, ↓reduceIte]
-          have hidx : st.queueLow[st.queueLow.size - 1]! =
-              st.queueLow[st.queueLow.size - 1]'(by omega) :=
-            getElem!_pos st.queueLow (st.queueLow.size - 1) (by omega)
-          rw [hidx]
-          have hiq_eq : (setInQueue { st with queueLow := st.queueLow.pop }
-                (st.queueLow[st.queueLow.size - 1]'(by omega)) 0) =
+        · simp only [hql, ↓reduceDIte]
+          have hiq_eq : (setInQueue { st with queueLow := st.queueLow.eraseIdxIfInBounds 0 }
+                (st.queueLow[0]'(by omega)) 0) =
               { st with
-                queueLow := st.queueLow.pop
+                queueLow := st.queueLow.eraseIdxIfInBounds 0
                 inQueue :=
-                  if hid : st.queueLow[st.queueLow.size - 1]'(by omega) < st.inQueue.size then
-                    st.inQueue.set (st.queueLow[st.queueLow.size - 1]'(by omega)) 0 hid
+                  if hid : st.queueLow[0]'(by omega) < st.inQueue.size then
+                    st.inQueue.set (st.queueLow[0]'(by omega)) 0 hid
                   else st.inQueue } := by
             unfold setInQueue
-            by_cases hid : st.queueLow[st.queueLow.size - 1]'(by omega) < st.inQueue.size
+            by_cases hid : st.queueLow[0]'(by omega) < st.inQueue.size
             · simp [hid, byteArray_set!_eq_set hid]
             · simp [hid]
           rw [hiq_eq]
           dsimp only
-          by_cases hp : st.queueLow[st.queueLow.size - 1]'(by omega) < st.props.size
+          by_cases hp : st.queueLow[0]'(by omega) < st.props.size
           · simp only [hp, ↓reduceDIte, Array.getElem?_eq_getElem hp]
-            cases hrun : (st.props[st.queueLow[st.queueLow.size - 1]'(by omega)]'hp).run
+            cases hrun : (st.props[st.queueLow[0]'(by omega)]'hp).run
                 { doms := st.doms, level := st.level } with
             | fix =>
                 dsimp only
                 have hsub := ih
                   { st with
-                    queueLow := st.queueLow.pop
+                    queueLow := st.queueLow.eraseIdxIfInBounds 0
                     inQueue :=
-                      if hid : st.queueLow[st.queueLow.size - 1]'(by omega) < st.inQueue.size then
-                        st.inQueue.set (st.queueLow[st.queueLow.size - 1]'(by omega)) 0 hid
+                      if hid : st.queueLow[0]'(by omega) < st.inQueue.size then
+                        st.inQueue.set (st.queueLow[0]'(by omega)) 0 hid
                       else st.inQueue }
                   pending hback (fun fuel' st' pend' hlt => hrec fuel' st' pend' (Nat.lt_trans hlt (Nat.lt_succ_self f)))
                 simpa [packDrainOut] using hsub
@@ -682,10 +678,10 @@ private theorem drain_empty_eq_propsFast (p : CompiledProblem DomConstraint) (T 
                 dsimp only
                 have hstep := hrec f
                   { st with
-                    queueLow := st.queueLow.pop
+                    queueLow := st.queueLow.eraseIdxIfInBounds 0
                     inQueue :=
-                      if hid : st.queueLow[st.queueLow.size - 1]'(by omega) < st.inQueue.size then
-                        st.inQueue.set (st.queueLow[st.queueLow.size - 1]'(by omega)) 0 hid
+                      if hid : st.queueLow[0]'(by omega) < st.inQueue.size then
+                        st.inQueue.set (st.queueLow[0]'(by omega)) 0 hid
                       else st.inQueue
                     reasons := (pushPropPrunesGo ps 0 st.reasons pending).1 }
                   (pushPropPrunesGo ps 0 st.reasons pending).2 (Nat.lt_succ_self f)
@@ -693,14 +689,14 @@ private theorem drain_empty_eq_propsFast (p : CompiledProblem DomConstraint) (T 
           · simp only [hp, ↓reduceDIte, Array.getElem?_eq_none (Nat.le_of_not_lt hp)]
             have hsub := ih
               { st with
-                queueLow := st.queueLow.pop
+                queueLow := st.queueLow.eraseIdxIfInBounds 0
                 inQueue :=
-                  if hid : st.queueLow[st.queueLow.size - 1]'(by omega) < st.inQueue.size then
-                    st.inQueue.set (st.queueLow[st.queueLow.size - 1]'(by omega)) 0 hid
+                  if hid : st.queueLow[0]'(by omega) < st.inQueue.size then
+                    st.inQueue.set (st.queueLow[0]'(by omega)) 0 hid
                   else st.inQueue }
               pending hback (fun fuel' st' pend' hlt => hrec fuel' st' pend' (Nat.lt_trans hlt (Nat.lt_succ_self f)))
             simpa [packDrainOut] using hsub
-        · simp only [hql, ↓reduceDIte, ↓reduceIte]
+        · simp only [hql, ↓reduceDIte]
 
 private theorem drain_eq_packDrainOut (p : CompiledProblem DomConstraint) (T : LitTable) :
     ∀ (fuel : Nat) (st : EngineState p T) (pending : Array Pending),

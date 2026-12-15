@@ -407,6 +407,20 @@ theorem linLePropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : Int)
   · rw [linLePropWith_run_fix_of_size_ne p T coeffs is b view hmem hlen] at hrun
     cases hrun
 
+theorem linLePropWithInit_pruneSound (init : Array DomC) (coeffs : List Int) (is : List Nat)
+    (b : Int)
+    (hinit : ∀ s ∈ is, DomC.ofDom? (p.domains.getD s Dom.empty) = some (init.getD s DomC.empty))
+    (hmem : LinImplied p coeffs is b) :
+    (linLePropWithInit p T init coeffs is b hinit hmem).PruneSound := by
+  intro view ps hWF hrun q hq
+  by_cases hlen : coeffs.length = is.length
+  · have hsize : coeffs.toArray.size = is.toArray.size := by simpa using hlen
+    have hWF' : ViewWF view is.toArray :=
+      viewWF_of_vars_eq (by simp) hWF
+    exact linLePropWithInit_prune_lit_none p T init coeffs is b view hinit hmem hsize hWF' hrun hq
+  · rw [linLePropWithInit_run_fix_of_size_ne p T init coeffs is b view hinit hmem hlen] at hrun
+    cases hrun
+
 theorem linEqPropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : Int)
     (hmem : DomConstraint.linEq coeffs is b ∈ p.constraints) :
     (linEqPropWith p T coeffs is b hmem).PruneSound := by
@@ -421,6 +435,24 @@ theorem linEqPropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : Int)
         simpa [dcSlotsFull] using hs)
     exact linEqPropWith_prune_lit_none p T coeffs is b view hmem hsize hWF' hrun hq
   · rw [linEqPropWith_run_fix_of_size_ne p T coeffs is b view hmem hlen] at hrun
+    cases hrun
+
+theorem linEqPropWithInit_pruneSound (init : Array DomC) (coeffs : List Int) (is : List Nat)
+    (b : Int)
+    (hinit : ∀ s ∈ is, DomC.ofDom? (p.domains.getD s Dom.empty) = some (init.getD s DomC.empty))
+    (hmem : DomConstraint.linEq coeffs is b ∈ p.constraints) :
+    (linEqPropWithInit p T init coeffs is b hinit hmem).PruneSound := by
+  intro view ps hWF hrun q hq
+  by_cases hlen : coeffs.length = is.length
+  · have hsize : coeffs.toArray.size = is.toArray.size := by simpa using hlen
+    have hWFfull : ViewWF view (dcSlotsFull (DomConstraint.linEq coeffs is b)).toArray :=
+      viewWF_of_vars_eq (by simp) hWF
+    have hWF' : ViewWF view is.toArray :=
+      hWFfull.mono (by
+        intro s hs
+        simpa [dcSlotsFull] using hs)
+    exact linEqPropWithInit_prune_lit_none p T init coeffs is b view hinit hmem hsize hWF' hrun hq
+  · rw [linEqPropWithInit_run_fix_of_size_ne p T init coeffs is b view hinit hmem hlen] at hrun
     cases hrun
 
 theorem linNePropWith_pruneSound (coeffs : List Int) (is : List Nat) (b : Int)

@@ -24,10 +24,11 @@ def ensureInQueue (st : EngineState p T) (n : Nat) : EngineState p T :=
   termination_by n - b.size
   { st with inQueue := go st.inQueue }
 
-/-- Priority class of a registered propagator: binary constraints and
-clause-like props first, wider global constraints second.  This is a
-performance choice only. -/
-@[inline] def propIsHigh (pr : PropV2 p T) : Bool := pr.vars.size ≤ 2
+/-- Priority class of a registered propagator: small constraints (up to 16
+variables, e.g. binary/ternary reified and small linear/clause props) first,
+wider global/sum constraints second so wide sums settle after small waves.
+This is a performance choice only. -/
+@[inline] def propIsHigh (pr : PropV2 p T) : Bool := pr.vars.size ≤ 16
 
 /-- Set one `inQueue` byte, if the slot exists. -/
 def setInQueue (st : EngineState p T) (id : Nat) (v : UInt8) : EngineState p T :=

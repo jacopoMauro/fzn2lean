@@ -251,7 +251,11 @@ def propsOfBase (p : CompiledProblem DomConstraint) (T : LitTable) (init : Array
         boolClausePropWith p T ps ns
           (by simpa [hx] using List.mem_toArray.mp x.2)
     | .linLe cs is b =>
-        linLePropWith p T cs is b
+        linLePropWithInit p T init cs is b
+          (by
+            have h := hinit x.1 (List.mem_toArray.mp x.2)
+            rw [hx] at h
+            simpa [dcSlotsFull] using h)
           (linImplied_of_mem (by simpa [hx] using List.mem_toArray.mp x.2))
     | .plusSlot i j k =>
         plusPropWith p T i j k
@@ -332,7 +336,11 @@ def propsOfBase (p : CompiledProblem DomConstraint) (T : LitTable) (init : Array
         neReifPropWith p T i j r
           (by simpa [hx] using List.mem_toArray.mp x.2)
     | .linEq cs is b =>
-        linEqPropWith p T cs is b
+        linEqPropWithInit p T init cs is b
+          (by
+            have h := hinit x.1 (List.mem_toArray.mp x.2)
+            rw [hx] at h
+            simpa [dcSlotsFull] using h)
           (by simpa [hx] using List.mem_toArray.mp x.2)
     | .linNe cs is b =>
         linNePropWith p T cs is b
@@ -408,7 +416,7 @@ theorem propsOfBase_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable
   case h_3 ps ns heq =>
     exact boolClausePropWith_pruneSound ps ns (heq ▸ List.mem_toArray.mp x.2)
   case h_4 cs is b heq =>
-    exact linLePropWith_pruneSound cs is b
+    exact linLePropWithInit_pruneSound init cs is b _
       (linImplied_of_mem (heq ▸ List.mem_toArray.mp x.2))
   case h_5 i j k heq =>
     exact plusPropWith_pruneSound i j k (heq ▸ List.mem_toArray.mp x.2)
@@ -465,7 +473,7 @@ theorem propsOfBase_pruneSound (p : CompiledProblem DomConstraint) (T : LitTable
   case h_26 i j r heq =>
     exact neReifPropWith_pruneSound i j r (heq ▸ List.mem_toArray.mp x.2)
   case h_27 cs is b heq =>
-    exact linEqPropWith_pruneSound cs is b (heq ▸ List.mem_toArray.mp x.2)
+    exact linEqPropWithInit_pruneSound init cs is b _ (heq ▸ List.mem_toArray.mp x.2)
   case h_28 cs is b heq =>
     exact linNePropWith_pruneSound cs is b (heq ▸ List.mem_toArray.mp x.2)
   case h_29 cs is b r heq =>
@@ -2383,13 +2391,248 @@ structure SearchInv (p : CompiledProblem DomConstraint) (T : LitTable)
   hroot : RootInv p T init res.2
   hprops : PropsSound p T res.2.props
 
-mutual
-/-- Search with explicit fuel and a threaded `SelectIndex`.  Each recursive
-call is structurally on a smaller `Nat`, so the loop is total without `partial`.
+/-- Outcome of one non-recursive branch step of `searchIdx`.  Returning a
+step value instead of mutually recursing lets `searchIdx` compile as a single
+self-tail-recursive C `goto _start;` loop (O(1) stack space regardless of
+search step count) while keeping each branch's equation lemma and soundness
+proof small and modular. -/
+private inductive SearchStep (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) where
+  | done (r : SearchInv p T init)
+  | cont (idx : SelectIndex) (st : EngineState p T) (pending : Array Pending)
+      (hroot : RootInv p T init st) (hpending : PendingRoot p st pending)
+      (hprops : PropsSound p T st.props)
 
-The loop is split into five mutually recursive definitions, one per branch,
-so that no generated equation lemma has to inline the whole loop body (which
-no longer elaborates within the default heartbeat budget). -/
+private def searchConflictStep (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) (o : SearchConfig) (idx : SelectIndex) (st : EngineState p T)
+    (res : PRes p T) (hroot1 : RootInv p T init st) (hprops1 : PropsSound p T st.props)
+    (c : EClause p T) : SearchStep p T init :=
+  let a := analyze p T init st hroot1.conv hroot1.hist.1 hroot1 c res.fuel
+  have hspec : AnalysisSpec p T st a :=
+    analyze_spec hroot1.conv hroot1.hist.1 hroot1 c res.fuel
+  -- The conflict clause is the failing propagation's explanation;
+  -- charge its slots in the weighted-degree policy.  This happens
+  -- after analysis (which does not read the policy) so the proof
+  -- sees the same state that `analyze` was applied to.
+  let st := bumpWeightLits st c.lits
+  have hroot2 : RootInv p T init st :=
+    hroot1.congr rfl rfl (fun _ => rfl) rfl rfl rfl rfl rfl rfl
+  let st := { st with stats := { st.stats with conflicts := st.stats.conflicts + 1 } }
+  have hroot3 : RootInv p T init st :=
+    hroot2.congr rfl rfl (fun _ => rfl) rfl rfl rfl rfl rfl rfl
+  if !a.ok then
+    .done ⟨giveUpWith st a.why, giveUpWith_rootInv hroot3 _,
+      giveUpWith_props hprops1 a.why⟩
+  else
+    match hlearn : a.learned with
+    | none =>
+        .done ⟨giveUpWith st "analysis returned no learned clause",
+          giveUpWith_rootInv hroot3 _,
+          giveUpWith_props hprops1 "analysis returned no learned clause"⟩
+    | some lc0 =>
+        if lc0.lits.isEmpty then
+          -- The learned empty clause is entailed unconditionally
+          -- (`analyze_empty_unsat`), so this is a root refutation
+          -- even when the conflict was found above level 0.
+          .done ⟨(.unsat, st), hroot3, hprops1⟩
+        else
+          have hprops2 : PropsSound p T (bumpActivityIf st o a.bumpLits).props :=
+            hprops1.congr (bumpActivityIf_props st o a.bumpLits)
+          let st := bumpActivityIf st o a.bumpLits
+          let idx := idx.recordBumped o a.bumpLits
+          have hroot4 : RootInv p T init st :=
+            bumpActivityIf_rootInv hroot3 o a.bumpLits
+          let r := canonClause st lc0
+          have hroot5 : RootInv p T init r.2 :=
+            canonClause_rootInv hroot4 lc0
+          have hprops3 : PropsSound p T r.2.props :=
+            hprops2.congr (canonClause_props st lc0)
+          have hwf : ∀ q ∈ r.1.lits.toList, r.2.table.WF q := by
+            intro q hq
+            obtain ⟨i, hi⟩ := Array.mem_iff_getElem?.mp (by simpa using hq)
+            exact canonClause_wf st lc0 hroot4.table_wf i q hi
+          let lc := r.1
+          let st := r.2
+          let rdb := st.db.add lc
+          let id := rdb.2
+          let db := rdb.1.setLbd id a.lbd
+          let st := { st with db := db }
+          have hroot6 : RootInv p T init st :=
+            hroot5.addLearned hwf a.lbd
+          let st := { st with
+            stats := { st.stats with
+              learned := st.stats.learned + 1
+              learnedLitsBefore := st.stats.learnedLitsBefore + a.litsBefore
+              learnedLitsAfter := st.stats.learnedLitsAfter + lc.lits.size
+              learnedUnits := st.stats.learnedUnits +
+                (if lc.lits.size ≤ 1 then 1 else 0) } }
+          have hroot7 : RootInv p T init st :=
+            hroot6.setStats _
+          if hge : a.backjump >= st.level then
+            -- A non-asserting clause cannot guide this level.  A
+            -- root restart here was measured to turn the early
+            -- give-up into a timeout, so keep the explicit cause.
+            .done ⟨giveUpWith st "non-progressing backjump", giveUpWith_rootInv hroot7 _,
+              giveUpWith_props hprops3 "non-progressing backjump"⟩
+          else
+            let hlt : a.backjump < st.level := Nat.lt_of_not_le hge
+            have hprops4 : PropsSound p T (backjump st a.backjump).props :=
+              hprops3.congr (backjump_props st a.backjump)
+            let st0 := backjump st a.backjump
+            let idx := idx.resetCursors
+            have hroot8 : RootInv p T init st0 :=
+              hroot7.backjump hlt
+            let st := st0.trimReasonsStats
+            have hroot9 : RootInv p T init st :=
+              hroot8.trimReasonsStats
+            have hprops4' : PropsSound p T st.props := by
+              rw [show st.props = st0.props by simp [st]]
+              exact hprops4
+            match hassert : a.asserting with
+            | some l =>
+                have hpending' : PendingRoot p st
+                    #[{ lit := l, reason := .learned id, count := true }] := by
+                  intro h0 item hit
+                  simp only [List.mem_singleton] at hit
+                  subst item
+                  have hbj : a.backjump = 0 := by
+                    have hlev : st.level = a.backjump := by
+                      rw [trimReasonsStats_level,
+                        backjump_level_eq_of_lt hlt]
+                    omega
+                  exact hspec.unit_at_root lc0 l hlearn hassert hbj
+                .cont idx st
+                  #[{ lit := l, reason := .learned id, count := true }]
+                  hroot9 hpending' hprops4'
+            | none =>
+                -- No current-level literal: the learned clause is
+                -- falsified at the backjump level; Core makes no
+                -- claim here (give up).
+                .done ⟨giveUpWith st "missing asserting literal", giveUpWith_rootInv hroot9 _,
+                  giveUpWith_props hprops4' "missing asserting literal"⟩
+
+@[inline] private def searchDecisionStep (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) (o : SearchConfig) (idx : SelectIndex) (st1 : EngineState p T)
+    (l : PLit) (vopt : Option Value) (hroot1 : RootInv p T init st1)
+    (hprops1 : PropsSound p T st1.props) : SearchStep p T init :=
+  have hprops2 : PropsSound p T (maybeReduce st1).props :=
+    hprops1.congr (maybeReduce_props st1)
+  let st := maybeReduce st1
+  have hroot2 : RootInv p T init st := maybeReduce_rootInv hroot1
+  if hrs : restartDue o st && st.level > 0 then
+    -- Restart at a decision boundary: every learned clause from
+    -- the preceding conflict has already been asserted and
+    -- drained, so this only discards the current decision stack.
+    let st := { st with restarts := st.restarts + 1 }
+    let st := { st with lastRestartConflict := st.stats.conflicts }
+    have hroot3 : RootInv p T init st :=
+      hroot2.congr rfl rfl (fun _ => rfl) rfl rfl rfl rfl rfl rfl
+    have hpos : 0 < st.level := by
+      have h2 := (Bool.and_eq_true_iff.mp hrs).2
+      simpa using of_decide_eq_true h2
+    have hprops3 : PropsSound p T (backjump st 0).props :=
+      hprops2.congr (backjump_props st 0)
+    let st0 := backjump st 0
+    let idx := idx.resetCursors
+    have hroot4 : RootInv p T init st0 :=
+      hroot3.backjump hpos
+    let st := st0.trimReasonsStats
+    have hroot5 : RootInv p T init st :=
+      hroot4.trimReasonsStats
+    have hprops4 : PropsSound p T st.props := by
+      rw [show st.props = st0.props by simp [st]]
+      exact hprops3
+    have hpending' : PendingRoot p st #[] := by
+      intro h0 item hit
+      simp at hit
+    .cont idx st #[] hroot5 hpending' hprops4
+  else
+    let s := atomSlot l.lit.atom
+    -- Under `incumbent` the phase array is the round's
+    -- fixed seed, so a decision must not overwrite it with
+    -- the value chosen this round.  The other strategies
+    -- keep ordinary phase saving.
+    let phases :=
+      match vopt with
+      | some v =>
+          if o.val == .incumbent then st.phases
+          else st.phases.setGrow s v default
+      | none => st.phases
+    let st := { st with
+      phases := phases
+      stats := { st.stats with
+        decisions := st.stats.decisions + 1
+        maxLevel := max st.stats.maxLevel (st.level + 1) } }
+    have hroot3 : RootInv p T init st :=
+      hroot2.congr rfl rfl (fun _ => rfl) rfl rfl rfl rfl rfl rfl
+    have hprops3 : PropsSound p T (newLevel st).props :=
+      hprops2.congr (newLevel_props st)
+    let st := newLevel st
+    have hroot4 : RootInv p T init st := hroot3.newLevel
+    have hpending' : PendingRoot p st
+        #[{ lit := l, reason := .decision, count := false }] := by
+      intro h0 item hit
+      simp only [List.mem_singleton] at hit
+      subst item
+      simp [st, newLevel] at h0
+    .cont idx st
+      #[{ lit := l, reason := .decision, count := false }]
+      hroot4 hpending' hprops3
+
+private def searchFixedStep (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) (st : EngineState p T) (a : List Value)
+    (hroot1 : RootInv p T init st) (hprops1 : PropsSound p T st.props) :
+    SearchInv p T init :=
+  if fitsB (domProblem p) a then
+    if accepts p a then ⟨(.sat a, st), hroot1, hprops1⟩
+    else ⟨giveUpWith st "final assignment rejected by the constraints",
+      giveUpWith_rootInv hroot1 _,
+      giveUpWith_props hprops1 "final assignment rejected by the constraints"⟩
+  else ⟨giveUpWith st "final assignment outside the converted box",
+    giveUpWith_rootInv hroot1 _,
+    giveUpWith_props hprops1 "final assignment outside the converted box"⟩
+
+private def searchNoSlotStep (p : CompiledProblem DomConstraint) (T : LitTable)
+    (init : Array DomC) (o : SearchConfig) (idx : SelectIndex) (st1 : EngineState p T)
+    (hroot1 : RootInv p T init st1) (hprops1 : PropsSound p T st1.props) :
+    SearchStep p T init :=
+  have hprops2 : PropsSound p T (maybeReduce st1).props :=
+    hprops1.congr (maybeReduce_props st1)
+  let st := maybeReduce st1
+  have hroot2 : RootInv p T init st := maybeReduce_rootInv hroot1
+  -- No selectable slot but some slot is not fixed (an empty
+  -- domain): keep the old reduce/restart-then-give-up path.
+  if hrs : restartDue o st && st.level > 0 then
+    let st := { st with restarts := st.restarts + 1 }
+    let st := { st with lastRestartConflict := st.stats.conflicts }
+    have hroot3 : RootInv p T init st :=
+      hroot2.congr rfl rfl (fun _ => rfl) rfl rfl rfl rfl rfl rfl
+    have hpos : 0 < st.level := by
+      have h2 := (Bool.and_eq_true_iff.mp hrs).2
+      simpa using of_decide_eq_true h2
+    have hprops3 : PropsSound p T (backjump st 0).props :=
+      hprops2.congr (backjump_props st 0)
+    let st0 := backjump st 0
+    let idx := idx.resetCursors
+    have hroot4 : RootInv p T init st0 :=
+      hroot3.backjump hpos
+    let st := st0.trimReasonsStats
+    have hroot5 : RootInv p T init st :=
+      hroot4.trimReasonsStats
+    have hprops4 : PropsSound p T st.props := by
+      rw [show st.props = st0.props by simp [st]]
+      exact hprops3
+    have hpending' : PendingRoot p st #[] := by
+      intro h0 item hit
+      simp at hit
+    .cont idx st #[] hroot5 hpending' hprops4
+  else .done ⟨giveUpWith st "no selectable slot and an empty domain",
+    giveUpWith_rootInv hroot2 _,
+    giveUpWith_props hprops2 "no selectable slot and an empty domain"⟩
+
+/-- Search with explicit fuel and a threaded `SelectIndex`.  Every recursive
+call is a direct self-tail-call on structurally smaller `Nat`, so Lean 4
+compiles it to a C `goto _start;` loop using O(1) stack space. -/
 def searchIdx (p : CompiledProblem DomConstraint) (T : LitTable)
     (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
     (orders : List AnnValOrder) (idx : SelectIndex) (st : EngineState p T)
@@ -2416,249 +2659,26 @@ def searchIdx (p : CompiledProblem DomConstraint) (T : LitTable)
             giveUpWith_props hprops1 "pending pruning application failed"⟩
         else
           match res.conflict with
-          | some c => searchConflict p T init o prio orders idx st res hroot1 hprops1 c f
+          | some c =>
+              match searchConflictStep p T init o idx st res hroot1 hprops1 c with
+              | .done r => r
+              | .cont idx' st' pend' hr' hp' hpr' =>
+                  searchIdx p T init o prio orders idx' st' pend' hr' hp' hpr' f
           | none =>
               match selectDecisionIdx p st o prio idx with
               | (some (l, vopt), idx') =>
-                  searchDecision p T init o prio orders idx' st l vopt hroot1 hprops1 f
+                  match searchDecisionStep p T init o idx' st l vopt hroot1 hprops1 with
+                  | .done r => r
+                  | .cont idx'' st' pend' hr' hp' hpr' =>
+                      searchIdx p T init o prio orders idx'' st' pend' hr' hp' hpr' f
               | (none, idx') =>
                   match fixedAssignment st with
-                  | some a => searchFixed p T init o prio orders st a hroot1 hprops1 f
-                  | none => searchNoSlot p T init o prio orders idx' st hroot1 hprops1 f
-termination_by fuel => 2 * fuel
-
-def searchConflict (p : CompiledProblem DomConstraint) (T : LitTable)
-    (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
-    (orders : List AnnValOrder) (idx : SelectIndex) (st : EngineState p T) (res : PRes p T)
-    (hroot1 : RootInv p T init st) (hprops1 : PropsSound p T st.props)
-    (c : EClause p T) (f : Nat) : SearchInv p T init :=
-let a := analyze p T init st hroot1.conv hroot1.hist.1 hroot1 c res.fuel
-have hspec : AnalysisSpec p T st a :=
-  analyze_spec hroot1.conv hroot1.hist.1 hroot1 c res.fuel
--- The conflict clause is the failing propagation's explanation;
--- charge its slots in the weighted-degree policy.  This happens
--- after analysis (which does not read the policy) so the proof
--- sees the same state that `analyze` was applied to.
-let st := bumpWeightLits st c.lits
-have hroot2 : RootInv p T init st :=
-  hroot1.congr rfl rfl (fun _ => rfl) rfl rfl rfl rfl rfl rfl
-let st := { st with stats := { st.stats with conflicts := st.stats.conflicts + 1 } }
-have hroot3 : RootInv p T init st :=
-  hroot2.congr rfl rfl (fun _ => rfl) rfl rfl rfl rfl rfl rfl
-if !a.ok then
-  ⟨giveUpWith st a.why, giveUpWith_rootInv hroot3 _,
-  giveUpWith_props hprops1 a.why⟩
-else
-  match hlearn : a.learned with
-  | none =>
-      ⟨giveUpWith st "analysis returned no learned clause",
-      giveUpWith_rootInv hroot3 _,
-      giveUpWith_props hprops1 "analysis returned no learned clause"⟩
-  | some lc0 =>
-      if lc0.lits.isEmpty then
-        -- The learned empty clause is entailed unconditionally
-        -- (`analyze_empty_unsat`), so this is a root refutation
-        -- even when the conflict was found above level 0.
-        ⟨(.unsat, st), hroot3, hprops1⟩
-      else
-        have hprops2 : PropsSound p T (bumpActivityIf st o a.bumpLits).props :=
-          hprops1.congr (bumpActivityIf_props st o a.bumpLits)
-        let st := bumpActivityIf st o a.bumpLits
-        let idx := idx.recordBumped o a.bumpLits
-        have hroot4 : RootInv p T init st :=
-          bumpActivityIf_rootInv hroot3 o a.bumpLits
-        let r := canonClause st lc0
-        have hroot5 : RootInv p T init r.2 :=
-          canonClause_rootInv hroot4 lc0
-        have hprops3 : PropsSound p T r.2.props :=
-          hprops2.congr (canonClause_props st lc0)
-        have hwf : ∀ q ∈ r.1.lits.toList, r.2.table.WF q := by
-          intro q hq
-          obtain ⟨i, hi⟩ := Array.mem_iff_getElem?.mp (by simpa using hq)
-          exact canonClause_wf st lc0 hroot4.table_wf i q hi
-        let lc := r.1
-        let st := r.2
-        let rdb := st.db.add lc
-        let id := rdb.2
-        let db := rdb.1.setLbd id a.lbd
-        let st := { st with db := db }
-        have hroot6 : RootInv p T init st :=
-          hroot5.addLearned hwf a.lbd
-        let st := { st with
-          stats := { st.stats with
-            learned := st.stats.learned + 1
-            learnedLitsBefore := st.stats.learnedLitsBefore + a.litsBefore
-            learnedLitsAfter := st.stats.learnedLitsAfter + lc.lits.size
-            learnedUnits := st.stats.learnedUnits +
-              (if lc.lits.size ≤ 1 then 1 else 0) } }
-        have hroot7 : RootInv p T init st :=
-          hroot6.setStats _
-        if hge : a.backjump >= st.level then
-          -- A non-asserting clause cannot guide this level.  A
-          -- root restart here was measured to turn the early
-          -- give-up into a timeout, so keep the explicit cause.
-          ⟨giveUpWith st "non-progressing backjump", giveUpWith_rootInv hroot7 _,
-            giveUpWith_props hprops3 "non-progressing backjump"⟩
-        else
-          let hlt : a.backjump < st.level := Nat.lt_of_not_le hge
-          have hprops4 : PropsSound p T (backjump st a.backjump).props :=
-            hprops3.congr (backjump_props st a.backjump)
-          let st0 := backjump st a.backjump
-          let idx := idx.resetCursors
-          have hroot8 : RootInv p T init st0 :=
-            hroot7.backjump hlt
-          let st := st0.trimReasonsStats
-          have hroot9 : RootInv p T init st :=
-            hroot8.trimReasonsStats
-          have hprops4' : PropsSound p T st.props := by
-            rw [show st.props = st0.props by simp [st]]
-            exact hprops4
-          match hassert : a.asserting with
-          | some l =>
-              have hpending' : PendingRoot p st
-                  #[{ lit := l, reason := .learned id, count := true }] := by
-                intro h0 item hit
-                simp only [List.mem_singleton] at hit
-                subst item
-                have hbj : a.backjump = 0 := by
-                  have hlev : st.level = a.backjump := by
-                    rw [trimReasonsStats_level,
-                      backjump_level_eq_of_lt hlt]
-                  omega
-                exact hspec.unit_at_root lc0 l hlearn hassert hbj
-              searchIdx p T init o prio orders idx st
-                #[{ lit := l, reason := .learned id, count := true }]
-                hroot9 hpending' hprops4' f
-          | none =>
-              -- No current-level literal: the learned clause is
-              -- falsified at the backjump level; Core makes no
-              -- claim here (give up).
-              ⟨giveUpWith st "missing asserting literal", giveUpWith_rootInv hroot9 _,
-                giveUpWith_props hprops4' "missing asserting literal"⟩
-termination_by 2 * f + 1
-def searchDecision (p : CompiledProblem DomConstraint) (T : LitTable)
-    (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
-    (orders : List AnnValOrder) (idx : SelectIndex) (st1 : EngineState p T) (l : PLit)
-    (vopt : Option Value) (hroot1 : RootInv p T init st1)
-    (hprops1 : PropsSound p T st1.props) (f : Nat) : SearchInv p T init :=
-  have hprops2 : PropsSound p T (maybeReduce st1).props :=
-    hprops1.congr (maybeReduce_props st1)
-  let st := maybeReduce st1
-  have hroot2 : RootInv p T init st := maybeReduce_rootInv hroot1
-if hrs : restartDue o st && st.level > 0 then
-  -- Restart at a decision boundary: every learned clause from
-  -- the preceding conflict has already been asserted and
-  -- drained, so this only discards the current decision stack.
-  let st := { st with restarts := st.restarts + 1 }
-  let st := { st with lastRestartConflict := st.stats.conflicts }
-  have hroot3 : RootInv p T init st :=
-    hroot2.congr rfl rfl (fun _ => rfl) rfl rfl rfl rfl rfl rfl
-  have hpos : 0 < st.level := by
-    have h2 := (Bool.and_eq_true_iff.mp hrs).2
-    simpa using of_decide_eq_true h2
-  have hprops3 : PropsSound p T (backjump st 0).props :=
-    hprops2.congr (backjump_props st 0)
-  let st0 := backjump st 0
-  let idx := idx.resetCursors
-  have hroot4 : RootInv p T init st0 :=
-    hroot3.backjump hpos
-  let st := st0.trimReasonsStats
-  have hroot5 : RootInv p T init st :=
-    hroot4.trimReasonsStats
-  have hprops4 : PropsSound p T st.props := by
-    rw [show st.props = st0.props by simp [st]]
-    exact hprops3
-  have hpending' : PendingRoot p st #[] := by
-    intro h0 item hit
-    simp at hit
-  searchIdx p T init o prio orders idx st #[] hroot5 hpending' hprops4 f
-else
-  let s := atomSlot l.lit.atom
-  -- Under `incumbent` the phase array is the round's
-  -- fixed seed, so a decision must not overwrite it with
-  -- the value chosen this round.  The other strategies
-  -- keep ordinary phase saving.
-  let phases :=
-    match vopt with
-    | some v =>
-        if o.val == .incumbent then st.phases
-        else st.phases.setGrow s v default
-    | none => st.phases
-  let st := { st with
-    phases := phases
-    stats := { st.stats with
-      decisions := st.stats.decisions + 1
-      maxLevel := max st.stats.maxLevel (st.level + 1) } }
-  have hroot3 : RootInv p T init st :=
-    hroot2.congr rfl rfl (fun _ => rfl) rfl rfl rfl rfl rfl rfl
-  have hprops3 : PropsSound p T (newLevel st).props :=
-    hprops2.congr (newLevel_props st)
-  let st := newLevel st
-  have hroot4 : RootInv p T init st := hroot3.newLevel
-  have hpending' : PendingRoot p st
-      #[{ lit := l, reason := .decision, count := false }] := by
-    intro h0 item hit
-    simp only [List.mem_singleton] at hit
-    subst item
-    simp [st, newLevel] at h0
-  searchIdx p T init o prio orders idx st
-    #[{ lit := l, reason := .decision, count := false }]
-    hroot4 hpending' hprops3 f
-termination_by 2 * f + 1
-def searchFixed (p : CompiledProblem DomConstraint) (T : LitTable)
-    (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
-    (orders : List AnnValOrder) (st : EngineState p T) (a : List Value)
-    (hroot1 : RootInv p T init st) (hprops1 : PropsSound p T st.props)
-    (f : Nat) : SearchInv p T init :=
-if fitsB (domProblem p) a then
-  if accepts p a then ⟨(.sat a, st), hroot1, hprops1⟩
-  else ⟨giveUpWith st "final assignment rejected by the constraints",
-    giveUpWith_rootInv hroot1 _,
-    giveUpWith_props hprops1 "final assignment rejected by the constraints"⟩
-else ⟨giveUpWith st "final assignment outside the converted box",
-  giveUpWith_rootInv hroot1 _,
-  giveUpWith_props hprops1 "final assignment outside the converted box"⟩
-termination_by 2 * f + 1
-def searchNoSlot (p : CompiledProblem DomConstraint) (T : LitTable)
-    (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
-    (orders : List AnnValOrder) (idx : SelectIndex) (st1 : EngineState p T)
-    (hroot1 : RootInv p T init st1) (hprops1 : PropsSound p T st1.props)
-    (f : Nat) : SearchInv p T init :=
-  have hprops2 : PropsSound p T (maybeReduce st1).props :=
-    hprops1.congr (maybeReduce_props st1)
-  let st := maybeReduce st1
-  have hroot2 : RootInv p T init st := maybeReduce_rootInv hroot1
-  -- No selectable slot but some slot is not fixed (an empty
-  -- domain): keep the old reduce/restart-then-give-up path.
-if hrs : restartDue o st && st.level > 0 then
-  let st := { st with restarts := st.restarts + 1 }
-  let st := { st with lastRestartConflict := st.stats.conflicts }
-  have hroot3 : RootInv p T init st :=
-    hroot2.congr rfl rfl (fun _ => rfl) rfl rfl rfl rfl rfl rfl
-  have hpos : 0 < st.level := by
-    have h2 := (Bool.and_eq_true_iff.mp hrs).2
-    simpa using of_decide_eq_true h2
-  have hprops3 : PropsSound p T (backjump st 0).props :=
-    hprops2.congr (backjump_props st 0)
-  let st0 := backjump st 0
-  let idx := idx.resetCursors
-  have hroot4 : RootInv p T init st0 :=
-    hroot3.backjump hpos
-  let st := st0.trimReasonsStats
-  have hroot5 : RootInv p T init st :=
-    hroot4.trimReasonsStats
-  have hprops4 : PropsSound p T st.props := by
-    rw [show st.props = st0.props by simp [st]]
-    exact hprops3
-  have hpending' : PendingRoot p st #[] := by
-    intro h0 item hit
-    simp at hit
-  searchIdx p T init o prio orders idx st #[] hroot5 hpending' hprops4 f
-else ⟨giveUpWith st "no selectable slot and an empty domain",
-  giveUpWith_rootInv hroot2 _,
-  giveUpWith_props hprops2 "no selectable slot and an empty domain"⟩
-termination_by 2 * f + 1
-end
+                  | some a => searchFixedStep p T init st a hroot1 hprops1
+                  | none =>
+                      match searchNoSlotStep p T init o idx' st hroot1 hprops1 with
+                      | .done r => r
+                      | .cont idx'' st' pend' hr' hp' hpr' =>
+                          searchIdx p T init o prio orders idx'' st' pend' hr' hp' hpr' f
 
 /-- Public search entry preserving the original signature while initializing
 the active/tier `SelectIndex` once per search. -/
@@ -2673,88 +2693,75 @@ def search (p : CompiledProblem DomConstraint) (T : LitTable)
 
 /-! ## Search soundness
 
-Each branch helper of the mutual loop gets its own lemma, parameterised by the
-induction hypothesis on the loop at the remaining fuel.  The main theorems
-then only unfold `searchIdx` one step and dispatch, so no proof ever has to
-unfold the whole loop body at once. -/
+Each non-recursive branch helper gets its own soundness lemma on `SearchStep`.
+The main theorems then only unfold `searchIdx` one step and dispatch, so no
+proof ever has to unfold the whole loop body at once. -/
 
 section SearchSoundness
 
 variable {p : CompiledProblem DomConstraint} {T : LitTable}
-  {init : Array DomC} {o : SearchConfig} {prio : Array Nat}
-  {orders : List AnnValOrder} {f : Nat}
+  {init : Array DomC} {o : SearchConfig}
 
-/-- Soundness of `.sat` for the loop at fuel `f`. -/
-abbrev SearchSatAt (p : CompiledProblem DomConstraint) (T : LitTable)
-    (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
-    (orders : List AnnValOrder) (f : Nat) : Prop :=
-  ∀ (idx : SelectIndex) (st : EngineState p T) (pending : Array Pending)
-    (hroot : RootInv p T init st) (hpending : PendingRoot p st pending)
-    (hprops : PropsSound p T st.props) (a : List Value),
-    (searchIdx p T init o prio orders idx st pending hroot hpending hprops f).res.1 = .sat a →
-    a ∈ allAssigns p.domains ∧ accepts p a = true
+private def SearchStep.SatOK (s : SearchStep p T init) : Prop :=
+  match s with
+  | .done r => ∀ a, r.res.1 = .sat a → a ∈ allAssigns p.domains ∧ accepts p a = true
+  | .cont _ _ _ _ _ _ => True
 
-/-- Soundness of `.unsat` for the loop at fuel `f`. -/
-abbrev SearchUnsatAt (p : CompiledProblem DomConstraint) (T : LitTable)
-    (init : Array DomC) (o : SearchConfig) (prio : Array Nat)
-    (orders : List AnnValOrder) (f : Nat) : Prop :=
-  ∀ (idx : SelectIndex) (st : EngineState p T) (pending : Array Pending)
-    (hroot : RootInv p T init st) (hpending : PendingRoot p st pending)
-    (hprops : PropsSound p T st.props),
-    (searchIdx p T init o prio orders idx st pending hroot hpending hprops f).res.1 = .unsat →
-    ∀ b ∈ allAssigns p.domains, accepts p b = false
+private def SearchStep.UnsatOK (s : SearchStep p T init) : Prop :=
+  match s with
+  | .done r => r.res.1 = .unsat → ∀ b ∈ allAssigns p.domains, accepts p b = false
+  | .cont _ _ _ _ _ _ => True
 
 set_option maxHeartbeats 1600000 in
-theorem searchConflict_sat {idx : SelectIndex} {st : EngineState p T} {res : PRes p T}
-    {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
-    {c : EClause p T} (ih : SearchSatAt p T init o prio orders f) {a : List Value}
-    (h : (searchConflict p T init o prio orders idx st res hroot1 hprops1 c f).res.1 = .sat a) :
-    a ∈ allAssigns p.domains ∧ accepts p a = true := by
-  rw [searchConflict] at h
-  split at h
-  · simp only [giveUpWith_fst, reduceCtorEq] at h
-  split at h
-  · simp only [giveUpWith_fst, reduceCtorEq] at h
-  split at h
-  · simp only [reduceCtorEq] at h
-  dsimp only at h
-  split at h
-  · simp only [giveUpWith_fst, reduceCtorEq] at h
-  split at h
-  · exact ih _ _ _ _ _ _ _ h
-  · simp only [giveUpWith_fst, reduceCtorEq] at h
+private theorem searchConflictStep_sat {idx : SelectIndex} {st : EngineState p T}
+    {res : PRes p T} {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
+    {c : EClause p T} :
+    (searchConflictStep p T init o idx st res hroot1 hprops1 c).SatOK := by
+  unfold searchConflictStep
+  dsimp only
+  split
+  · intro a h; simp only [giveUpWith_fst, reduceCtorEq] at h
+  split
+  · intro a h; simp only [giveUpWith_fst, reduceCtorEq] at h
+  split
+  · intro a h; simp only [reduceCtorEq] at h
+  split
+  · intro a h; simp only [giveUpWith_fst, reduceCtorEq] at h
+  split
+  · trivial
+  · intro a h; simp only [giveUpWith_fst, reduceCtorEq] at h
 
 set_option maxHeartbeats 1600000 in
-theorem searchConflict_unsat {idx : SelectIndex} {st : EngineState p T} {res : PRes p T}
-    {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
-    {c : EClause p T} (ih : SearchUnsatAt p T init o prio orders f)
-    (h : (searchConflict p T init o prio orders idx st res hroot1 hprops1 c f).res.1 = .unsat) :
-    ∀ b ∈ allAssigns p.domains, accepts p b = false := by
-  rw [searchConflict] at h
-  split at h
-  · simp only [giveUpWith_fst, reduceCtorEq] at h
+private theorem searchConflictStep_unsat {idx : SelectIndex} {st : EngineState p T}
+    {res : PRes p T} {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
+    {c : EClause p T} :
+    (searchConflictStep p T init o idx st res hroot1 hprops1 c).UnsatOK := by
+  unfold searchConflictStep
+  dsimp only
+  split
+  · intro h; simp only [giveUpWith_fst, reduceCtorEq] at h
   rename_i hok
-  split at h
-  · simp only [giveUpWith_fst, reduceCtorEq] at h
+  split
+  · intro h; simp only [giveUpWith_fst, reduceCtorEq] at h
   rename_i lc0 hlearned
-  split at h
+  split
   · -- entailed empty clause, at any decision level
     rename_i hemp
+    intro _
     exact entailed_nil_unsat
       (analyze_empty_unsat hroot1.conv hroot1.hist.1 hroot1
         (by simpa using hok) hlearned (by simpa using hemp))
-  dsimp only at h
-  split at h
-  · simp only [giveUpWith_fst, reduceCtorEq] at h
-  split at h
-  · exact ih _ _ _ _ _ _ h
-  · simp only [giveUpWith_fst, reduceCtorEq] at h
+  split
+  · intro h; simp only [giveUpWith_fst, reduceCtorEq] at h
+  split
+  · trivial
+  · intro h; simp only [giveUpWith_fst, reduceCtorEq] at h
 
-theorem searchFixed_sat {st : EngineState p T} {a' : List Value}
+private theorem searchFixedStep_sat {st : EngineState p T} {a' : List Value}
     {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props} {a : List Value}
-    (h : (searchFixed p T init o prio orders st a' hroot1 hprops1 f).res.1 = .sat a) :
+    (h : (searchFixedStep p T init st a' hroot1 hprops1).res.1 = .sat a) :
     a ∈ allAssigns p.domains ∧ accepts p a = true := by
-  rw [searchFixed] at h
+  unfold searchFixedStep at h
   by_cases hfit : fitsB (domProblem p) a' = true
   · by_cases hacc : accepts p a' = true
     · simp only [hfit, hacc, if_true] at h
@@ -2763,51 +2770,51 @@ theorem searchFixed_sat {st : EngineState p T} {a' : List Value}
     · simp [hfit, hacc] at h
   · simp [hfit] at h
 
-theorem searchFixed_not_unsat {st : EngineState p T} {a' : List Value}
+private theorem searchFixedStep_not_unsat {st : EngineState p T} {a' : List Value}
     {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props} :
-    (searchFixed p T init o prio orders st a' hroot1 hprops1 f).res.1 ≠ .unsat := by
-  rw [searchFixed]
+    (searchFixedStep p T init st a' hroot1 hprops1).res.1 ≠ .unsat := by
+  unfold searchFixedStep
   split
   · split <;> simp
   · simp
 
-theorem searchDecision_sat {idx : SelectIndex} {st : EngineState p T} {l : PLit}
-    {vopt : Option Value}
+private theorem searchDecisionStep_sat {idx : SelectIndex} {st : EngineState p T} {l : PLit}
+    {vopt : Option Value} {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props} :
+    (searchDecisionStep p T init o idx st l vopt hroot1 hprops1).SatOK := by
+  unfold searchDecisionStep
+  dsimp only
+  split <;> trivial
+
+private theorem searchDecisionStep_unsat {idx : SelectIndex} {st : EngineState p T} {l : PLit}
+    {vopt : Option Value} {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props} :
+    (searchDecisionStep p T init o idx st l vopt hroot1 hprops1).UnsatOK := by
+  unfold searchDecisionStep
+  dsimp only
+  split <;> trivial
+
+private theorem searchNoSlotStep_sat {idx : SelectIndex} {st : EngineState p T}
     {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
-    (ih : SearchSatAt p T init o prio orders f) {a : List Value}
-    (h : (searchDecision p T init o prio orders idx st l vopt hroot1 hprops1 f).res.1 = .sat a) :
+    {r : SearchInv p T init} {a : List Value}
+    (hstep : searchNoSlotStep p T init o idx st hroot1 hprops1 = .done r)
+    (h : r.res.1 = .sat a) :
     a ∈ allAssigns p.domains ∧ accepts p a = true := by
-  rw [searchDecision] at h
-  split at h <;> exact ih _ _ _ _ _ _ _ h
+  unfold searchNoSlotStep at hstep
+  dsimp only at hstep
+  split at hstep
+  · cases hstep
+  · cases hstep; simp at h
 
-theorem searchDecision_unsat {idx : SelectIndex} {st : EngineState p T} {l : PLit}
-    {vopt : Option Value}
+private theorem searchNoSlotStep_unsat {idx : SelectIndex} {st : EngineState p T}
     {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
-    (ih : SearchUnsatAt p T init o prio orders f)
-    (h : (searchDecision p T init o prio orders idx st l vopt hroot1 hprops1 f).res.1 = .unsat) :
+    {r : SearchInv p T init}
+    (hstep : searchNoSlotStep p T init o idx st hroot1 hprops1 = .done r)
+    (h : r.res.1 = .unsat) :
     ∀ b ∈ allAssigns p.domains, accepts p b = false := by
-  rw [searchDecision] at h
-  split at h <;> exact ih _ _ _ _ _ _ h
-
-theorem searchNoSlot_sat {idx : SelectIndex} {st : EngineState p T}
-    {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
-    (ih : SearchSatAt p T init o prio orders f) {a : List Value}
-    (h : (searchNoSlot p T init o prio orders idx st hroot1 hprops1 f).res.1 = .sat a) :
-    a ∈ allAssigns p.domains ∧ accepts p a = true := by
-  rw [searchNoSlot] at h
-  split at h
-  · exact ih _ _ _ _ _ _ _ h
-  · simp at h
-
-theorem searchNoSlot_unsat {idx : SelectIndex} {st : EngineState p T}
-    {hroot1 : RootInv p T init st} {hprops1 : PropsSound p T st.props}
-    (ih : SearchUnsatAt p T init o prio orders f)
-    (h : (searchNoSlot p T init o prio orders idx st hroot1 hprops1 f).res.1 = .unsat) :
-    ∀ b ∈ allAssigns p.domains, accepts p b = false := by
-  rw [searchNoSlot] at h
-  split at h
-  · exact ih _ _ _ _ _ _ h
-  · simp at h
+  unfold searchNoSlotStep at hstep
+  dsimp only at hstep
+  split at hstep
+  · cases hstep
+  · cases hstep; simp at h
 
 end SearchSoundness
 
@@ -2834,12 +2841,43 @@ theorem searchIdx_sat (p : CompiledProblem DomConstraint) (T : LitTable)
       · split at h
         · simp at h
         · split at h
-          · exact searchConflict_sat ih h
+          · rename_i c _
+            have hok := searchConflictStep_sat (p := p) (T := T) (init := init) (o := o)
+              (idx := idx) (st := (drain p T st pending (f + 1)).st)
+              (res := drain p T st pending (f + 1)) (c := c)
+              (hroot1 := drain_rootInv st pending (f + 1) hroot hpending hprops)
+              (hprops1 := hprops.congr (drain_props (p := p) (T := T) pending (f + 1) (Frame.refl st)))
+            cases hstep : searchConflictStep p T init o idx (drain p T st pending (f + 1)).st
+                (drain p T st pending (f + 1))
+                (drain_rootInv st pending (f + 1) hroot hpending hprops)
+                (hprops.congr (drain_props (p := p) (T := T) pending (f + 1) (Frame.refl st))) c with
+            | done r =>
+                rw [hstep] at h hok
+                exact hok a h
+            | cont idx' st' pend' hr' hp' hpr' =>
+                rw [hstep] at h
+                exact ih idx' st' pend' hr' hp' hpr' a h
           · split at h
-            · exact searchDecision_sat ih h
+            · rename_i l vopt idx' _
+              have hok := searchDecisionStep_sat (p := p) (T := T) (init := init) (o := o)
+                (idx := idx') (st := (drain p T st pending (f + 1)).st) (l := l) (vopt := vopt)
+                (hroot1 := drain_rootInv st pending (f + 1) hroot hpending hprops)
+                (hprops1 := hprops.congr (drain_props (p := p) (T := T) pending (f + 1) (Frame.refl st)))
+              cases hstep : searchDecisionStep p T init o idx' (drain p T st pending (f + 1)).st l vopt
+                  (drain_rootInv st pending (f + 1) hroot hpending hprops)
+                  (hprops.congr (drain_props (p := p) (T := T) pending (f + 1) (Frame.refl st))) with
+              | done r =>
+                  rw [hstep] at h hok
+                  exact hok a h
+              | cont idx'' st' pend' hr' hp' hpr' =>
+                  rw [hstep] at h
+                  exact ih idx'' st' pend' hr' hp' hpr' a h
             · split at h
-              · exact searchFixed_sat h
-              · exact searchNoSlot_sat ih h
+              · exact searchFixedStep_sat h
+              · split at h
+                · rename_i r hstep
+                  exact searchNoSlotStep_sat hstep h
+                · exact ih _ _ _ _ _ _ a h
 
 /-- Every `.unsat` result of `searchIdx` excludes every accepted assignment. -/
 theorem searchIdx_unsat (p : CompiledProblem DomConstraint) (T : LitTable)
@@ -2864,12 +2902,43 @@ theorem searchIdx_unsat (p : CompiledProblem DomConstraint) (T : LitTable)
       · split at h
         · simp at h
         · split at h
-          · exact searchConflict_unsat ih h
+          · rename_i c _
+            have hok := searchConflictStep_unsat (p := p) (T := T) (init := init) (o := o)
+              (idx := idx) (st := (drain p T st pending (f + 1)).st)
+              (res := drain p T st pending (f + 1)) (c := c)
+              (hroot1 := drain_rootInv st pending (f + 1) hroot hpending hprops)
+              (hprops1 := hprops.congr (drain_props (p := p) (T := T) pending (f + 1) (Frame.refl st)))
+            cases hstep : searchConflictStep p T init o idx (drain p T st pending (f + 1)).st
+                (drain p T st pending (f + 1))
+                (drain_rootInv st pending (f + 1) hroot hpending hprops)
+                (hprops.congr (drain_props (p := p) (T := T) pending (f + 1) (Frame.refl st))) c with
+            | done r =>
+                rw [hstep] at h hok
+                exact hok h
+            | cont idx' st' pend' hr' hp' hpr' =>
+                rw [hstep] at h
+                exact ih idx' st' pend' hr' hp' hpr' h
           · split at h
-            · exact searchDecision_unsat ih h
+            · rename_i l vopt idx' _
+              have hok := searchDecisionStep_unsat (p := p) (T := T) (init := init) (o := o)
+                (idx := idx') (st := (drain p T st pending (f + 1)).st) (l := l) (vopt := vopt)
+                (hroot1 := drain_rootInv st pending (f + 1) hroot hpending hprops)
+                (hprops1 := hprops.congr (drain_props (p := p) (T := T) pending (f + 1) (Frame.refl st)))
+              cases hstep : searchDecisionStep p T init o idx' (drain p T st pending (f + 1)).st l vopt
+                  (drain_rootInv st pending (f + 1) hroot hpending hprops)
+                  (hprops.congr (drain_props (p := p) (T := T) pending (f + 1) (Frame.refl st))) with
+              | done r =>
+                  rw [hstep] at h hok
+                  exact hok h
+              | cont idx'' st' pend' hr' hp' hpr' =>
+                  rw [hstep] at h
+                  exact ih idx'' st' pend' hr' hp' hpr' h
             · split at h
-              · exact absurd h searchFixed_not_unsat
-              · exact searchNoSlot_unsat ih h
+              · exact absurd h searchFixedStep_not_unsat
+              · split at h
+                · rename_i r hstep
+                  exact searchNoSlotStep_unsat hstep h
+                · exact ih _ _ _ _ _ _ h
 
 /-- Every `.sat` result of the loop is a box member accepted by the problem. -/
 theorem search_sat (p : CompiledProblem DomConstraint) (T : LitTable)

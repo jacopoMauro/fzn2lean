@@ -676,7 +676,7 @@ theorem RootInv.queueHighPop {p : CompiledProblem DomConstraint} {T : LitTable}
 /-- A low-queue-pop step keeps the root invariant. -/
 theorem RootInv.queueLowPop {p : CompiledProblem DomConstraint} {T : LitTable}
     {init : Array DomC} {st : EngineState p T} (h : RootInv p T init st) :
-    RootInv p T init { st with queueLow := st.queueLow.pop } :=
+    RootInv p T init { st with queueLow := st.queueLow.eraseIdxIfInBounds 0 } :=
   h.congr rfl rfl (fun _ => rfl) rfl rfl rfl rfl rfl rfl
 
 /-- Clearing a worklist flag keeps the root invariant. -/

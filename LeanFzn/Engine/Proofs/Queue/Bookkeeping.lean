@@ -710,7 +710,7 @@ theorem frame_queueHighPop (st : EngineState p T) :
     List.prefix_refl _, fun _ => rfl, rfl, fun h => h⟩
 
 theorem frame_queueLowPop (st : EngineState p T) :
-    Frame st { st with queueLow := st.queueLow.pop } :=
+    Frame st { st with queueLow := st.queueLow.eraseIdxIfInBounds 0 } :=
   ⟨rfl, rfl, rfl, rfl, List.prefix_refl _, fun h => h, List.prefix_refl _,
     List.prefix_refl _, fun _ => rfl, rfl, fun h => h⟩
 

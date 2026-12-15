@@ -108,9 +108,9 @@ def prHigh : PropV2 p T :=
   { vars := #[0, 1], events := #[(0, .domain), (0, .bounds)]
     run := fun _ => .fix }
 
-/-- Ternary: low priority, subscribed to `domain` of slot 0. -/
+/-- Wide (> 16 vars): low priority, subscribed to `domain` of slot 0. -/
 def prLow : PropV2 p T :=
-  { vars := #[0, 1, 2], events := #[(0, .domain)]
+  { vars := Array.range 17, events := #[(0, .domain)]
     run := fun _ => .fix }
 
 /-- Unary: high priority, subscribed to `fix` of slot 0. -/
