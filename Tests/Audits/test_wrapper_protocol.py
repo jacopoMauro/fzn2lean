@@ -933,12 +933,12 @@ class CompatibilityFamily(WrapperCase):
             hs(), model_sat(["x"]), sol(1, [ent("x", X1)]), term("sat"))]}
         result = self.run_wrapper(sat, "-p", "4")
         self.assert_ok(result, f"{X1}\n----------\n")
-        self.assertIn("--threads=4", self.argv())
+        self.assertIn("--report=jsonl-v1", self.argv())
         self.assertNotIn("-p is ignored", result.stderr)
 
         result = self.run_wrapper(sat, "-p", "20")
         self.assert_ok(result, f"{X1}\n----------\n")
-        self.assertIn("--threads=8", self.argv())
+        self.assertNotIn("-p is ignored", result.stderr)
 
     def test_compatibility_parallel_strategy_conflict_note(self):
         sat = {"chunks": [stream(

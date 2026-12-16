@@ -441,6 +441,795 @@ def die_with_parent():
         pass
 
 
+def _env_float(name, default, lo=0.0, hi=1e9):
+    raw_val = os.environ.get(name)
+    if raw_val is None or raw_val == "":
+        return default
+    try:
+        v = float(raw_val)
+    except ValueError:
+        return default
+    return max(lo, min(hi, v))
+
+
+def read_mem_total_bytes():
+    """Return host MemTotal in bytes from /proc/meminfo, or None."""
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        return int(parts[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def read_mem_available_bytes():
+    """Return host MemAvailable in bytes from /proc/meminfo, or None."""
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        return int(parts[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _read_cgroup_limit_bytes(mem_total):
+    """Return the tightest cgroup v2 or v1 memory limit for this process, or None."""
+    limits = []
+    try:
+        with open("/proc/self/cgroup", "r", encoding="utf-8") as f:
+            lines = [line.strip() for line in f if line.strip()]
+    except OSError:
+        return None
+
+    for line in lines:
+        parts = line.split(":", 2)
+        if len(parts) != 3:
+            continue
+        _hid, controllers, relpath = parts
+        rel = relpath.lstrip("/")
+        if controllers == "":
+            # cgroup v2 unified hierarchy: walk from current cgroup up to root.
+            cur = os.path.join("/sys/fs/cgroup", rel) if rel else "/sys/fs/cgroup"
+            while True:
+                p = os.path.join(cur, "memory.max")
+                try:
+                    with open(p, "r", encoding="utf-8") as f:
+                        val = f.read().strip()
+                    if val and val != "max":
+                        n = int(val)
+                        if n > 0:
+                            limits.append(n)
+                except (OSError, ValueError):
+                    pass
+                if cur == "/sys/fs/cgroup" or cur == "/":
+                    break
+                cur = os.path.dirname(cur)
+        elif "memory" in controllers.split(","):
+            # cgroup v1 memory controller
+            cur = os.path.join("/sys/fs/cgroup/memory", rel) if rel else "/sys/fs/cgroup/memory"
+            p = os.path.join(cur, "memory.limit_in_bytes")
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    n = int(f.read().strip())
+                if n > 0 and (mem_total is None or n < mem_total):
+                    limits.append(n)
+            except (OSError, ValueError):
+                pass
+    return min(limits) if limits else None
+
+
+def detect_memory_budget_bytes():
+    """Return the effective memory budget in bytes, or None if unavailable.
+
+    Honors FZN_LEANFZN_MEM_LIMIT_MB if set; otherwise takes min(cgroup limit,
+    host MemTotal).
+    """
+    override = os.environ.get("FZN_LEANFZN_MEM_LIMIT_MB")
+    if override is not None and override.strip() != "":
+        try:
+            mb = float(override.strip())
+            if mb > 0:
+                return int(mb * 1024 * 1024)
+        except ValueError:
+            pass
+    mem_total = read_mem_total_bytes()
+    cg_limit = _read_cgroup_limit_bytes(mem_total)
+    candidates = [x for x in (mem_total, cg_limit) if x is not None and x > 0]
+    return min(candidates) if candidates else None
+
+
+def read_proc_rss_bytes(pid):
+    """Return VmRSS in bytes for `pid` from /proc/<pid>/status, or 0."""
+    try:
+        with open(f"/proc/{pid}/status", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        return int(parts[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+def adjust_oom_score(pid, delta):
+    """Raise /proc/<pid>/oom_score_adj by `delta` (non-root can always raise)."""
+    if delta <= 0:
+        return
+    path = f"/proc/{pid}/oom_score_adj"
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            cur = int(f.read().strip())
+        target = min(1000, cur + delta)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(str(target))
+    except (OSError, ValueError):
+        pass
+
+
+# First eight workers: the strategies of LeanFzn/Integration/Public/Driver.lean.
+OPT_STRATEGIES = [
+    ("act", "incumbent"),
+    ("minc", "incumbent"),
+    ("wdeg", "incumbent"),
+    ("annot", "annot"),
+]
+SAT_STRATEGIES = [
+    ("act", "act"),
+    ("minc", "min"),
+    ("wdeg", "act"),
+    ("annot", "annot"),
+]
+# Further (variable, value) choices, used from worker 8 on.
+EXTRA_STRATEGIES = [
+    ("domwdeg", "act"),
+    ("act", "max"),
+    ("wdeg", "max"),
+    ("minc", "max"),
+    ("act", "min"),
+    ("wdeg", "median"),
+    ("domwdeg", "max"),
+    ("minc", "median"),
+    ("act", "median"),
+    ("wdeg", "min"),
+    ("domwdeg", "min"),
+    ("domwdeg", "median"),
+]
+DISTINCT_STRATEGIES = len(SAT_STRATEGIES) + len(EXTRA_STRATEGIES)
+
+
+def pins_restart(base_extra):
+    return any(a.split("=", 1)[0] in ("--restart", "--restart-base")
+               for a in base_extra)
+
+
+def portfolio_worker_extra(worker_id, mode, base_extra):
+    """Return LeanFzn CLI flags for portfolio worker `worker_id` (0, 1, ...).
+
+    Search is deterministic, so two workers with equal flags would repeat each
+    other's work.  Every worker gets a different setup: new strategies first,
+    then the same strategies with ever larger restart bases.  With a restart
+    schedule pinned by the user only the DISTINCT_STRATEGIES setups exist.
+    """
+    if worker_id == 0:
+        return list(base_extra)
+    base = SAT_STRATEGIES if mode == "satisfy" else OPT_STRATEGIES
+    every = base + EXTRA_STRATEGIES
+    if pins_restart(base_extra):
+        var_s, val_s = every[worker_id]
+        return list(base_extra) + [f"--var={var_s}", f"--val={val_s}"]
+    if worker_id < 8:
+        (var_s, val_s), rbase = base[worker_id % 4], 100 if worker_id < 4 else 50
+    elif worker_id < 8 + len(EXTRA_STRATEGIES):
+        (var_s, val_s), rbase = EXTRA_STRATEGIES[worker_id - 8], 100
+    else:
+        cycle, i = divmod(worker_id - 8 - len(EXTRA_STRATEGIES), len(every))
+        (var_s, val_s), rbase = every[i], 150 + 50 * cycle
+    return list(base_extra) + [f"--var={var_s}", f"--val={val_s}",
+                               f"--restart-base={rbase}"]
+
+
+def run_portfolio(o, binary, raw, write_raw, start):
+    """Memory-aware multi-process portfolio supervisor for `-p N` (N >= 2).
+
+    Starts worker 0 first, waits for it to emit its `model` event and settle
+    briefly, then admits additional workers (up to N) only while
+    projected RSS stays below the admit watermark.  If total RSS exceeds the
+    shed watermark, kills the heaviest non-primary worker (protecting worker 0
+    and the best-incumbent worker where possible) and ratchets the worker cap
+    down to avoid thrashing.
+    """
+    max_workers = o["threads"]
+    if pins_restart(o["extra"]) and max_workers > DISTINCT_STRATEGIES:
+        note(f"-p {max_workers}: using {DISTINCT_STRATEGIES} workers, the number of "
+             "different strategies when --restart/--restart-base is set")
+        max_workers = DISTINCT_STRATEGIES
+    budget = detect_memory_budget_bytes()
+    poll_s = _env_float("FZN_LEANFZN_POLL_MS", 150.0, 10.0, 5000.0) / 1000.0
+    warmup_s = _env_float("FZN_LEANFZN_WARMUP_MS", 500.0, 0.0, 60000.0) / 1000.0
+    stagger_s = _env_float("FZN_LEANFZN_STAGGER_MS", 500.0, 0.0, 60000.0) / 1000.0
+    admit_frac = _env_float("FZN_LEANFZN_ADMIT_FRAC", 0.65, 0.1, 0.95)
+    shed_frac = _env_float("FZN_LEANFZN_SHED_FRAC", 0.80, admit_frac, 0.98)
+    safety_mult = _env_float("FZN_LEANFZN_SAFETY_MULT", 2.0, 1.0, 10.0)
+    min_est_bytes = int(_env_float("FZN_LEANFZN_MIN_EST_MB", 64.0, 0.0, 65536.0) * 1024 * 1024)
+
+    coord_lock = threading.RLock()
+    coord_cond = threading.Condition(coord_lock)
+
+    # Shared portfolio state guarded by coord_lock.
+    state = {
+        "mode": None,
+        "outputs": None,
+        "model_seen_at": None,
+        "printed_solutions": 0,
+        "best_obj": None,
+        "best_worker_id": None,
+        "committed_terminal": None,   # {"kind": ..., "exit": ...}
+        "committed_error": None,      # {"kind": ..., "exit": ..., "message": ...}
+        "protocol_error": None,
+        "winning_stats": [],
+        "cancel_reason": None,
+        "cancel_forced": False,
+        "cancel_killed": False,
+        "stdout_broken": False,
+        "done": False,
+        "target_workers": max_workers,
+        "next_worker_id": 0,
+        "last_spawn_at": None,
+        "defer_noted": False,
+        "unsupported_seen": False,
+        "incomplete_seen": False,
+        "shed_count": 0,
+    }
+    workers = {}  # worker_id -> dict
+
+    def out(text):
+        if state["stdout_broken"]:
+            return False
+        try:
+            print(text, flush=True)
+            return True
+        except BrokenPipeError:
+            state["stdout_broken"] = True
+            return False
+
+    def kill_proc(proc, hard=False):
+        if proc.poll() is not None:
+            return
+        try:
+            if hard:
+                proc.kill()
+            else:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+        except OSError:
+            pass
+
+    def stop_all_workers(hard=False):
+        with coord_lock:
+            procs = [w["proc"] for w in workers.values() if not w["exited"]]
+        for p in procs:
+            kill_proc(p, hard=hard)
+
+    def request_stop(reason, force=False):
+        to_kill = []
+        with coord_lock:
+            if force:
+                state["cancel_forced"] = True
+            live = [w for w in workers.values() if not w["exited"]]
+            if force or live:
+                if state["cancel_reason"] is None:
+                    state["cancel_reason"] = reason
+                if live:
+                    state["cancel_killed"] = True
+                    to_kill = [w["proc"] for w in live]
+            state["done"] = True
+            coord_cond.notify_all()
+        for p in to_kill:
+            kill_proc(p, hard=False)
+
+    def on_signal(_signum, _frame):
+        request_stop("signal")
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
+
+    timer = None
+    if o["time_ms"] is not None and o["time_ms"] > 0:
+        timer = threading.Timer(o["time_ms"] / 1000.0, request_stop,
+                                args=("time limit",))
+        timer.daemon = True
+        timer.start()
+
+    def build_worker_cmd(worker_id):
+        extra = portfolio_worker_extra(worker_id, state["mode"], o["extra"])
+        cmd = [binary, "solve", REPORT_FLAG] + extra
+        if o["stats"]:
+            cmd.append("--stats")
+        cmd.append(o["fzn"])
+        return cmd
+
+    def worker_stderr_pump(w):
+        try:
+            for raw_line in w["proc"].stderr:
+                line = raw_line.decode("utf-8", "replace")
+                if line.startswith(STATS_PREFIX):
+                    w["stats"].extend(STAT_FIELD_RE.findall(line[len(STATS_PREFIX):]))
+                elif line.startswith(TIMING_PREFIX) and o["stats"]:
+                    w["stats"].extend(STAT_FIELD_RE.findall(line[len(TIMING_PREFIX):]))
+                elif w["id"] == 0 or o["verbose"]:
+                    sys.stderr.write(line)
+                    sys.stderr.flush()
+        except OSError:
+            pass
+
+    def worker_stdout_loop(w):
+        proc = w["proc"]
+        wid = w["id"]
+        machine = ProtocolState()
+        w_proto_err = None
+        cut_off = False  # stdout ended mid-record, as when the worker is killed
+        wrapper_killed = False
+        last_obj = None
+
+        try:
+            for raw_line in proc.stdout:
+                with coord_lock:
+                    if state["done"] or w["shed"]:
+                        break
+                if not raw_line.endswith(b"\n"):
+                    with coord_lock:
+                        if state["done"] or w["shed"]:
+                            break
+                    w_proto_err = "truncated protocol record at EOF"
+                    cut_off = True
+                    break
+                line_bytes = raw_line[:-1]
+                if line_bytes.endswith(b"\r"):
+                    line_bytes = line_bytes[:-1]
+                if not line_bytes:
+                    w_proto_err = "empty protocol line"
+                    break
+                try:
+                    line = line_bytes.decode("utf-8")
+                except UnicodeDecodeError:
+                    w_proto_err = "protocol line is not valid UTF-8"
+                    break
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError as e:
+                    w_proto_err = f"invalid JSON protocol line: {e.msg}"
+                    break
+
+                try:
+                    payload = machine.accept(event)
+                except ProtocolError as e:
+                    w_proto_err = str(e)
+                    break
+
+                kind = event["event"]
+                if kind == "model":
+                    with coord_lock:
+                        if state["mode"] is None:
+                            state["mode"] = machine.mode
+                            state["outputs"] = machine.outputs
+                            state["model_seen_at"] = time.monotonic()
+                            if machine.mode == "satisfy":
+                                requested = []
+                                if o["all"]:
+                                    requested.append("-a")
+                                if o["nsol"] is not None and o["nsol"] > 1:
+                                    requested.append(f"-n {o['nsol']}")
+                                if requested:
+                                    note(f"{'/'.join(requested)}: leanfzn reports one solution per "
+                                         "satisfaction model; it cannot enumerate all solutions")
+                            coord_cond.notify_all()
+                        elif (state["mode"] != machine.mode or
+                              state["outputs"] != machine.outputs):
+                            w_proto_err = "portfolio worker disagreed on model metadata"
+                            break
+                elif kind == "solution":
+                    with coord_lock:
+                        if state["done"] or w["shed"]:
+                            break
+                        if state["mode"] == "satisfy":
+                            if state["printed_solutions"] == 0:
+                                by_name = dict(payload["entries"])
+                                ok = True
+                                for name in state["outputs"]:
+                                    if not out(by_name[name]):
+                                        ok = False
+                                        break
+                                if ok and out("----------"):
+                                    state["printed_solutions"] += 1
+                                    state["best_worker_id"] = wid
+                                    for _name, text in payload["entries"]:
+                                        write_raw(text + "\n")
+                                    write_raw("----------\n")
+                                    if o["nsol"] is not None and state["printed_solutions"] >= o["nsol"]:
+                                        request_stop("solution limit", force=True)
+                                        break
+                                else:
+                                    w_proto_err = "cannot write wrapper output"
+                                    break
+                        else:
+                            obj = int(payload["objective"])
+                            last_obj = obj
+                            better = (
+                                state["best_obj"] is None or
+                                (state["mode"] == "minimize" and obj < state["best_obj"]) or
+                                (state["mode"] == "maximize" and obj > state["best_obj"])
+                            )
+                            if better:
+                                by_name = dict(payload["entries"])
+                                ok = True
+                                for name in state["outputs"]:
+                                    if not out(by_name[name]):
+                                        ok = False
+                                        break
+                                if ok and out("----------"):
+                                    state["best_obj"] = obj
+                                    state["best_worker_id"] = wid
+                                    state["printed_solutions"] += 1
+                                    for _name, text in payload["entries"]:
+                                        write_raw(text + "\n")
+                                    write_raw("----------\n")
+                                    if o["nsol"] is not None and state["printed_solutions"] >= o["nsol"]:
+                                        request_stop("solution limit", force=True)
+                                        break
+                                else:
+                                    w_proto_err = "cannot write wrapper output"
+                                    break
+                elif kind == "terminal":
+                    reason = payload.get("event", {}).get("reason")
+                    if reason and (wid == 0 or o["verbose"]):
+                        note(f"leanfzn {payload['kind']}: {reason}")
+                elif kind == "error":
+                    if wid == 0 or o["verbose"]:
+                        note(f"leanfzn {payload['kind']} error: {payload['message']}")
+        except BrokenPipeError as e:
+            with coord_lock:
+                state["stdout_broken"] = True
+            w_proto_err = f"cannot write wrapper output: {e}"
+        except OSError as e:
+            with coord_lock:
+                if not state["done"] and not w["shed"]:
+                    w_proto_err = f"cannot read solver output: {e}"
+
+        if w_proto_err is not None:
+            if cut_off:
+                # A dying worker closes stdout just before it can be reaped;
+                # let its own exit status show before stopping it.
+                try:
+                    proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
+            wrapper_killed = proc.poll() is None
+            kill_proc(proc, hard=True)
+        with coord_lock:
+            should_kill = state["done"] or w["shed"]
+        if should_kill:
+            kill_proc(proc, hard=True)
+        rc = proc.wait()
+        w["err_thread"].join(timeout=5)
+
+        with coord_lock:
+            w["exited"] = True
+            w["rc"] = rc
+            if w["shed"]:
+                coord_cond.notify_all()
+                return
+            if state["done"]:
+                coord_cond.notify_all()
+                return
+
+            # If any worker, including the primary, was SIGKILLed from outside
+            # (e.g. by the Linux OOM killer), treat it as memory-shed and let the
+            # other workers run.  A worker that broke the protocol, or that this
+            # wrapper killed for doing so, is an error and is reported below.
+            if (rc == -signal.SIGKILL and not wrapper_killed and
+                    (w_proto_err is None or cut_off)):
+                live_rem = sum(1 for ww in workers.values() if not ww["exited"])
+                if live_rem > 0:
+                    state["shed_count"] += 1
+                    state["target_workers"] = min(state["target_workers"], live_rem)
+                    note(f"memory pressure: worker {wid} was killed (SIGKILL); "
+                         f"continuing with {live_rem} worker(s)")
+                    coord_cond.notify_all()
+                    return
+
+            if w_proto_err is None:
+                try:
+                    machine.finish()
+                except ProtocolError as e:
+                    w_proto_err = str(e)
+
+            if w_proto_err is None and machine.state in (State.TERMINAL, State.ERROR):
+                expected = (machine.terminal["exit"] if machine.state is State.TERMINAL
+                            else machine.error["exit"])
+                if rc != expected:
+                    label = (f"terminal {machine.terminal['kind']!r}"
+                             if machine.state is State.TERMINAL
+                             else f"error {machine.error['kind']!r}")
+                    w_proto_err = f"{label} declares exit {expected}, solver exited {rc}"
+
+            if w_proto_err is not None:
+                if state["protocol_error"] is None:
+                    state["protocol_error"] = w_proto_err
+                state["done"] = True
+                coord_cond.notify_all()
+                return
+
+            if machine.state is State.TERMINAL:
+                kind = machine.terminal["kind"]
+                if kind == "sat":
+                    state["committed_terminal"] = machine.terminal
+                    state["winning_stats"] = list(w["stats"])
+                    state["done"] = True
+                elif kind == "optimal":
+                    if state["best_obj"] is not None and last_obj is not None and last_obj != state["best_obj"]:
+                        state["protocol_error"] = (
+                            f"portfolio proof optimum {last_obj} does not match "
+                            f"best incumbent {state['best_obj']}"
+                        )
+                    else:
+                        state["committed_terminal"] = machine.terminal
+                        state["winning_stats"] = list(w["stats"])
+                    state["done"] = True
+                elif kind == "unsat":
+                    if state["printed_solutions"] > 0:
+                        state["protocol_error"] = "terminal 'unsat' after a witness"
+                    else:
+                        state["committed_terminal"] = machine.terminal
+                        state["winning_stats"] = list(w["stats"])
+                    state["done"] = True
+                elif kind == "unsupported":
+                    state["unsupported_seen"] = True
+                    if wid == 0 and len(workers) == 1:
+                        state["committed_terminal"] = machine.terminal
+                        state["winning_stats"] = list(w["stats"])
+                        state["done"] = True
+                elif kind == "incomplete":
+                    state["incomplete_seen"] = True
+                    if not state["winning_stats"]:
+                        state["winning_stats"] = list(w["stats"])
+            elif machine.state is State.ERROR:
+                if state["committed_error"] is None:
+                    state["committed_error"] = machine.error
+                if wid == 0 and len(workers) == 1:
+                    state["done"] = True
+                elif machine.error["kind"] not in UNSUPPORTED_ERROR_KINDS:
+                    state["done"] = True
+            coord_cond.notify_all()
+
+    def spawn_worker(wid):
+        cmd = build_worker_cmd(wid)
+        if o["verbose"]:
+            note(f"worker {wid}: running " + " ".join(cmd))
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, preexec_fn=die_with_parent)
+        except OSError as e:
+            if wid == 0:
+                if raw is not None:
+                    raw.close()
+                die(f"cannot run '{binary}': {e}")
+            note(f"cannot spawn worker {wid}: {e}")
+            return False
+        if wid > 0:
+            # Make secondary workers preferred OOM-killer targets over worker 0.
+            adjust_oom_score(proc.pid, 200 + 50 * wid)
+        w = {
+            "id": wid,
+            "proc": proc,
+            "stats": [],
+            "exited": False,
+            "shed": False,
+            "rc": None,
+            "rss": 0,
+            "err_thread": None,
+            "out_thread": None,
+        }
+        w["err_thread"] = threading.Thread(target=worker_stderr_pump, args=(w,), daemon=True)
+        w["out_thread"] = threading.Thread(target=worker_stdout_loop, args=(w,), daemon=True)
+        with coord_lock:
+            workers[wid] = w
+            state["last_spawn_at"] = time.monotonic()
+            state["next_worker_id"] = wid + 1
+        w["err_thread"].start()
+        w["out_thread"].start()
+        return True
+
+    # Start primary worker 0 immediately.
+    spawn_worker(0)
+
+    # Memory-aware supervision loop: staged admission + reactive shedding.
+    while True:
+        with coord_lock:
+            if state["done"]:
+                break
+            live = [w for w in workers.values() if not w["exited"]]
+            if not live and state["next_worker_id"] >= state["target_workers"]:
+                break
+            if not live and state["mode"] is None:
+                # Worker 0 exited before emitting a model event.
+                break
+
+        # Sample RSS outside lock (reads /proc/<pid>/status).
+        rss_by_id = {}
+        total_rss = 0
+        max_rss = 0
+        for w in live:
+            r = read_proc_rss_bytes(w["proc"].pid)
+            rss_by_id[w["id"]] = r
+            total_rss += r
+            if r > max_rss:
+                max_rss = r
+        mem_avail = read_mem_available_bytes() if budget is not None else None
+
+        victim_to_kill = None
+        spawn_next_id = None
+
+        with coord_lock:
+            for wid, r in rss_by_id.items():
+                if wid in workers:
+                    workers[wid]["rss"] = r
+            if state["done"]:
+                break
+
+            live = [w for w in workers.values() if not w["exited"]]
+            if not live:
+                break
+
+            # 1. Reactive shedding if memory exceeds shed watermark.
+            over_budget = False
+            if budget is not None and len(live) > 1:
+                shed_limit = int(budget * shed_frac)
+                min_free = int(budget * (1.0 - shed_frac) * 0.5)
+                if total_rss > shed_limit:
+                    over_budget = True
+                elif mem_avail is not None and mem_avail < min_free and total_rss > int(budget * 0.25):
+                    over_budget = True
+
+            if over_budget:
+                secondaries = [w for w in live if w["id"] != 0]
+                if secondaries:
+                    # Protect best-incumbent worker if another secondary exists.
+                    non_best = [w for w in secondaries if w["id"] != state["best_worker_id"]]
+                    pool = non_best if non_best else secondaries
+                    victim = max(pool, key=lambda w: (w["rss"], w["id"]))
+                    victim["shed"] = True
+                    victim_to_kill = victim
+                    state["shed_count"] += 1
+                    state["target_workers"] = min(state["target_workers"], len(live) - 1)
+                    note(
+                        f"memory limit: stopping worker {victim['id']} "
+                        f"({victim['rss'] // (1024 * 1024)} MiB RSS; "
+                        f"total {total_rss // (1024 * 1024)} / {budget // (1024 * 1024)} MiB), "
+                        f"continuing with {len(live) - 1} worker(s)"
+                    )
+
+            # 2. Staged admission if below target_workers and headroom allows.
+            elif (state["next_worker_id"] < state["target_workers"] and
+                  state["mode"] is not None):
+                now = time.monotonic()
+                ready_time = (
+                    (state["model_seen_at"] + warmup_s)
+                    if state["next_worker_id"] == 1
+                    else (state["last_spawn_at"] + stagger_s)
+                )
+                if now >= ready_time:
+                    w0_rss = workers[0]["rss"] if 0 in workers else 0
+                    est_worker = max(int(w0_rss * safety_mult), max_rss, min_est_bytes)
+                    if budget is None:
+                        can_admit = True
+                    else:
+                        admit_limit = int(budget * admit_frac)
+                        can_admit = (total_rss + est_worker) <= admit_limit
+                        if can_admit and mem_avail is not None:
+                            can_admit = mem_avail > est_worker
+                    if can_admit:
+                        spawn_next_id = state["next_worker_id"]
+                    elif not state["defer_noted"]:
+                        state["defer_noted"] = True
+                        note(
+                            f"memory limit: holding portfolio at {len(live)} worker(s) "
+                            f"(total {total_rss // (1024 * 1024)} MiB, "
+                            f"est +{est_worker // (1024 * 1024)} MiB, "
+                            f"budget {budget // (1024 * 1024)} MiB)"
+                        )
+
+        if victim_to_kill is not None:
+            kill_proc(victim_to_kill["proc"], hard=True)
+        elif spawn_next_id is not None:
+            spawn_worker(spawn_next_id)
+        else:
+            with coord_cond:
+                if not state["done"]:
+                    coord_cond.wait(timeout=poll_s)
+
+    # Tear down any still-running workers and join reader threads.
+    stop_all_workers(hard=False)
+    if timer is not None:
+        timer.cancel()
+    with coord_lock:
+        all_workers = list(workers.values())
+    for w in all_workers:
+        w["out_thread"].join(timeout=5)
+        w["err_thread"].join(timeout=5)
+
+    elapsed = time.monotonic() - start
+    locally_cancelled = bool(state["cancel_forced"] or
+                             (state["cancel_reason"] is not None and state["cancel_killed"]))
+
+    status = 0
+    if state["protocol_error"] is not None:
+        note(f"protocol error: {state['protocol_error']}")
+        out("=====ERROR=====")
+        status = 2
+    elif state["committed_terminal"] is not None:
+        kind = state["committed_terminal"]["kind"]
+        if kind == "optimal":
+            if out("=========="):
+                write_raw("==========\n")
+        elif kind == "unsat":
+            out("=====UNSATISFIABLE=====")
+        elif kind == "incomplete":
+            if state["printed_solutions"] == 0:
+                out("=====UNKNOWN=====")
+        elif kind == "unsupported":
+            out("=====UNSUPPORTED=====")
+        status = 0
+    elif locally_cancelled:
+        if state["printed_solutions"] == 0:
+            out("=====UNKNOWN=====")
+        status = 0
+    elif state["committed_error"] is not None:
+        if state["committed_error"]["kind"] in UNSUPPORTED_ERROR_KINDS:
+            out("=====UNSUPPORTED=====")
+            status = 0
+        else:
+            out("=====ERROR=====")
+            status = 2
+    elif state["unsupported_seen"]:
+        out("=====UNSUPPORTED=====")
+        status = 0
+    elif state["incomplete_seen"] or state["printed_solutions"] > 0:
+        if state["printed_solutions"] == 0:
+            out("=====UNKNOWN=====")
+        status = 0
+    else:
+        note("protocol error: all portfolio workers exited without a terminal event")
+        out("=====ERROR=====")
+        status = 2
+
+    if o["stats"] and not state["stdout_broken"]:
+        out(f"%%%mzn-stat: solveTime={elapsed:.3f}")
+        for k, v in state["winning_stats"]:
+            if v == "-" or k == "steps":
+                continue
+            out(f"%%%mzn-stat: {STAT_NAMES.get(k, k)}={v}")
+        out("%%%mzn-stat-end")
+    if state["stdout_broken"]:
+        note("cannot write wrapper output: output pipe is closed")
+        status = 2
+        silence_stdout()
+    if raw is not None:
+        raw.close()
+    sys.exit(status)
+
+
 def main():
     o = parse_args(sys.argv[1:])
     binary = os.environ.get("LEANFZN_BIN", DEFAULT_BIN)
@@ -448,6 +1237,7 @@ def main():
         die(f"leanfzn binary not found at '{binary}'; run 'lake build leanfzn' "
             "in the repository or set LEANFZN_BIN")
 
+    use_portfolio = False
     cmd = [binary, "solve", REPORT_FLAG] + o["extra"]
     if o["threads"] > 1:
         picks_strategy = any(a.split("=", 1)[0] in ("--var", "--val", "--strategy", "--primal")
@@ -455,12 +1245,17 @@ def main():
         if picks_strategy:
             note("-p is ignored: the portfolio picks its own strategies, "
                  "so it cannot be combined with --var/--val/--strategy/--primal/--opt=seeded")
-        else:
+        elif o["fzn"] == "-":
+            # Standard input can be read once, so use leanfzn's own threads.
+            if o["threads"] > 8:
+                note("-p is limited to 8 when the model is read from standard input")
             cmd.append(f"--threads={min(o['threads'], 8)}")
+        else:
+            use_portfolio = True
     if o["stats"]:
         cmd.append("--stats")
     cmd.append(o["fzn"])
-    if o["verbose"]:
+    if o["verbose"] and not use_portfolio:
         note("running " + " ".join(cmd))
 
     save_dir = os.environ.get("FZN_LEANFZN_SAVE_DIR")
@@ -482,6 +1277,9 @@ def main():
                 die(f"cannot write raw solution stream: {e}")
 
     start = time.monotonic()
+    if use_portfolio:
+        run_portfolio(o, binary, raw, write_raw, start)
+        return
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, preexec_fn=die_with_parent)
