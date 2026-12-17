@@ -1531,6 +1531,7 @@ theorem linSweep_local {coeffs : List Int} {is : List Nat}
           f1 q.1.2 q.1.1 r = f2 q.1.2 q.1.1 r :=
         fun q hq => hf q (List.mem_cons_of_mem _ hq)
       rw [linSweep, linSweep]
+      dsimp only
       rw [hp (((coeffs.zip is).zipIdx.filter (fun q => q.2 != i)).map (·.1))
             (fun r hr => lin2_others_mem_zip hr)]
       cases hc : f2 m c (((coeffs.zip is).zipIdx.filter (fun q => q.2 != i)).map (·.1)) with

@@ -226,6 +226,7 @@ theorem lnsLoop_sound {o : SearchConfig} {p0 : CompiledProblem DomConstraint}
   | succ r ih =>
       intro attempt a v hfit b w st h
       rw [lnsLoop] at h
+      dsimp only at h
       split at h
       · rename_i bb st0 hs
         split at h

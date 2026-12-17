@@ -1864,6 +1864,7 @@ theorem propLinEq_preserves (coeffs : List Int) (is : List Nat) (b : Int) :
                           -- unfold one step
                           rw [hdcs, his, hbs] at h
                           rw [linNarrowAll] at h
+                          dsimp only at h
                           by_cases hcond : (linNarrowEq c b
                               (linTotalMin coeffs bds - termMin c bd.1 bd.2)
                               (linTotalMax coeffs bds - termMax c bd.1 bd.2)
@@ -2388,6 +2389,7 @@ theorem propLinLe_preserves (coeffs : List Int) (is : List Nat) (b : Int) :
                           -- unfold one step
                           rw [hdcs, his, hbs] at h
                           rw [linNarrowAll] at h
+                          dsimp only at h
                           by_cases hcond : (linNarrowLe c b
                               (linTotalMin coeffs bds - termMin c bd.1 bd.2)
                               (getSlot doms2 idx)).isEmpty = true

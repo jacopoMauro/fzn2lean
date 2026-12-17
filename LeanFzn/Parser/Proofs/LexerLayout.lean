@@ -152,8 +152,10 @@ theorem tokenize_of_rendered_step
     {s : String} {ts : List Token} (h : RenderedSolutionTokens s.toList ts) :
     tokenize s = .ok ts.toArray := by
   have hh := tokenizeAux_of_rendered_step step h #[] #[]
-  simpa only [Array.empty_append, Array.size_empty, String.toList,
-    Array.toArray_toList, tokenize] using hh
+  have hEq : s.toList.toArray = String.Internal.toArray s := by
+    apply Array.toList_inj.mp
+    simp [String.toList]
+  simpa only [Array.empty_append, Array.size_empty, hEq, tokenize] using hh
 
 /-- Complete lexical round trip for canonical non-float solution token text.
 The only precondition describes characters and token kinds, not lexer success. -/

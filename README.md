@@ -425,7 +425,7 @@ and canonical reading paths.
 
 ## Building and running
 
-Requires Lean 4.36.0; `elan` uses the version specified in `lean-toolchain`.
+Requires Lean 4.37.0; `elan` uses the version specified in `lean-toolchain`.
 The package build applies the committed LLVM PGO profile in `pgo/`
 (see `pgo/README.md` for provenance and regeneration).
 

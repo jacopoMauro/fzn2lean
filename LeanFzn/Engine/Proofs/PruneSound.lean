@@ -1611,6 +1611,7 @@ theorem sweepGoA_mem (p : CompiledProblem DomConstraint) (T : LitTable)
   | cons a' as' ih =>
       intro acc q hconf hq
       rw [allDiffHallSweep.goA.eq_3] at hconf hq
+      dsimp only at hconf hq
       cases hgo : allDiffHallSweep.goA.go p T init is hinit hmem hint items hitems
           hndItems a' (items.filter (fun x => decide (a' ≤ x.lo))) (fun _ h => h)
           0 (by simp) none acc with
